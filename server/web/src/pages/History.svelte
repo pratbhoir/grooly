@@ -15,7 +15,7 @@
       error = ''
     } catch (e) { error = (e as Error).message }
   }
-  $effect(() => { q; const t = setTimeout(() => load(true), q ? 200 : 0); return () => clearTimeout(t) })
+  $effect(() => { q; over.edited; const t = setTimeout(() => load(true), q ? 200 : 0); return () => clearTimeout(t) })
   const days = $derived.by(() => { const m = new Map<number, Heard[]>(); for (const h of list) { const d = midnight(h.at); if (!m.has(d)) m.set(d, []); m.get(d)!.push(h) } return [...m] })
   const forget = async (h: Heard) => { if (await trying(() => del('/history/' + h.id))) list = list.filter((x) => x !== h) }
   const clear = () => (over.ask = { title: 'Clear your history?', text: 'Your plays, stats and mixes start again from nothing. This cannot be undone. Favourites and playlists stay.', button: 'Clear history', run: async () => { await del('/history'); list = []; notes.say('History cleared') } })

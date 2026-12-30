@@ -120,6 +120,14 @@ create table user_artist(user_id int not null references user(id) on delete casc
 alter table lyric add column english text not null default '';
 alter table lyric add column music int not null default 0;
 update lyric set at=0;
+`,
+	// What the files say and what people typed are kept apart, so names can be tidied and put back.
+	// A library that is already here is asked before its names are changed.
+	`
+create table song_file(song_id int primary key references song(id) on delete cascade, data text not null);
+create table song_edit(song_id int primary key references song(id) on delete cascade, data text not null);
+create table change(id integer primary key, at int not null, kind text not null, label text not null, songs int not null, data text not null);
+insert or ignore into setting(key,value) select 'tidy', case when exists(select 1 from song) then 'ask' else 'on' end;
 `}
 
 func Open(path string) (*Store, error) {

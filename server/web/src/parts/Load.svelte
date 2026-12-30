@@ -2,7 +2,7 @@
   // Fetches a page's data, keeps the old picture while refreshing, and says what went wrong.
   import type { Snippet } from 'svelte'
   import { get } from '../api'
-  import { router } from '../state.svelte'
+  import { over, router } from '../state.svelte'
   import Icon from './Icon.svelte'
   let { path, show, again = 0 }: { path: string; show: Snippet<[T]>; again?: number } = $props()
   let v = $state.raw<T | null>(null), error = $state(''), at = ''
@@ -11,7 +11,7 @@
     at = p
     try { const x = await get<T>(p); if (at === p) { v = x; error = '' } } catch (e) { if (at === p) error = (e as Error).message }
   }
-  $effect(() => { again; load(path) })
+  $effect(() => { again; over.edited; load(path) })
 </script>
 
 {#if v}{@render show(v)}

@@ -63,9 +63,12 @@ class Overlay {
   face = $state.raw<Artist | null>(null) // whose picture is being chosen
   quick = $state(false) // the search that opens over any page
   cast = $state(false) // choosing where to play
+  details = $state.raw<Song | null>(null) // whose details are open
+  edit = $state.raw<Song[] | null>(null) // whose details are being changed
+  edited = $state(0) // counts up after names change, so pages look again
   joined = $state(0) // counts up, so pages know to look again
   pictured = $state(0)
-  get busy() { return !!(this.menu || this.adding || this.ask || this.art || this.face || this.join || this.quick || this.cast) }
+  get busy() { return !!(this.menu || this.adding || this.ask || this.art || this.face || this.join || this.quick || this.cast || this.details || this.edit) }
   open(e: MouseEvent, items: Choice[]) {
     const el = e.currentTarget as HTMLElement, r = el.getBoundingClientRect()
     e.stopPropagation()
@@ -143,6 +146,17 @@ export const canFade = (() => { const a = new Audio(); a.volume = .5; return a.v
 
 class Player {
   queue = $state.raw<Song[]>([])
+  // New names for songs that are queued. The sound carries on.
+  patch(songs: Song[]) {
+    if (!songs.length) return
+    const by = new Map(songs.map((s) => [s.id, s])), now = (s: Song) => { const n = by.get(s.id); return n ? { ...s, ...n, why: s.why } : s }
+    const ready = this.#ready?.id
+    this.queue = this.queue.map(now)
+    this.#order = this.#order.map(now)
+    if (ready) this.#ready = this.queue.find((s) => s.id === ready) ?? null
+    this.#describe()
+    this.save()
+  }
   index = $state(0)
   playing = $state(false)
   waiting = $state(false)
@@ -602,10 +616,22 @@ export const player = new Player()
 export const folderOf = (s: Song) => s.path.replace(/[\\/][^\\/]*$/, '')
 export const folderHref = (path: string) => '/library?tab=Folders&path=' + encodeURIComponent(path)
 
+// Names have changed: pages look again, and the queue learns the new ones.
+export async function renamed() {
+  over.edited++
+  const ids = [...new Set(player.queue.map((s) => s.id))].slice(0, 2000)
+  if (ids.length) player.patch(await post<Song[]>('/songs/these', { ids }).catch(() => []))
+}
+export async function undo(change: string) {
+  if (await trying(() => post(`/changes/${change}/undo`), 'Undone')) await renamed()
+}
+
 export const songMenu = (s: Song, more: Choice[] = []): Choice[] => [
   { icon: 'queue', label: 'Play next', run: () => player.add([s], true) },
   { icon: 'plus', label: 'Add to the queue', run: () => player.add([s], false) },
   ...(me.guest ? [] : [{ icon: 'save', label: 'Add to a playlist', run: () => (over.adding = [s.id]) } as Choice]),
+  { icon: 'file', label: 'Song details', run: () => (over.details = s), line: true },
+  ...(me.owner ? [{ icon: 'edit', label: 'Edit details', run: () => (over.edit = [s]) } as Choice] : []),
   { icon: 'disc', label: 'Go to the album', run: () => router.go('/album/' + s.albumId), line: true },
   { icon: 'user', label: 'Go to the artist', run: () => router.go('/artist/' + s.artistId) },
   ...(s.path ? [{ icon: 'folder', label: 'Open its folder', run: () => router.go(folderHref(folderOf(s))) } as Choice] : []),

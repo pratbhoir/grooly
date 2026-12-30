@@ -88,6 +88,7 @@ type info struct {
 	ms                                int64
 	level                             Level
 	guessed                           bool // the title or artist came from the file name
+	raw                               raw  // what the file says, before any tidying or edits
 	err                               error
 }
 
@@ -148,6 +149,18 @@ func read(root string, f found) (in info) {
 	if cdDir.MatchString(filepath.Base(dir)) {
 		dir = filepath.Dir(dir)
 	}
+	r := &in.raw
+	if in.title == "" {
+		r.Guess |= guessTitle
+	}
+	if in.artist == "" {
+		r.Guess |= guessArtist
+	}
+	r.Name = strings.TrimSuffix(filepath.Base(f.path), filepath.Ext(f.path))
+	r.Dir = dir
+	if rel, e := filepath.Rel(root, dir); e == nil && rel != "." {
+		r.Top = strings.Split(rel, string(filepath.Separator))[0]
+	}
 	if in.title == "" || in.artist == "" {
 		in.guessed = true
 		name := strings.TrimSuffix(filepath.Base(f.path), filepath.Ext(f.path))
@@ -173,13 +186,101 @@ func read(root string, f found) (in info) {
 	in.artists = split(in.artist, tags["ARTIST"], tags["ARTISTS"])
 	if in.album == "" {
 		in.album = filepath.Base(dir)
+		r.Guess |= guessAlbum
 	}
-	owner := norm(in.albumArtist)
-	if owner == "" { // without an album artist, a folder keeps an album together
-		owner = "dir:" + dir
-	}
-	in.albumKey = norm(in.album) + "|" + owner
+	r.Title, r.Artist, r.Album, r.AlbumArtist, r.Artists = in.title, in.artist, in.album, in.albumArtist, in.artists
+	r.Tags = slices.Concat(tags["ARTIST"], tags["ARTISTS"])
+	r.Genre, r.Lang, r.LangSrc, r.Disc, r.No, r.Year = in.genre, in.lang, in.langSrc, in.disc, in.no, in.year
 	return
+}
+
+// settleLang decides the language from the tag, the folder or the script of the name.
+func (i *info) settleLang(folder string) {
+	if i.langSrc == "you" {
+		return
+	}
+	if i.langSrc != "tag" && folder != "" {
+		i.lang, i.langSrc = folder, "folder"
+	} else if i.lang == "" {
+		if i.lang = script(i.title + " " + i.album); i.lang != "" {
+			i.langSrc = "script"
+		}
+	}
+}
+
+// albumOf finds or makes the album a song belongs to by its names. own is that album,
+// album the one it was joined into, which is the same when nobody joined it.
+func albumOf(tx *sql.Tx, i info) (album, own int64, err error) {
+	if own, err = upsert(tx, "album", i.albumKey, i.album); err != nil {
+		return
+	}
+	if i.albumArtist != "" {
+		a, err := artistID(tx, i.albumArtist)
+		if err != nil {
+			return 0, 0, err
+		}
+		if _, err = tx.Exec("update album set own_id=?1,artist_id=coalesce((select to_id from artist_join where from_id=?1),?1) where id=?2", a, own); err != nil {
+			return 0, 0, err
+		}
+	}
+	album, err = joined(tx, own, 0)
+	return
+}
+
+// writeSong saves a song's names. changed says that some artists were joined or renamed.
+func writeSong(tx *sql.Tx, song int64, fresh bool, i info, album, added int64, e edits, changed bool) (err error) {
+	var by []int64
+	for _, n := range i.artists {
+		id, err := artistID(tx, n)
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(by, id) {
+			by = append(by, id)
+		}
+	}
+	artist := by[0]
+	gsrc := ""
+	if i.genre != "" {
+		gsrc = "tag"
+		if _, mine := e["genre"]; mine {
+			gsrc = "you"
+		}
+	} else if _, mine := e["genre"]; mine {
+		gsrc = "you" // emptied by a person: not filled in again
+	}
+	if fresh {
+		_, err = tx.Exec("insert into song(id,title,artist,artist_id,own_artist,own_id,album_id,disc,no,ms,added,genre,genre_src,lang,lang_src) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+			song, i.title, i.artist, artist, i.artist, artist, album, i.disc, i.no, i.ms, added, i.genre, gsrc, i.lang, i.langSrc)
+	} else {
+		if _, err = tx.Exec("update song set title=?,artist=?,artist_id=?,own_artist=?,own_id=?,album_id=?,disc=?,no=?,ms=?,genre=?,genre_src=?,lang=?,lang_src=? where id=?",
+			i.title, i.artist, artist, i.artist, artist, album, i.disc, i.no, i.ms, i.genre, gsrc, i.lang, i.langSrc, song); err != nil {
+			return err
+		}
+		for _, t := range []string{"song_artist", "credit"} {
+			if _, err = tx.Exec("delete from "+t+" where song_id=?", song); err != nil {
+				return err
+			}
+		}
+		_, err = tx.Exec("delete from find where rowid=?", song)
+	}
+	if err != nil {
+		return err
+	}
+	for _, a := range by {
+		for _, t := range []string{"song_artist", "credit"} {
+			if _, err = tx.Exec("insert into "+t+"(song_id,artist_id) values(?,?)", song, a); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err = tx.Exec("insert into find(rowid,title,artist,album) values(?,?,?,?)", song, i.title, i.artist, i.album); err != nil {
+		return err
+	}
+	if changed {
+		err = settle(tx, song)
+	}
+	return err
 }
 
 // audioKey identifies the sound itself, leaving out tags, so a song is still
@@ -446,6 +547,9 @@ func (s *Store) Scan(ctx context.Context, folder Folder, workers int, progress f
 		err = s.finish()
 	}
 	if err == nil {
+		err = s.fillRaw(nil) // songs from before their details were kept
+	}
+	if err == nil {
 		_, err = s.w.Exec("update folder set scanned=? where id=?", time.Now().UnixMilli(), folder.ID)
 		s.auto.clear()
 	}
@@ -477,38 +581,36 @@ func artistID(tx *sql.Tx, name string) (int64, error) {
 
 func (p *putter) put(tx *sql.Tx, i info) (err error) {
 	known, gone, goneAt, rep := p.known, p.gone, p.goneAt, p.rep
-	var by []int64
-	for _, n := range i.artists {
-		id, err := artistID(tx, n)
-		if err != nil {
-			return err
+	// Which names it gets depends on edits, which belong to a song: find that first by the file.
+	of := func(song int64) (info, edits, error) {
+		e := edits{}
+		if song != 0 {
+			var err error
+			if e, err = loadEdit(tx, song); err != nil {
+				return i, nil, err
+			}
 		}
-		if !slices.Contains(by, id) {
-			by = append(by, id)
-		}
+		x := effective(i.raw, e, tidying(tx))
+		x.found, x.ms, x.kbps, x.level, x.audio, x.format = i.found, i.ms, i.kbps, i.level, i.audio, i.format
+		x.settleLang(p.folder.Lang)
+		return x, e, nil
 	}
-	artist := by[0]
-	album, err := upsert(tx, "album", i.albumKey, i.album)
+	var guess int64
+	if r := known[i.path]; r != nil {
+		guess = r.song
+	} else if l := gone[i.audio]; i.audio != "" && len(l) > 0 {
+		guess = l[0].song
+	}
+	named, _, err := of(guess)
 	if err != nil {
 		return err
 	}
-	if i.year > 0 {
-		if _, err = tx.Exec("update album set year=? where id=? and year=0", i.year, album); err != nil {
-			return err
-		}
+	_, own, err := albumOf(tx, named)
+	if err != nil {
+		return err
 	}
-	if i.albumArtist != "" {
-		a, err := artistID(tx, i.albumArtist)
-		if err != nil {
-			return err
-		}
-		if _, err = tx.Exec("update album set own_id=?1,artist_id=coalesce((select to_id from artist_join where from_id=?1),?1) where id=?2", a, album); err != nil {
-			return err
-		}
-	}
-
-	own := album
-	if album, err = joined(tx, own, 0); err != nil {
+	album, err := joined(tx, own, 0)
+	if err != nil {
 		return err
 	}
 
@@ -520,11 +622,18 @@ func (p *putter) put(tx *sql.Tx, i info) (err error) {
 		rep.Changed++
 		if i.audio != "" && r.audio != "" && i.audio != r.audio {
 			// Different sound under the same name: a better copy keeps the song, another title does not.
-			var title string
-			if err = tx.QueryRow("select title from song where id=?", song).Scan(&title); err != nil {
+			// Compared with what the old file said, so tidying and edits do not look like another song.
+			before, had, err := loadRaw(tx, song)
+			if err != nil {
 				return err
 			}
-			if norm(title) != norm(i.title) {
+			title := before.Title
+			if !had {
+				if err = tx.QueryRow("select title from song where id=?", song).Scan(&title); err != nil {
+					return err
+				}
+			}
+			if norm(title) != norm(i.raw.Title) && norm(title) != norm(named.title) {
 				song = 0
 				if o := p.sounds[i.audio]; o != nil && o != r { // two files swapped names
 					song = o.song
@@ -562,60 +671,44 @@ func (p *putter) put(tx *sql.Tx, i info) (err error) {
 			}
 		}()
 	}
-	lang, src := i.lang, i.langSrc
-	if src != "tag" && p.folder.Lang != "" {
-		lang, src = p.folder.Lang, "folder"
-	} else if lang == "" {
-		if lang = script(i.title + " " + i.album); lang != "" {
-			src = "script"
-		}
-	}
-	gsrc := ""
-	if i.genre != "" {
-		gsrc = "tag"
-	}
-	if song == 0 {
-		song = newID()
-		rep.New++
-		added := p.now.UnixMilli()
-		if p.folder.Scanned == 0 { // the first scan of a folder: go by the age of the file
-			added = min(added, i.mtime/1e6)
-		}
-		_, err = tx.Exec("insert into song(id,title,artist,artist_id,own_artist,own_id,album_id,disc,no,ms,added,genre,genre_src,lang,lang_src) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-			song, i.title, i.artist, artist, i.artist, artist, album, i.disc, i.no, i.ms, added, i.genre, gsrc, lang, src)
-	} else {
-		if _, err = tx.Exec("update song set title=?,artist=?,artist_id=?,own_artist=?,own_id=?,album_id=?,disc=?,no=?,ms=?,genre=?,genre_src=?,lang=?,lang_src=? where id=?",
-			i.title, i.artist, artist, i.artist, artist, album, i.disc, i.no, i.ms, i.genre, gsrc, lang, src, song); err != nil {
-			return err
-		}
-		for _, t := range []string{"song_artist", "credit"} {
-			if _, err = tx.Exec("delete from "+t+" where song_id=?", song); err != nil {
-				return err
-			}
-		}
-		_, err = tx.Exec("delete from find where rowid=?", song)
-	}
+	n, e, err := of(song)
 	if err != nil {
 		return err
 	}
-	for _, a := range by {
-		for _, t := range []string{"song_artist", "credit"} {
-			if _, err = tx.Exec("insert into "+t+"(song_id,artist_id) values(?,?)", song, a); err != nil {
-				return err
-			}
+	if n.albumKey != named.albumKey { // the song turned out to be another one, with other edits
+		if _, own, err = albumOf(tx, n); err != nil {
+			return err
+		}
+		if album, err = joined(tx, own, song); err != nil {
+			return err
 		}
 	}
-	if _, err = tx.Exec("insert into find(rowid,title,artist,album) values(?,?,?,?)", song, i.title, i.artist, i.album); err != nil {
-		return err
+	if n.year > 0 {
+		q := "update album set year=? where id=? and year=0"
+		if _, mine := e["year"]; mine {
+			q = "update album set year=? where id=?"
+		}
+		if _, err = tx.Exec(q, n.year, own); err != nil {
+			return err
+		}
 	}
 	var changed bool // some artists were joined or renamed
 	if err = tx.QueryRow("select exists(select 1 from artist_join) or exists(select 1 from artist where own<>'')").Scan(&changed); err != nil {
 		return err
 	}
-	if changed {
-		if err = settle(tx, song); err != nil {
-			return err
+	fresh, added := song == 0, p.now.UnixMilli()
+	if fresh {
+		song = newID()
+		rep.New++
+		if p.folder.Scanned == 0 { // the first scan of a folder: go by the age of the file
+			added = min(added, i.mtime/1e6)
 		}
+	}
+	if err = writeSong(tx, song, fresh, n, album, added, e, changed); err != nil {
+		return err
+	}
+	if err = saveRaw(tx, song, i.raw); err != nil {
+		return err
 	}
 	if file == 0 {
 		file = newID()

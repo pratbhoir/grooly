@@ -10,6 +10,10 @@ export type Want = { title: string; artist: string; ms: number; song: string }
 export type Request = { id: string; by: string; name: string; source: string; state: 'asked' | 'approved' | 'declined' | 'ready'; reason: string; playlist: string; auto: boolean; created: number; total: number; here: number; covers: string[]; missing: Want[] }
 export type Folder = { id: string; path: string; lang: string; scanned: number; songs: number; missing: number }
 
+export type Field = { value: string; from: '' | 'you' | 'tidied' | 'file' | 'name' | 'artist' | 'folder' | 'script'; file: string }
+export type Details = { fields: Record<string, Field>; edited: boolean; kept: boolean; path?: string; kbps: number; format: string; size: number; ms: number }
+export type Change = { id: string; at: number; kind: 'edit' | 'reset' | 'tidy'; label: string; songs: number }
+
 export class Problem extends Error { constructor(public code: number, text: string) { super(text) } }
 
 let left = () => {}

@@ -8,6 +8,7 @@
   import Glow from '../parts/Glow.svelte'
   import Head from '../parts/Head.svelte'
   import Icon from '../parts/Icon.svelte'
+  import Notice from '../parts/Notice.svelte'
   import Seek from '../parts/Seek.svelte'
   import SongRow from '../parts/SongRow.svelte'
 
@@ -39,6 +40,8 @@
   <a class="look hide" href="/search"><Icon name="search" size={22} />Search your music</a>
   <a class="i acc" href="/settings" aria-label="Account and settings"><Icon name="user" /></a>
 </header>
+
+{#if me.owner}<Notice read={load} />{/if}
 
 {#if waiting}<a class="panel row tell" href="/server?tab=Requests"><Icon name="into" /><span style="flex:1">{many(waiting, 'request')} for music {waiting === 1 ? 'is' : 'are'} waiting for you</span><Icon name="fwd" size={20} /></a>{/if}
 

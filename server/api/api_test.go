@@ -122,7 +122,7 @@ func TestWhoMayDoWhat(t *testing.T) {
 		{"DELETE", "/history", 401, false, true, true},
 		{"GET", "/users", 401, false, false, false}, {"GET", "/server", 401, false, false, false}, {"GET", "/requests", 401, false, false, false}, {"GET", "/folders", 401, false, false, false},
 		{"GET", "/disk", 401, false, false, false}, {"GET", "/backup", 401, false, false, false}, {"POST", "/scan", 401, false, false, false}, {"GET", "/tidy", 401, false, false, false}, {"POST", "/covers", 401, false, false, false}, {"DELETE", "/covers", 401, false, false, false}, {"PUT", "/albums/1/cover", 401, false, false, false}, {"DELETE", "/albums/1/cover", 401, false, false, false}, {"POST", "/joins", 401, false, false, false}, {"DELETE", "/joins/1", 401, false, false, false}, {"POST", "/apart", 401, false, false, false}, {"POST", "/add", 401, false, false, false},
-		{"POST", "/requests/1/approve", 401, false, false, false}, {"DELETE", "/users/1", 401, false, false, false}, {"PUT", "/server", 401, false, false, false}, {"POST", "/users/1/password", 401, false, false, false},
+		{"POST", "/requests/1/approve", 401, false, false, false}, {"GET", "/names", 401, false, false, false}, {"POST", "/names", 401, false, false, false}, {"POST", "/details", 401, false, false, false}, {"POST", "/details/reset", 401, false, false, false}, {"POST", "/changes/1/undo", 401, false, false, false}, {"DELETE", "/users/1", 401, false, false, false}, {"PUT", "/server", 401, false, false, false}, {"POST", "/users/1/password", 401, false, false, false},
 	} {
 		for _, w := range []struct {
 			who, token string

@@ -2,6 +2,8 @@
   // Loads a long list piece by piece while scrolling.
   import type { Snippet } from 'svelte'
   import { get } from '../api'
+  import { over } from '../state.svelte'
+  import { untrack } from 'svelte'
   let { path, step = 60, show, empty = 'Nothing here yet.' }: { path: string; step?: number; show: Snippet<[T[]]>; empty?: string } = $props()
   let list = $state.raw<T[]>([]), end = $state(false), error = $state(''), busy = false, at = ''
   async function more() {
@@ -17,6 +19,21 @@
     } catch (e) { error = (e as Error).message } finally { busy = false; if (p !== at) more() }
   }
   $effect(() => { if (path !== at) { at = path; list = []; end = false; more() } })
+  // Names changed: fetch what is on screen again, without losing the place.
+  async function again() {
+    const p = path, want = list.length
+    if (!want) return
+    let l: T[] = []
+    while (l.length < want) {
+      const n = Math.min(500, want - l.length)
+      const part = await get<T[]>(`${p}${p.includes('?') ? '&' : '?'}limit=${n}&skip=${l.length}`).catch(() => null)
+      if (!part) return
+      l = [...l, ...part]
+      if (part.length < n) break
+    }
+    if (p === at) list = l
+  }
+  $effect(() => { if (over.edited) untrack(again) })
   const watch = (el: HTMLElement) => {
     const o = new IntersectionObserver((e) => { if (e[0].isIntersecting) more() }, { rootMargin: '1200px' })
     o.observe(el)

@@ -190,6 +190,7 @@ func (s *Server) Handler() http.Handler {
 	s.adding(member, owner)
 	s.running(owner)
 	s.tidying(owner)
+	s.details(user, owner)
 	s.aboutArtists(user, member, owner)
 	s.measuring(owner)
 	s.sizes(user, owner)

@@ -8,16 +8,17 @@
   import { changed, over, router, trying } from '../state.svelte'
   import Cover from './Cover.svelte'
   import Face from './Face.svelte'
+  import Names from './Names.svelte'
   import Switch from './Switch.svelte'
   let { on, look, facesOn, faces, reload }: { on: boolean; look: Look; facesOn: boolean; faces: Look; reload: () => Promise<void> } = $props()
-  type Sub = 'covers' | 'albums' | 'artists'
+  type Sub = 'songs' | 'covers' | 'albums' | 'artists'
   type X = Album | Artist
   type Join = { id: string; name: string; songs: number; to: string; into: string }
   type V<T> = { found: T[]; bare: T[]; same: T[][]; joins: Join[] }
-  const sub = $derived((new URLSearchParams(router.path.split('?')[1] ?? '').get('of') ?? 'covers') as Sub)
+  const sub = $derived((new URLSearchParams(router.path.split('?')[1] ?? '').get('of') ?? 'songs') as Sub)
   let v = $state.raw<V<Album> | null>(null), w = $state.raw<V<Artist> | null>(null), error = $state(''), busy = $state(false), all = $state(false)
   let keep = $state<Record<string, string>>({}), out = $state<Record<string, boolean>>({}) // the one that stays; those left out
-  const load = () => (sub === 'artists' ? get<V<Artist>>('/tidy/artists').then((x) => { w = x }) : get<V<Album>>('/tidy').then((x) => { v = x })).then(() => (error = '')).catch((e) => (error = e.message))
+  const load = () => sub === 'songs' ? Promise.resolve() : (sub === 'artists' ? get<V<Artist>>('/tidy/artists').then((x) => { w = x }) : get<V<Album>>('/tidy').then((x) => { v = x })).then(() => (error = '')).catch((e) => (error = e.message))
   $effect(() => { sub; look.found; look.running; faces.found; faces.running; over.joined; over.pictured; load() })
   const act = async (f: () => Promise<unknown>, done?: string) => { busy = true; await trying(f, done); await Promise.all([reload(), load()]); busy = false }
   const key = (g: X[]) => g.map((a) => a.id).join()
@@ -44,9 +45,11 @@
   {#if x.joins.length}<section class="sec"><h2>{joined}</h2><ul class="list">{#each x.joins as j (j.id)}<li class="r">{#if path === '/joins/'}<Cover id={j.to} size={48} />{:else}<Face of={{ id: j.id, name: j.name }} />{/if}<span style="flex:1;min-width:0"><b class="cut" style="display:block">{j.name}</b><span class="small soft cut" style="display:block">{many(j.songs, 'song')}, now part of {j.into}</span></span><button type="button" class="f" disabled={busy} onclick={() => act(() => del(path + j.id), 'Split again')}>Split</button></li>{/each}</ul></section>{/if}
 {/snippet}
 
-<div class="subs" role="group" aria-label="Tidy up">{#each [['covers', 'Covers'], ['albums', 'Albums'], ['artists', 'Artists']] as const as [k, t]}<button type="button" aria-pressed={sub === k} onclick={() => go(k)}>{t}</button>{/each}</div>
+<div class="subs" role="group" aria-label="Tidy up">{#each [['songs', 'Songs'], ['covers', 'Covers'], ['albums', 'Albums'], ['artists', 'Artists']] as const as [k, t]}<button type="button" aria-pressed={sub === k} onclick={() => go(k)}>{t}</button>{/each}</div>
 {#if error}<p class="err" role="alert">{error}</p>{/if}
-{#if sub === 'covers'}
+{#if sub === 'songs'}
+  <Names />
+{:else if sub === 'covers'}
   <section class="sec"><h2>Missing covers</h2>
     <div><Switch title="Look for missing covers online" sub="Sends the name and artist of albums without a cover to musicbrainz.org, and fetches pictures from the Cover Art Archive. They are kept on this server; your music files are not changed." {on} set={(x) => act(() => put('/server', { onlineCovers: x }))} />
       {#if on}{@render progress(look, 'cover', '/covers', 'Checking which albums have no cover')}{/if}</div></section>

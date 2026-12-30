@@ -1,6 +1,6 @@
 <script lang="ts">
   import { get, many, type Album, type Artist, type Group, type Song } from '../api'
-  import { player, router } from '../state.svelte'
+  import { over, player, router } from '../state.svelte'
   import Card from '../parts/Card.svelte'
   import Cover from '../parts/Cover.svelte'
   import Face from '../parts/Face.svelte'
@@ -14,6 +14,7 @@
   let n = 0
   $effect(() => {
     const text = q.trim(), me = ++n
+    over.edited // names may have changed
     const t = setTimeout(async () => {
       router.go('/search' + (text ? '?q=' + encodeURIComponent(text) : ''), true)
       if (!text) { found = null; return }
