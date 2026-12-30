@@ -2,6 +2,7 @@
   import { clock, long, many, post, type Song } from '../api'
   import { lyrics, type Line } from '../lyrics.svelte'
   import { likes, me, notes, over, player, prefs, router, songMenu } from '../state.svelte'
+  import CheckAgain from '../parts/CheckAgain.svelte'
   import Cover from '../parts/Cover.svelte'
   import Glow from '../parts/Glow.svelte'
   import Icon from '../parts/Icon.svelte'
@@ -21,7 +22,6 @@
   const hold = () => (held = Date.now() + 4000)
   const repeats = { off: 'all', all: 'one', one: 'off' } as const
   const shown = $derived(player.queue.slice(player.index, player.index + 100)), rest = $derived(player.queue.slice(player.index + 1))
-  const written = $derived(lyrics.foreign ? prefs.script : 'original')
 
   // ---------- The queue
   const keep = () => (over.ask = { title: 'Keep the queue as a playlist', text: many(player.queue.length, 'song') + ', in the order they play.', field: 'Name', value: player.from?.title.replace(/^Search: /, '') ?? '', button: 'Keep', run: async (name) => {
@@ -71,7 +71,7 @@
   }
 </script>
 
-{#snippet words(l: Line)}{#if written !== 'original' && l.en !== l.text}{l.en}{#if written === 'both'}<span class="was">{l.text}</span>{/if}{:else}{l.text || (lyrics.timed ? '♪' : '\u00a0')}{/if}{/snippet}
+{#snippet words(l: Line)}{l.text || (lyrics.timed ? '♪' : '\u00a0')}{#if l.was}<span class="was" dir="auto">{l.was}</span>{/if}{/snippet}
 <svelte:window onkeydown={(e) => { if (e.key === 'Escape' && !e.defaultPrevented && !over.busy) router.back() }} />
 {#if s}
 <div class="app full">
@@ -90,8 +90,8 @@
         {#if lyrics.foreign && lyrics.state === 'ready'}<div class="script"><Script /></div>{/if}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
         <div class="words" class:plain={!lyrics.timed} bind:this={box} onwheel={hold} ontouchmove={hold} tabindex="0" role="region" aria-label="Lyrics">
-          {#if lyrics.state === 'ready'}{#each lyrics.lines as l, i}{#if lyrics.timed}<button type="button" data-i={i} class:now={i === lyrics.now} class:gone={i < lyrics.now} aria-current={i === lyrics.now} onclick={() => { held = 0; player.seek(l.at) }}>{@render words(l)}</button>{:else}<p>{@render words(l)}</p>{/if}{/each}
-          {:else if lyrics.state === 'loading'}<p class="msg">Looking for the words…</p>{:else if lyrics.state === 'none'}<p class="msg">No lyrics for this song.</p>{#if me.owner}<p class="soft">Grooly reads lyrics inside the song or in an .lrc file beside it. It can also look online: see This server.</p>{/if}{:else}<p class="msg">The lyrics could not be loaded.</p>{/if}
+          {#if lyrics.state === 'ready'}{#if !lyrics.timed}<div class="note"><span class="small soft">These words have no times, so they do not move with the song.</span><CheckAgain /></div>{/if}{#each lyrics.lines as l, i}{#if lyrics.timed}<button type="button" dir="auto" data-i={i} class:now={i === lyrics.now} class:gone={i < lyrics.now} aria-current={i === lyrics.now} onclick={() => { held = 0; player.seek(l.at) }}>{@render words(l)}</button>{:else}<p dir="auto">{@render words(l)}</p>{/if}{/each}
+          {:else if lyrics.state === 'loading'}<p class="msg">Looking for the words…</p>{:else if lyrics.state === 'music'}<p class="msg">♪ This song has no words.</p><div class="note"><CheckAgain /></div>{:else if lyrics.state === 'none'}<p class="msg">No lyrics for this song.</p><div class="note"><CheckAgain /></div>{#if me.owner}<p class="soft">Grooly reads lyrics inside the song or in an .lrc file beside it. It can also look online: see This server.</p>{/if}{:else}<p class="msg">The lyrics could not be loaded.</p>{/if}
         </div>
       {:else}
         <p class="soft2">{rest.length ? `${many(rest.length, 'song')} to come, ${long(rest.reduce((n, x) => n + x.ms, 0))}.` : 'Nothing comes after this song.'}{player.shuffle && prefs.apart && rest.length > 1 ? ' Shuffled, with each artist’s songs apart.' : ''}</p>
@@ -118,12 +118,15 @@
   .keys { display: flex; align-items: center; justify-content: space-between }
   .right2 { display: flex; flex-direction: column; min-height: 0; gap: 16px; padding-top: 12px }
   .words { flex: 1; min-height: 0; overflow: auto; scrollbar-width: none; position: relative; padding: 24px 0 40vh; -webkit-mask-image: linear-gradient(transparent, #000 28px, #000 82%, transparent); mask-image: linear-gradient(transparent, #000 28px, #000 82%, transparent) }
-  .words button, .words p { display: block; width: 100%; border: 0; background: none; text-align: left; padding: 10px 0; margin: 0; color: rgba(255,255,255,.66); font: 700 clamp(22px, 2.3vw, 32px)/1.35 Roboto, 'Nirmala UI', 'Noto Sans Devanagari', 'Noto Sans Gurmukhi', system-ui, sans-serif; cursor: pointer; transition: color .25s; overflow-wrap: anywhere }
+  .words button, .words p { display: block; width: 100%; border: 0; background: none; text-align: start; padding: 10px 0; margin: 0; color: rgba(255,255,255,.66); font: 700 clamp(22px, 2.3vw, 32px)/1.35 Roboto, 'Nirmala UI', 'Noto Sans Devanagari', 'Noto Sans Gurmukhi', system-ui, sans-serif; cursor: pointer; transition: color .25s; overflow-wrap: anywhere }
   .words .gone { color: rgba(255,255,255,.5) }
   .words .now { color: #fff; font-size: clamp(26px, 2.8vw, 40px); font-weight: 900 }
   .words p { cursor: auto }
   .plain p { font-size: 20px; font-weight: 500; padding: 4px 0; color: #eee }
   .words .soft { font-size: 16px; font-weight: 400 }
+  .words .note { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding-bottom: 14px }
+  .note .soft { font-size: 14px }
+  .words .note :global(button) { display: inline-flex; width: auto; font: 500 14px Roboto, system-ui, sans-serif; color: #fff; padding: 0 16px; background: rgba(255,255,255,.14); cursor: pointer }
   .queue { flex: 1; min-height: 0; overflow: auto; margin: 0 }
   .line { display: flex; align-items: center }
   .line > :global(li) { flex: 1; min-width: 0 }

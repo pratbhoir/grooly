@@ -10,10 +10,8 @@ import (
 	"image/jpeg"
 	_ "image/png"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -367,61 +365,6 @@ func square(b []byte, size int, height float64) (out []byte) {
 		return nil
 	}
 	return w.Bytes()
-}
-
-var timed = regexp.MustCompile(`(?m)^\s*\[\d{1,3}:\d{2}`)
-
-// lyrics looks beside the file, inside it, in what was saved before, and online only if the owner allows it.
-func (s *Server) lyrics(a *ask) (any, error) {
-	x, err := s.db.Song(a.user.ID, a.id("id"))
-	if err != nil {
-		return nil, err
-	}
-	answer := func(t, source string) (any, error) {
-		return m{"text": t, "timed": timed.MatchString(t), "source": source, "online": s.db.Setting("onlineLyrics") == "1"}, nil
-	}
-	path, _, _, err := s.db.File(a.user.ID, x.ID)
-	if err != nil {
-		return nil, err
-	}
-	if b, err := os.ReadFile(strings.TrimSuffix(path, filepath.Ext(path)) + ".lrc"); err == nil && len(b) < 1<<20 && len(bytes.TrimSpace(b)) > 0 {
-		return answer(strings.ToValidUTF8(strings.TrimPrefix(string(b), "\ufeff"), ""), "file")
-	}
-	plain := ""
-	if tags, err := taglib.ReadTags(path); err == nil {
-		for _, k := range []string{"SYNCEDLYRICS", "LYRICS", "UNSYNCEDLYRICS"} {
-			if t := strings.TrimSpace(strings.Join(tags[k], "\n")); t != "" {
-				if timed.MatchString(t) {
-					return answer(t, "file")
-				}
-				if plain == "" {
-					plain = t
-				}
-			}
-		}
-	}
-	if t, src := s.db.Lyric(x.ID); t != "" {
-		return answer(t, src)
-	}
-	if s.db.Setting("onlineLyrics") == "1" {
-		if t, err := s.lrclib(a, x); err == nil && t != "" && (plain == "" || timed.MatchString(t)) {
-			s.db.SaveLyric(x.ID, t, "LRCLIB", time.Now().UnixMilli())
-			return answer(t, "LRCLIB")
-		}
-	}
-	return answer(plain, "file")
-}
-
-func (s *Server) lrclib(a *ask, x store.Song) (string, error) {
-	q := url.Values{"track_name": {x.Title}, "artist_name": {x.Artist}, "duration": {fmt.Sprint(x.Ms / 1000)}}
-	var r struct{ SyncedLyrics, PlainLyrics string }
-	if err := s.get(a.Context(), s.urls.lyrics+"/api/get?"+q.Encode(), &r); err != nil {
-		return "", err
-	}
-	if r.SyncedLyrics != "" {
-		return r.SyncedLyrics, nil
-	}
-	return r.PlainLyrics, nil
 }
 
 func decode(r *http.Response, v any) error {

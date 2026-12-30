@@ -13,7 +13,7 @@ downloads that survive interruptions, and playing for hours with the screen off.
 
 - Sign in by scanning the web client's code (Settings, Devices), or by typing the address
 - Home, Search, Library, albums, artists, folders and favourites
-- Now Playing, synced lyrics (Punjabi, Hindi and Gujarati also in English letters), queue editing, shuffle, repeat and a sleep timer
+- Now Playing, synced lyrics (other scripts such as Hindi, Urdu, Punjabi or Tamil also in English letters), queue editing, shuffle, repeat and a sleep timer
 - Playlists: make, fill, sort, rename, pin and delete them, shared with the web client
 - Downloads of songs, albums, artists, playlists and whole folders, with covers and lyrics, playable without the server
 - Music files already on the phone, with their covers, next to the server's

@@ -200,8 +200,11 @@ String cleanPath(String p) => p.length > 1 && p.endsWith('/') ? p.substring(0, p
 
 /// What the search for a song's words came to.
 class LyricsFind {
-  const LyricsFind(this.lyrics, {this.online = false, this.stranger = false});
+  const LyricsFind(this.lyrics, {this.online = false, this.stranger = false, this.music = false});
   final Lyrics? lyrics;
+
+  /// True for a song that has no words.
+  final bool music;
 
   /// True when the server also looked online.
   final bool online;
@@ -243,9 +246,13 @@ class LyricLine {
 }
 
 class Lyrics {
-  const Lyrics(this.lines, {required this.synced});
+  const Lyrics(this.lines, {required this.synced, this.letters});
   final List<LyricLine> lines;
   final bool synced;
+
+  /// The same words in English letters, as the server wrote or found them. A version typed
+  /// by a person can have other lines at other times.
+  final Lyrics? letters;
 
   bool get isEmpty => lines.every((l) => l.text.trim().isEmpty);
 
@@ -253,11 +260,13 @@ class Lyrics {
 
   /// Reads what `readLrc` made. Returns null when there are no words.
   static Lyrics? of(Map<String, dynamic> j) {
+    final latin = j['letters'];
+    final letters = latin is Map ? of(Map<String, dynamic>.from(latin)) : null;
     final raw = j['lyrics'];
     if (raw is! List || raw.isEmpty) return null;
     final synced = j['synced'] == true;
     if (!synced) {
-      final l = Lyrics([for (final e in raw) LyricLine(Duration.zero, _s(e))], synced: false);
+      final l = Lyrics([for (final e in raw) LyricLine(Duration.zero, _s(e))], synced: false, letters: letters);
       return l.isEmpty ? null : l;
     }
     final lines = [
@@ -266,7 +275,7 @@ class Lyrics {
           for (final w in maps(e['words'])) LyricWord(_ms(w['time']), _s(w['text'])),
         ]),
     ]..sort((a, b) => a.at.compareTo(b.at));
-    final l = Lyrics(lines, synced: true);
+    final l = Lyrics(lines, synced: true, letters: letters);
     return l.isEmpty ? null : l;
   }
 

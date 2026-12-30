@@ -440,12 +440,20 @@ func (s *Store) Totals() (t Totals, err error) {
 	return
 }
 
-func (s *Store) Lyric(song int64) (body, source string) {
-	s.r.QueryRow("select body,source from lyric where song_id=?", song).Scan(&body, &source)
+// Lyric is what the search for a song's words came to. Body is empty when nothing was found.
+type Lyric struct {
+	Body, Source string
+	English      string // the same words in English letters, typed by a person
+	Music        bool   // the song has no words
+	At           int64
+}
+
+func (s *Store) Lyric(song int64) (l Lyric) {
+	s.r.QueryRow("select body,source,english,music,at from lyric where song_id=?", song).Scan(&l.Body, &l.Source, &l.English, &l.Music, &l.At)
 	return
 }
 
-func (s *Store) SaveLyric(song int64, body, source string, now int64) error {
-	_, err := s.w.Exec("insert into lyric(song_id,body,source,at) values(?,?,?,?) on conflict do update set body=excluded.body,source=excluded.source,at=excluded.at", song, body, source, now)
+func (s *Store) SaveLyric(song int64, l Lyric) error {
+	_, err := s.w.Exec("insert into lyric(song_id,body,source,english,music,at) values(?,?,?,?,?,?) on conflict do update set body=excluded.body,source=excluded.source,english=excluded.english,music=excluded.music,at=excluded.at", song, l.Body, l.Source, l.English, l.Music, l.At)
 	return err
 }

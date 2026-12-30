@@ -114,6 +114,12 @@ create table artist_join(from_id integer primary key references artist(id), to_i
 create table artist_apart(a_id int not null references artist(id), b_id int not null references artist(id), primary key(a_id, b_id)) without rowid;
 create table artist_art(artist_id integer primary key references artist(id), source text not null, body blob not null, credit text not null default '', link text not null default '', at int not null);
 create table user_artist(user_id int not null references user(id) on delete cascade, artist_id int not null references artist(id), liked int not null, primary key(user_id, artist_id)) without rowid;
+`,
+	// Words found before are looked up once more, for times and English letters they may lack.
+	`
+alter table lyric add column english text not null default '';
+alter table lyric add column music int not null default 0;
+update lyric set at=0;
 `}
 
 func Open(path string) (*Store, error) {

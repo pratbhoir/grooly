@@ -441,11 +441,26 @@ class Api {
 
   // --- Lyrics and plays ---------------------------------------------------
 
-  /// The words, and whether the server also looked online for them.
-  Future<({Map<String, dynamic> body, bool online})> lyrics(Track t) async {
+  /// The words as the server has them, in the form that is kept on the phone, and whether
+  /// it may look online. [again] has it look once more. Empty when it no longer has the song.
+  Future<({Map<String, dynamic> body, bool online})> lyrics(Track t, {bool again = false}) async {
     try {
-      final j = _map(await _json('GET', '/songs/${t.id}/lyrics'));
-      return (body: readLrc(text(j['text']), timed: j['timed'] == true), online: j['online'] == true);
+      // Looking online can take the server twenty seconds.
+      final j = _map(await _json('GET', '/songs/${t.id}/lyrics',
+          query: again ? {'again': 1} : null, patience: const Duration(seconds: 30)));
+      final timed = j['timed'] == true, online = j['online'] == true;
+      final letters = readLrc(text(j['letters']), timed: timed);
+      return (
+        body: <String, dynamic>{
+          ...readLrc(text(j['text']), timed: timed),
+          if (letters.isNotEmpty) 'letters': letters,
+          if (j['music'] == true) 'music': true,
+          if (online) 'online': true,
+          // A server that sends letters also keeps adverts out. Copies without this may hold them.
+          if (j.containsKey('letters')) 'v': 2,
+        },
+        online: online,
+      );
     } on ServerSaid catch (e) {
       if (e.status == 404) return (body: const <String, dynamic>{}, online: false);
       rethrow;

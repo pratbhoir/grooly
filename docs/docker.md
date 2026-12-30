@@ -62,6 +62,7 @@ Keep `DATA` on a drive inside the computer. The database can break on a network 
 | `latest` | The newest release. Use this one |
 | `0.1.0`, `0.1` | One release, or the newest of its line |
 | `edge` | The newest work, after every change. It may have rough edges |
+| `dev` | Work still being tried out. Use it on a copy of your data: an older Grooly may not open it afterwards |
 
 ## Moving from Grooly without Docker
 

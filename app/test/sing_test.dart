@@ -41,12 +41,12 @@ void main() {
       // With the server gone, lyrics seen before still open, and quickly.
       await h.demo('/demo/lyrics?hang=1');
       var clock = Stopwatch()..start();
-      expect((await app.findLyrics(clay)).lyrics!.lines.length, 18);
-      expect(clock.elapsedMilliseconds, inInclusiveRange(1500, 3500), reason: 'slow server');
+      expect((await app.findLyrics(clay).first).lyrics!.lines.length, 18);
+      expect(clock.elapsedMilliseconds, lessThan(500), reason: 'slow server');
       await h.demo('/demo/lyrics?hang=0');
       app.reachable.value = false;
       clock = Stopwatch()..start();
-      expect((await app.findLyrics(clay)).lyrics!.lines.length, 18);
+      expect((await app.findLyrics(clay).last).lyrics!.lines.length, 18);
       expect(clock.elapsedMilliseconds, lessThan(500), reason: 'no server');
       app.reachable.value = true;
       // English lyrics have nothing to switch.

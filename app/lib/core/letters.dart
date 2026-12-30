@@ -2,23 +2,24 @@ import 'models.dart';
 
 /// Writes Punjabi (Gurmukhi), Hindi (Devanagari) and Gujarati words in English letters,
 /// spelled the way song words usually are: "main ghar jaanda", not "maĩ ghara jāndā".
-/// Everything happens on the phone.
+/// The server writes these and many more scripts; this is for when it has not.
 
 /// Letters and signs of the three scripts, with the invisible joiners used between them.
 final _word = RegExp('[\u0900-\u0963\u0966-\u097F\u0A00-\u0A7F\u0A80-\u0AFF\u200C\u200D]+');
 final _script = RegExp('[\u0904-\u0939\u0958-\u0961\u0A05-\u0A39\u0A59-\u0A5E\u0A85-\u0AB9]');
 
-bool hasLetters(Lyrics l) => l.lines.any((e) => _script.hasMatch(e.text));
+bool hasLetters(Lyrics l) => l.letters != null || l.lines.any((e) => _script.hasMatch(e.text));
 
 final _written = Expando<Lyrics>();
 
-/// The same lyrics, times included, in English letters. Worked out once.
-Lyrics inLetters(Lyrics l) => _written[l] ??= Lyrics([
+/// The same lyrics, times included, in English letters: the server's if it sent some, or else
+/// worked out here once, for older servers and copies saved earlier.
+Lyrics inLetters(Lyrics l) => l.letters ?? (_written[l] ??= Lyrics([
       for (final e in l.lines)
         LyricLine(e.at, toLetters(e.text), [
           for (final (i, w) in e.words.indexed) LyricWord(w.at, toLetters(w.text, start: i == 0)),
         ]),
-    ], synced: l.synced);
+    ], synced: l.synced));
 
 /// [start] gives the first letter a capital when the text opens with a converted word.
 String toLetters(String text, {bool start = true}) {

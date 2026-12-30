@@ -162,9 +162,9 @@ void main() {
       await app.player.seek(const Duration(seconds: 12));
       await h.wait(1500);
       await h.shot('g03-lyrics');
-      final words = await app.findLyrics(low.tracks.first);
+      final words = await app.findLyrics(low.tracks.first).last;
       expect(words.lyrics!.synced, isTrue);
-      expect((await app.findLyrics(low.tracks[1])).lyrics, isNull);
+      expect((await app.findLyrics(low.tracks[1]).last).lyrics, isNull);
       await h.press(find.byTooltip('Close lyrics'), 'close');
       await h.press(find.byTooltip('Close player'), 'close');
 

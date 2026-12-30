@@ -22,6 +22,11 @@ class LyricsScreen extends ConsumerWidget {
     if (entry == null) return const Scaffold();
     final track = entry.track;
     final lyrics = ref.watch(lyricsProvider(track.id));
+    void again() {
+      ref.read(appProvider).askLyricsAgain(track.id);
+      ref.invalidate(lyricsProvider(track.id));
+    }
+
     final words = lyrics.value?.lyrics;
     final letters = ref.watch(settingsProvider.select((s) => s.letters));
     final size = ref.watch(settingsProvider.select((s) => s.lyricSize)).toDouble();
@@ -73,8 +78,9 @@ class LyricsScreen extends ConsumerWidget {
                 data: (found) => lyrics.isLoading && found.lyrics == null
                     ? const _Looking('Looking online. This can take a little while')
                     : found.lyrics == null
-                        ? _None(found, onAgain: () => ref.invalidate(lyricsProvider(track.id)))
-                        : _Body(letters ? inLetters(found.lyrics!) : found.lyrics!, entryId: entry.id, size: size),
+                        ? _None(found, checking: lyrics.isLoading, onAgain: again)
+                        : _Body(letters ? inLetters(found.lyrics!) : found.lyrics!,
+                            entryId: entry.id, size: size, online: found.online, checking: lyrics.isLoading, onAgain: again),
               ),
             ),
             const Padding(padding: EdgeInsets.fromLTRB(24, 4, 24, 0), child: SeekBar()),
@@ -85,6 +91,13 @@ class LyricsScreen extends ConsumerWidget {
     );
   }
 }
+
+final _letter = RegExp(r'\p{L}', unicode: true);
+final _rightToLeft = RegExp('[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]');
+
+/// Urdu, Arabic and Hebrew lines start at the right, as their first letter says.
+TextDirection _direction(String line) =>
+    _rightToLeft.hasMatch(_letter.firstMatch(line)?[0] ?? '') ? TextDirection.rtl : TextDirection.ltr;
 
 /// Switches between the song's own script and English letters.
 class _LettersButton extends ConsumerWidget {
@@ -130,7 +143,8 @@ class _Looking extends StatelessWidget {
 
 /// Says why there are no lyrics.
 class _None extends StatelessWidget {
-  const _None(this.found, {required this.onAgain});
+  const _None(this.found, {required this.checking, required this.onAgain});
+  final bool checking;
   final LyricsFind found;
   final VoidCallback onAgain;
 
@@ -139,22 +153,27 @@ class _None extends StatelessWidget {
         child: SingleChildScrollView(
           child: Message(
             icon: Icons.lyrics_outlined,
-            title: 'No lyrics for this song',
-            text: found.stranger
+            title: found.music ? 'This song has no words' : 'No lyrics for this song',
+            text: found.music
+                ? 'It is music alone.'
+                : found.stranger
                 ? 'Lyrics come from your server, and it doesn\'t have this song.'
                 : found.online
                     ? 'Your server also looked online and found none.'
                     : 'Your music files have none for it. The owner can turn on online lyrics on the server page.',
-            action: 'Check again',
-            onAction: onAgain,
+            action: checking ? 'Checking…' : 'Check again',
+            onAction: checking ? () {} : onAgain,
           ),
         ),
       );
 }
 
 class _Body extends StatelessWidget {
-  const _Body(this.lyrics, {required this.entryId, required this.size});
+  const _Body(this.lyrics,
+      {required this.entryId, required this.size, required this.online, required this.checking, required this.onAgain});
   final double size;
+  final bool online, checking;
+  final VoidCallback onAgain;
   final Lyrics lyrics;
   final int entryId;
 
@@ -165,15 +184,29 @@ class _Body extends StatelessWidget {
       return ListView(
         padding: const EdgeInsets.fromLTRB(24, 28, 24, 40),
         children: [
+          Padding(
+            padding: const EdgeInsets.only(bottom: 18),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('These words have no times, so they don\'t move with the song.', style: Type.second),
+              if (online)
+                TextButton(
+                  onPressed: checking ? null : onAgain,
+                  child: Text(checking ? 'Checking…' : 'Check again'),
+                ),
+            ]),
+          ),
           for (final line in l.lines)
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
-              child: Text(line.text, style: TextStyle(fontSize: size * 20 / 27, height: 1.4, fontWeight: FontWeight.w500)),
+              child: Text(line.text,
+                  textDirection: _direction(line.text),
+                  style: TextStyle(fontSize: size * 20 / 27, height: 1.4, fontWeight: FontWeight.w500)),
             ),
         ],
       );
     }
-    return SyncedLyrics(l, size: size, key: ValueKey(entryId));
+    // Words typed by a person can have another number of lines, which needs a fresh list.
+    return SyncedLyrics(l, size: size, key: ValueKey((entryId, l.lines.length)));
   }
 }
 
@@ -215,6 +248,8 @@ class _SyncedLyricsState extends ConsumerState<SyncedLyrics> {
   @override
   void didUpdateWidget(SyncedLyrics old) {
     super.didUpdateWidget(old);
+    // The new words may be sung at other times.
+    if (!identical(old.lyrics, widget.lyrics)) _line = widget.lyrics.lineAt(_at.value);
     // Other letters and sizes wrap differently, so the current line has to be found again.
     if (_follow && (!identical(old.lyrics, widget.lyrics) || old.size != widget.size)) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _show(jump: true));
@@ -334,6 +369,7 @@ class _Line extends StatelessWidget {
     if (line.text.trim().isEmpty) {
       return Opacity(opacity: now ? 1 : _dim, child: Text('♪', style: style, semanticsLabel: 'Music'));
     }
+    final direction = _direction(line.text), right = direction == TextDirection.rtl;
     final Widget text = now && line.words.length > 1
         ? ValueListenableBuilder(
             valueListenable: at,
@@ -343,17 +379,18 @@ class _Line extends StatelessWidget {
                   TextSpan(text: w.text, style: TextStyle(color: w.at <= p ? Shade.text : const Color(0xFFBDB6BA))),
               ]),
               style: style,
+              textDirection: direction,
             ),
           )
-        : Text(line.text, style: style);
+        : Text(line.text, style: style, textDirection: direction);
     return AnimatedScale(
       scale: now ? 1.06 : 1,
-      alignment: Alignment.centerLeft,
+      alignment: right ? Alignment.centerRight : Alignment.centerLeft,
       duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 260),
       curve: Curves.easeOutCubic,
       // Room for the current line to grow without passing the margin.
       child: Padding(
-        padding: const EdgeInsets.only(right: 22),
+        padding: EdgeInsets.only(left: right ? 22 : 0, right: right ? 0 : 22),
         child: AnimatedOpacity(opacity: now ? 1 : _dim, duration: const Duration(milliseconds: 220), child: text),
       ),
     );

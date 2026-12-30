@@ -1,22 +1,21 @@
 // Run with: npm test
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { toLetters } from './letters.ts'
 import { apart } from './mix.ts'
+import { lines, written } from './words.ts'
 
-test('English letters agree with the phone app', () => {
-  const t = readFileSync(new URL('./letters.words.json', import.meta.url), 'utf8')
-  for (const [w, want] of Object.entries(JSON.parse(t) as Record<string, string>)) assert.equal(toLetters(w, false), want, w)
+test('words typed in English letters are paired by time when the lines differ', () => {
+  const was = lines('[00:10.00]एक\n[00:20.00]दो\n[00:30.00]तीन', true)
+  const typed = lines('[00:02.00]Intro\n[00:10.80]Ek\n[00:19.20]Do\n[00:45.00]Char\n[00:46.00]Paanch', true)
+  assert.deepEqual(written(was, typed, true, 'both').map((l) => [l.text, l.was]), [['Intro', undefined], ['Ek', 'एक'], ['Do', 'दो'], ['Char', undefined], ['Paanch', undefined]])
+  assert.equal(written(was, typed, true, 'letters'), typed)
+  assert.equal(written(was, typed, true, 'original'), was)
+  assert.equal(written(was, [], true, 'both'), was)
 })
-test('whole lines keep their English and punctuation', () => {
-  for (const [a, b] of [['ਇਹ ਸਾਡਾ daily ਦਾ ਕੰਮ, ਯਾਰ!', 'Eh saada daily da kamm, yaar!'], ["ਘਰ 'ਚ ਚਾਹ", "Ghar 'ch chaah"], ['Bombay ਦੀ ਗੱਲ', 'Bombay di gall'], ['मैं घर जाऊँगा।', 'Main ghar jaaoonga.'], ['१२ बजे', '12 baje'], ["Don't stop ♪", "Don't stop ♪"], ['', ''], ['میرا دل', 'میرا دل']]) assert.equal(toLetters(a), b)
-})
-test('nothing of the script is left, whatever comes in', () => {
-  for (const base of [0x900, 0xa00, 0xa80]) for (let a = 0; a < 128; a++) for (let b = 0; b < 128; b++) {
-    const t = String.fromCharCode(base + 0x15, base + a, base + b, base + 0x3e)
-    assert.ok(!/[\u0900-\u097F\u0A00-\u0AFF]/.test(toLetters(t)), t)
-  }
+test('words without times are paired only when the lines match up', () => {
+  const was = lines('एक\n\nदो', false)
+  assert.deepEqual(written(was, lines('Ek\nDo', false), false, 'both').map((l) => l.was), ['एक', 'दो'])
+  assert.deepEqual(written(was, lines('Ek\nDo\nTeen\nChar', false), false, 'both').map((l) => l.was), [undefined, undefined, undefined, undefined])
 })
 const songs = (o: Record<string, number>) => Object.entries(o).flatMap(([a, n]) => [...Array(n)].map((_, i) => ({ artistId: a, i })))
 const runs = (l: { artistId: string }[], last = '') => l.filter((s, i) => s.artistId === (i ? l[i - 1].artistId : last)).length

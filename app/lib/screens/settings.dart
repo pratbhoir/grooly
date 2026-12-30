@@ -93,7 +93,7 @@ class SettingsScreen extends ConsumerWidget {
         const SectionTitle('Lyrics'),
         SwitchListTile(
           title: const Text('English letters', style: title),
-          subtitle: const Text('Writes Punjabi, Hindi and Gujarati lyrics the way they sound, to sing along', style: Type.second),
+          subtitle: const Text('Writes Hindi, Urdu, Punjabi, Tamil and other scripts the way they sound, to sing along', style: Type.second),
           value: s.letters,
           onChanged: (v) => change((x) => x.copyWith(letters: v)),
         ),

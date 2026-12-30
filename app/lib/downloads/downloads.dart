@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:background_downloader/background_downloader.dart';
@@ -8,6 +9,7 @@ import 'package:path/path.dart' as p;
 
 import '../core/api.dart';
 import '../core/disk.dart';
+import '../core/kept_lyrics.dart';
 import '../core/models.dart';
 import '../core/settings.dart';
 
@@ -159,12 +161,33 @@ class Downloads extends ValueNotifier<SavedState> {
   final _covers = <String>{};
   File? coverFor(String albumId) => _covers.contains(albumId) ? _cover(albumId) : null;
 
-  Future<Lyrics?> lyricsFor(String id) async {
-    final j = await _disk.read('lyrics/$id.json');
-    return j is Map ? Lyrics.of(Map<String, dynamic>.from(j)) : null;
+  /// The words kept for a song: those seen last, or else those saved with its download.
+  Future<Map<String, dynamic>> keptWords(String id) async {
+    Future<Map<String, dynamic>> read(String name) async {
+      final j = await _disk.read(name);
+      return j is Map ? Map<String, dynamic>.from(j) : const {};
+    }
+
+    final seen = await read('cache/lyrics_$id.json'), saved = await read('lyrics/$id.json');
+    if (seen['v'] == 2) return seen;
+    if (saved['v'] == 2 || Lyrics.of(saved) != null) return saved;
+    return seen;
   }
 
-  Future<void> keepLyrics(String id, Map<String, dynamic> body) => _disk.write('lyrics/$id.json', body);
+  /// Keeps what [keptWords] is to give from now on. An empty [body] drops what was there.
+  /// Downloaded songs get their own copy if [save] is on.
+  Future<void> rememberWords(String id, Map<String, dynamic> body, {required bool changed, required bool save}) async {
+    final seen = 'cache/lyrics_$id.json', saved = 'lyrics/$id.json';
+    if (body.isEmpty) {
+      for (final name in [seen, saved]) {
+        if (changed && await _disk.file(name).exists()) await _disk.write(name, null);
+      }
+      return;
+    }
+    if (changed || !await _disk.file(seen).exists()) await _disk.write(seen, body);
+    // A copy already saved is brought up to date even if saving has been switched off since.
+    if (value.has(id) && (save || await _disk.file(saved).exists())) await _disk.write(saved, body);
+  }
 
   /// Songs on the phone that came from [path] or a folder inside it. All of them for "".
   List<Track> savedIn(String path) => [
@@ -605,13 +628,11 @@ class Downloads extends ValueNotifier<SavedState> {
     }
     if (_settings.value.saveLyrics) {
       try {
-        var j = (await _api.lyrics(t)).body;
-        if (Lyrics.of(j) == null) {
-          // Lyrics found online earlier are kept on the phone even if the server could not.
-          final kept = await _disk.read('cache/lyrics_${t.id}.json');
-          if (kept is Map) j = Map<String, dynamic>.from(kept);
-        }
-        if (Lyrics.of(j) != null) await keepLyrics(t.id, j);
+        final before = await keptWords(t.id);
+        final body = keptLyrics((await _api.lyrics(t)).body, before);
+        // The song is not marked as downloaded yet, so its own copy is written here.
+        await rememberWords(t.id, body, changed: jsonEncode(body) != jsonEncode(before), save: false);
+        if (body.isNotEmpty) await _disk.write('lyrics/${t.id}.json', body);
       } on Exception {
         // Asked for again when the lyrics page opens.
       }

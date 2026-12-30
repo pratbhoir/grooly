@@ -12,7 +12,7 @@ program with the web player and the database inside.
 ## What it does
 
 - **Your library**: songs, albums, artists, folders, favourites, playlists and search
-- **Lyrics** that follow the song, with Punjabi, Hindi and Gujarati also in English letters so you can sing along
+- **Lyrics** that follow the song, with Hindi, Urdu, Punjabi, Tamil, Korean, Russian and other scripts also in English letters so you can sing along
 - **Made for you**: Top 50, On repeat and mixes from what you play, plus listening stats and history
 - **Even volume, gapless playing and fading** between songs
 - **Several people**, each with their own playlists and history, and an owner who runs the server

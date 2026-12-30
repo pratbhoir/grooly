@@ -27,6 +27,9 @@ OPTS = {"slow": 0, "cut": 0, "hang": 0, "online": 1, "owner": 1}
 LOG, PLAYS, LIKED, TOKENS = [], [], set(), set()
 PUNJABI = ["ਅੱਜ ਮੌਸਮ ਬਹੁਤ ਸੋਹਣਾ ਹੈ", "ਮੇਰਾ ਭਰਾ ਕੱਲ੍ਹ ਪਿੰਡ ਜਾਵੇਗਾ", "ਮੈਂ ਘਰ ਬੈਠ ਕੇ ਚਾਹ ਪੀਵਾਂਗਾ", "ਤੂੰ ਕਦੋਂ ਆਵੇਂਗੀ, ਦੱਸ ਮੈਨੂੰ",
            "ਰੇਡੀਓ ਤੇ ਪੁਰਾਣਾ ਗੀਤ ਵੱਜਦਾ ਹੈ", "Daily ਦਾ routine ਆ", "ਸਾਡੇ ਖੇਤਾਂ ਵਿੱਚ ਹਵਾ ਚੱਲਦੀ ਹੈ", "ਰਾਤ ਨੂੰ ਤਾਰੇ ਗਿਣਦੇ ਹਾਂ", "ਸਵੇਰੇ ਫਿਰ ਕੰਮ ਤੇ ਜਾਣਾ ਹੈ"]
+URDU = ["دریا کے پار ایک گھر ہے", "ہوا میرا نام لیتی ہے", "رات بھر چراغ جلتا ہے"]
+# Typed by a person: one more line than the original, at slightly other times.
+URDU_LETTERS = [(200, "(Intro)"), (1300, "Darya ke paar ek ghar hai"), (8800, "Hawa mera naam leti hai"), (17200, "Raat bhar charaagh jalta hai")]
 SCAN = {"running": False, "done": 0, "all": 0, "count": 0}
 
 
@@ -309,11 +312,16 @@ class Handler(BaseHTTPRequestHandler):
     def lyrics(self, s):
         if OPTS["hang"]: time.sleep(5)
         text, timed = words(s)
-        online = not text and bool(OPTS["online"])
-        if online:
+        letters, music = "", s["title"] == "Pole Star"
+        if s["title"] == "Orion":
+            text, timed = "\n".join(stamp(1000 + i * 8000) + x for i, x in enumerate(URDU)), True
+            letters = "\n".join(stamp(at) + x for at, x in URDU_LETTERS)
+        if music: text, timed = "", False
+        online = bool(OPTS["online"])
+        if not text and not music and online:
             time.sleep(1.5)
             if s["title"] != "Tail Lights": text, timed = "\n".join(stamp(1000 + i * 4000) + x for i, x in enumerate(LYRICS)), True
-        self.send({"text": text, "timed": timed, "online": online})
+        self.send({"text": text, "timed": timed, "letters": letters, "music": music, "online": online})
 
     def picture(self, art):
         week = {"Cache-Control": "max-age=604800"}
