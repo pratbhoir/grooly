@@ -240,6 +240,8 @@ class Handler(BaseHTTPRequestHandler):
                                   for n, (k, t, s) in enumerate(made)])
             case "GET", "requests": return self.send([])
             case "GET", "requests", "mine": return self.send([])
+            case "POST", "requests", "look": return self.look(body["text"])
+            case "GET", "requests", "picture": return self.picture(q["u"])
             case "GET", "history": return self.send([{"id": str(i), "at": 0, "song": s} for i, s in enumerate(songs(SONGS[_s[n]] for n in (0, 1, 15, 21)))])
             case "GET", "songs":
                 l = [s for s in SONGS.values() if ("songs", s["id"]) in LIKED] if by == "liked" else list(SONGS.values())[5:12]
@@ -330,6 +332,20 @@ class Handler(BaseHTTPRequestHandler):
             time.sleep(1.5)
             if s["title"] != "Tail Lights": text, timed = "\n".join(stamp(1000 + i * 4000) + x for i, x in enumerate(LYRICS)), True
         self.send({"text": text, "timed": timed, "letters": letters, "music": music, "online": online})
+
+    def look(self, text):
+        """An artist with albums, one of those albums, or a link that cannot be read."""
+        art = [a["_art"] for a in ALB.values() if a["_art"] not in ("", "NONE", None)]
+        need = lambda *l: [{"title": t, "artist": "The Lanterns", "ms": 200000, "song": "0", "state": "need", "found": []} for t in l]
+        out = {"link": text, "many": True, "notes": [], "by": "", "releases": []}
+        if "@thelanterns" in text:
+            made = [("Night Boats", "Album", "2024"), ("A Rather Long Name for an Album", "Album", "2019"), ("Harbour", "Album", ""), ("Tide", "Single", "2025"), ("Four Lamps", "EP", "2018")]
+            return self.send(out | {"kind": "artist", "name": "The Lanterns", "source": "YouTube Music artist", "picture": art[0],
+                                    "songs": need(*(f"Lantern song {i}" for i in range(1, 8))),
+                                    "releases": [{"title": t, "kind": k, "year": y, "picture": art[i % len(art)], "link": f"https://music.youtube.com/browse/{i}"} for i, (t, k, y) in enumerate(made)]})
+        if "/browse/0" in text:
+            return self.send(out | {"kind": "album", "name": "Night Boats", "by": "The Lanterns", "source": "YouTube Music album", "picture": art[0], "songs": need("Cast Off", "Low Water")})
+        self.no(400, "This link cannot be read. Grooly reads YouTube, YouTube Music and Spotify links to songs, albums, artists and playlists.")
 
     def picture(self, art):
         week = {"Cache-Control": "max-age=604800"}

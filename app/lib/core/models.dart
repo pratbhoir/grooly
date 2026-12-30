@@ -345,13 +345,36 @@ class Wanted {
   Map<String, dynamic> toJson() => {'title': title, 'artist': artist, 'ms': ms, 'song': song};
 }
 
+/// An album or single of an artist whose link was read. Its own link opens it.
+class Release {
+  const Release(this.title, this.kind, this.year, this.picture, this.link);
+
+  /// [kind] is Album, Single or EP. [year] may be empty.
+  final String title, kind, year, picture, link;
+  bool get album => kind == 'Album';
+
+  factory Release.of(Map<String, dynamic> j) =>
+      Release(_s(j['title']), _s(j['kind']), _s(j['year']), _s(j['picture']), _s(j['link']));
+}
+
 /// What the server read from a link or a list of songs.
 class Look {
-  const Look(this.name, this.source, this.link, this.songs, this.notes, {required this.many});
+  const Look(this.name, this.source, this.link, this.songs, this.notes,
+      {required this.many, this.artist = false, this.by = '', this.picture = '', this.releases = const []});
   final String name, source, link;
   final bool many;
   final List<Wanted> songs;
   final List<String> notes;
+
+  /// An artist: the songs are the most played ones, and [releases] holds the albums and singles.
+  final bool artist;
+
+  /// Who made the album.
+  final String by;
+
+  /// A picture elsewhere, which the server fetches.
+  final String picture;
+  final List<Release> releases;
 
   factory Look.of(Map<String, dynamic> j, List<Track> Function(Object?) songs) => Look(
         _s(j['name']),
@@ -360,6 +383,10 @@ class Look {
         [for (final s in maps(j['songs'])) Wanted.of(s, songs)],
         j['notes'] is List ? [for (final n in j['notes'] as List) _s(n)] : const [],
         many: j['many'] == true,
+        artist: _s(j['kind']) == 'artist',
+        by: _s(j['by']),
+        picture: _s(j['picture']),
+        releases: [for (final r in maps(j['releases'])) Release.of(r)],
       );
 }
 

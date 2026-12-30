@@ -7,23 +7,31 @@
   import Switch from '../parts/Switch.svelte'
   import Tabs from '../parts/Tabs.svelte'
   type Row = Want & { state: 'have' | 'choose' | 'need'; found: Song[] | null }
-  type Look = { name: string; source: string; link: string; many: boolean; songs: Row[]; notes: string[] }
+  type Release = { title: string; kind: string; year: string; picture: string; link: string }
+  type Look = { name: string; source: string; link: string; many: boolean; songs: Row[]; notes: string[]; kind: string; by: string; picture: string; releases: Release[] }
   type T = 'Link' | 'File' | 'List' | 'Mine'
   let tab = $state<T>(new URLSearchParams(location.search).get('tab') === 'mine' ? 'Mine' : 'Link')
   let link = $state(''), text = $state(''), look = $state<Look | null>(null), busy = $state(false), error = $state(''), playlist = $state(true), all = $state(false), mine = $state.raw<Request[] | null>(null)
+  let before = $state<Look | null>(null) // the artist whose album is open
   // Shared from another app: /add?url=… or /add?text=…
   const shared = new URLSearchParams(location.search)
   const given = shared.get('url') || shared.get('text') || ''
   if (given) { link = given; find(given) }
 
-  async function find(t: string) {
-    if (!t.trim()) return
+  async function find(t: string, from: Look | null = null) {
+    if (!t.trim() || busy) return
     busy = true
     error = ''
     look = null
+    before = from
     all = false
     try { const l = await post<Look>('/requests/look', { text: t }); look = l; playlist = l.many } catch (e) { error = (e as Error).message } finally { busy = false }
   }
+  function open(r: Release) { find(r.link, look); scrollTo({ top: 0 }) }
+  function back() { look = before; playlist = look?.many ?? true; clear(false) }
+  function clear(everything = true) { before = null; error = ''; all = false; if (everything) look = null }
+  const first = $derived(look?.releases.length ? 5 : 12) // an artist's albums should not be far down
+  const shelves = $derived(look ? [['Albums', look.releases.filter((r) => r.kind === 'Album')] as const, ['Singles and EPs', look.releases.filter((r) => r.kind !== 'Album')] as const].filter(([, l]) => l.length) : [])
   async function file(f?: File | null) {
     if (!f) return
     if (f.size > 3e6) { error = 'This file is too large to be a list of songs.'; return }
@@ -41,7 +49,7 @@
     if (!q) return
     me.refresh()
     notes.say(q.state === 'ready' ? 'Your playlist is ready' : q.state === 'asked' ? 'Asked. The owner will look at it.' : 'Approved. Songs join when their files are here.')
-    look = null
+    clear()
     link = text = ''
     if (q.state === 'ready' && q.playlist !== '0') router.go('/playlist/' + q.playlist)
     else { tab = 'Mine'; refresh() }
@@ -55,7 +63,13 @@
 
 {#snippet hole(s: number)}<span style="width:{s}px;height:{s}px;border-radius:6px;border:1px dashed rgba(255,255,255,.4);flex:none"></span>{/snippet}
 
+{#snippet top(l: Look, round: boolean)}
+  <div class="top">{#if l.picture}<Cover from={l.picture} size={112} {round} r={10} lazy={false} />{/if}
+    <label style="flex:1;min-width:0"><span class="small soft">{[l.source, l.by, l.songs.length ? many(l.songs.length, l.kind === 'artist' ? 'top song' : 'song') : ''].filter(Boolean).join(' · ')}</span><input class="name" aria-label="Name" maxlength="100" bind:value={l.name}></label></div>
+{/snippet}
+
 {#snippet result()}
+  {#if before && !busy}<div><button type="button" class="f back" onclick={back}><Icon name="back" size={20} />{before.name}</button></div>{/if}
   {#if busy && !look}<p class="empty" role="status">Reading…</p>{/if}
   {#if error}<p class="err" role="alert">{error}</p>{/if}
   {#if look}
@@ -63,31 +77,33 @@
     {#if look.songs.length}{@const l = look}
       <section class="two res">
         <div style="display:flex;flex-direction:column;gap:22px;min-width:0">
-          <label><span class="small soft">{l.source} · {many(l.songs.length, 'song')}</span><input class="name" aria-label="Name" maxlength="100" bind:value={l.name}></label>
+          {@render top(l, l.kind === 'artist')}
           <div><p style="font-size:20px;line-height:28px;font-weight:700;margin-bottom:12px">{count('have') === l.songs.length ? 'Everything is already here' : `${count('have')} of ${l.songs.length} already here`}</p>
             <div class="split" aria-hidden="true">{#if count('have')}<span style="flex:{count('have')};background:#fff"></span>{/if}{#if count('choose')}<span style="flex:{count('choose')};background:#8c8c8c"></span>{/if}{#if count('need')}<span style="flex:{count('need')};border:1px dashed #9a9a9a"></span>{/if}</div>
             {#if count('choose')}<p class="soft" style="margin-top:12px">{many(count('choose'), 'song')} to check: choose the right one in the list.</p>{/if}</div>
           <Switch title="Make it a playlist" sub={missing ? 'Songs that are here play at once. The others join when they are ready.' : 'It appears in your library.'} on={playlist} set={(v) => (playlist = v)} />
           <div><button type="button" class="p solid" disabled={busy || (!missing && !playlist)} onclick={send}><Icon name="plus" size={22} />{missing ? `Ask for ${many(missing, 'song')}` : 'Make the playlist'}</button></div>
         </div>
-        <div class="sec" style="gap:8px"><h2>Songs</h2><ol class="list">
-          {#each all ? l.songs : l.songs.slice(0, 12) as r}{@const hit = r.found?.find((s) => s.id === r.song)}
+        <div class="sec" style="gap:8px"><h2>{l.kind === 'artist' ? 'Top songs' : 'Songs'}</h2><ol class="list">
+          {#each all ? l.songs : l.songs.slice(0, first) as r}{@const hit = r.found?.find((s) => s.id === r.song)}
             <li class="r wrapr">{#if hit}<Cover id={hit.albumId} />{:else}{@render hole(48)}{/if}
               <span style="flex:1;min-width:120px"><span class="cut" style="display:block;font-size:15px;line-height:21px;font-weight:500">{r.title}</span><span class="cut small soft" style="display:block">{r.artist || 'Artist not known'}</span></span>
               {#if r.found?.length && (r.state !== 'have' || r.found.length > 1)}<label><span class="hid">Which song is {r.title}?</span><select class="in" style="height:44px;max-width:260px" value={r.song === '0' ? '' : r.song} onchange={(e) => choose(r, e.currentTarget.value)}><option value="">{r.state === 'choose' ? 'Which one?' : 'None of these'}</option>{#each r.found ?? [] as f}<option value={f.id}>{f.title} · {f.artist} · {f.album}</option>{/each}</select></label>
               {:else}<span class="tag"><Icon name={r.state === 'have' ? 'check' : 'file'} size={20} />{r.state === 'have' ? 'In your library' : 'Needs a file'}</span>{/if}</li>{/each}
-        </ol>{#if l.songs.length > 12 && !all}<button type="button" class="f" style="align-self:flex-start" onclick={() => (all = true)}>Show all {l.songs.length}</button>{/if}</div>
+        </ol>{#if l.songs.length > first && !all}<button type="button" class="f" style="align-self:flex-start" onclick={() => (all = true)}>Show all {l.songs.length}</button>{/if}</div>
       </section>
-    {/if}
+    {:else if look.releases.length}{@render top(look, true)}{/if}
+    {#each shelves as [title, l]}<section class="sec" aria-label={title}><div><h2>{title}</h2><p class="small soft">Choose one to see its songs</p></div>
+      <div class="g s">{#each l as r (r.link)}<button type="button" class="disc" onclick={() => open(r)}><Cover from={r.picture} size="100%" r={8} /><span class="cut t1" title={r.title}>{r.title}</span><span class="cut small soft">{[r.kind === 'Album' ? '' : r.kind, r.year].filter(Boolean).join(' · ')}</span></button>{/each}</div></section>{/each}
   {/if}
 {/snippet}
 
-<header class="head" style="flex-wrap:wrap"><div><h1>Add music</h1><p style="color:#d0d0d0">Paste a link. Grooly finds the songs you have and asks for the rest.</p></div><Tabs label="Add music" tabs={[['Link', 'Link'], ['File', 'File'], ['List', 'Paste a list'], ['Mine', 'My requests']]} bind:value={tab} pick={() => { look = null; error = '' }} /></header>
+<header class="head" style="flex-wrap:wrap"><div><h1>Add music</h1><p style="color:#d0d0d0">Paste a link. Grooly finds the songs you have and asks for the rest.</p></div><Tabs label="Add music" tabs={[['Link', 'Link'], ['File', 'File'], ['List', 'Paste a list'], ['Mine', 'My requests']]} bind:value={tab} pick={() => clear()} /></header>
 {#if me.guest}<p class="empty">Guests cannot ask for music.</p>
 {:else if tab === 'Link'}
   <form class="sec" style="gap:10px" onsubmit={(e) => { e.preventDefault(); find(link) }}>
-    <div class="find"><Icon name="link" size={28} /><label for="lnk" class="hid">Link to a song or playlist</label><input id="lnk" placeholder="Paste a link here" autocomplete="off" bind:value={link} onpaste={(e) => { const t = e.clipboardData?.getData('text') ?? ''; if (!link && t.includes('://')) { e.preventDefault(); link = t.trim().replace(/\s+/g, ' '); find(link) } }}>{#if link}<button type="button" class="i" style="width:44px;height:44px" aria-label="Clear" onclick={() => { link = ''; look = null; error = '' }}><Icon name="x" /></button>{/if}<button class="p solid" disabled={busy || !link.trim()}>Find</button></div>
-    <p class="small soft">Works with YouTube, YouTube Music and Spotify. Paste several links to ask for them together.</p>
+    <div class="find"><Icon name="link" size={28} /><label for="lnk" class="hid">Link to a song, album, artist or playlist</label><input id="lnk" placeholder="Paste a link here" autocomplete="off" bind:value={link} onpaste={(e) => { const t = e.clipboardData?.getData('text') ?? ''; if (!link && t.includes('://')) { e.preventDefault(); link = t.trim().replace(/\s+/g, ' '); find(link) } }}>{#if link}<button type="button" class="i" style="width:44px;height:44px" aria-label="Clear" onclick={() => { link = ''; clear() }}><Icon name="x" /></button>{/if}<button class="p solid" disabled={busy || !link.trim()}>Find</button></div>
+    <p class="small soft">Songs, albums, artists and playlists from YouTube, YouTube Music and Spotify. Paste several links to ask for them together.</p>
   </form>
   {@render result()}
 {:else if tab === 'File'}
@@ -114,6 +130,12 @@
   .find input { flex: 1; min-width: 0; height: 70px; border: 0; background: none; color: #fff; font: 500 18px Roboto, system-ui, sans-serif; outline: 0 }
   .find .p { padding: 0 20px }
   .res { grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: 56px }
+  .top { display: flex; align-items: center; gap: 20px }
+  .back { display: inline-flex; align-items: center; gap: 8px; max-width: 100% }
+  .disc { display: flex; flex-direction: column; min-width: 0; border: 0; padding: 0; background: none; color: #fff; font: inherit; text-align: start; cursor: pointer; border-radius: 8px }
+  .disc:focus-visible { outline: 2px solid #fff; outline-offset: 4px }
+  .disc:hover .t1 { text-decoration: underline }
+  .t1 { max-width: 100%; font-size: 15px; line-height: 20px; font-weight: 500; margin-top: 12px }
   .name { display: block; width: 100%; border: 0; border-bottom: 1px solid rgba(255,255,255,.3); background: none; color: #fff; font: 900 30px/40px Roboto, system-ui, sans-serif; padding: 2px 0 }
   .split { display: flex; gap: 2px; height: 14px; border-radius: 7px; overflow: hidden }
   .tag { display: flex; align-items: center; gap: 8px; font-size: 14px; color: #ddd; flex: none }

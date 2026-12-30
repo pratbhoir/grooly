@@ -286,11 +286,12 @@ func (s *Server) search(a *ask, id int64, text string) error {
 		if err != nil || l.Kind != "song" && l.Kind != "track" {
 			return bad(400, "Paste a link to one song on YouTube, YouTube Music or Spotify, or type its name.")
 		}
-		_, want, note := s.follow(a, l)
-		if len(want) == 0 {
-			return bad(502, cmp.Or(note, "That link could not be opened."))
+		f := s.follow(a, l)
+		if len(f.songs) == 0 {
+			return bad(502, cmp.Or(f.note, "That link could not be opened."))
 		}
-		text = strings.TrimSpace(want[0].Title + " " + want[0].Artist)
+		by, _, _ := strings.Cut(f.songs[0].Artist, ", ") // all eight singers and writers of a film song would find nothing
+		text = strings.TrimSpace(f.songs[0].Title + " " + by)
 	}
 	ctx, stop := context.WithTimeout(a.Context(), 40*time.Second)
 	defer stop()

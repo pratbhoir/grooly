@@ -23,9 +23,9 @@ import (
 	"grooly/store"
 )
 
-type services struct{ youtube, google, spotify, lyrics, albums, pictures, facts, commons, apple string }
+type services struct{ youtube, google, spotify, lyrics, albums, pictures, facts, commons, apple, music string }
 
-var public = services{"https://www.youtube.com", "https://www.googleapis.com", "https://open.spotify.com", "https://lrclib.net", "https://musicbrainz.org", "https://coverartarchive.org", "https://www.wikidata.org", "https://commons.wikimedia.org", "https://itunes.apple.com"}
+var public = services{"https://www.youtube.com", "https://www.googleapis.com", "https://open.spotify.com", "https://lrclib.net", "https://musicbrainz.org", "https://coverartarchive.org", "https://www.wikidata.org", "https://commons.wikimedia.org", "https://itunes.apple.com", "https://music.youtube.com"}
 
 func (s *Server) get(ctx context.Context, u string, v any) error {
 	r, err := http.NewRequestWithContext(ctx, "GET", u, nil)
@@ -53,6 +53,11 @@ type looked struct {
 	Many   bool     `json:"many"`
 	Songs  []wanted `json:"songs"`
 	Notes  []string `json:"notes"`
+
+	Kind     string    `json:"kind"`     // song, album, artist, playlist or list
+	By       string    `json:"by"`       // who made the album
+	Picture  string    `json:"picture"`  // to be fetched through this server
+	Releases []release `json:"releases"` // albums and singles of an artist, whose songs are the most played ones
 }
 
 func (s *Server) adding(member, owner route) {
@@ -74,6 +79,7 @@ func (s *Server) adding(member, owner route) {
 		}
 		return s.db.Ask(a.user, b.Name, b.Source, b.Link, b.Songs, b.Playlist)
 	})
+	member("GET /api/v1/requests/picture", s.linkPicture)
 	member("GET /api/v1/requests/mine", func(a *ask) (any, error) {
 		return s.db.Requests("q.user_id=? and q.state<>'cancelled'", a.user.ID)
 	})
@@ -92,9 +98,11 @@ func (s *Server) adding(member, owner route) {
 	owner("POST /api/v1/add", s.upload)
 }
 
+const canRead = "Grooly reads YouTube, YouTube Music and Spotify links to songs, albums, artists and playlists."
+
 // look reads links, or a list of songs, and compares them with the library.
 func (s *Server) look(a *ask, text string) (looked, error) {
-	out := looked{Songs: []wanted{}, Notes: []string{}}
+	out := looked{Kind: "list", Songs: []wanted{}, Notes: []string{}, Releases: []release{}}
 	text = strings.TrimSpace(strings.TrimPrefix(text, "\ufeff"))
 	if text == "" {
 		return out, bad(400, "Paste a link or a list of songs first.")
@@ -105,7 +113,7 @@ func (s *Server) look(a *ask, text string) (looked, error) {
 		if strings.HasPrefix(w, "http://") || strings.HasPrefix(w, "https://") || strings.HasPrefix(w, "spotify:") {
 			l, err := links.Read(w)
 			if err != nil {
-				out.Notes = append(out.Notes, "One link was left out. Grooly reads YouTube, YouTube Music and Spotify links to songs and playlists.")
+				out.Notes = append(out.Notes, "One link was left out. "+canRead)
 				continue
 			}
 			ls = append(ls, l)
@@ -119,26 +127,30 @@ func (s *Server) look(a *ask, text string) (looked, error) {
 			return out, bad(400, "No songs found. Write one on each line, like: Artist - Song")
 		}
 	case len(ls) == 0:
-		return out, bad(400, "This link cannot be read. Grooly reads YouTube, YouTube Music and Spotify links to songs and playlists.")
+		return out, bad(400, "This link cannot be read. "+canRead)
 	case len(ls) > 20:
 		return out, bad(400, "Paste up to 20 links at a time.")
 	default:
+		var f reached
 		for _, l := range ls {
-			name, w, note := s.follow(a, l)
-			if note != "" {
-				out.Notes = append(out.Notes, note)
+			f = s.follow(a, l)
+			if f.note != "" {
+				out.Notes = append(out.Notes, f.note)
 			}
-			out.Name = cmp.Or(out.Name, name)
-			want = append(want, w...)
-			out.Many = out.Many || l.Kind != "song" && l.Kind != "track"
+			out.Name = cmp.Or(out.Name, f.name)
+			want = append(want, f.songs...)
+			out.Many = out.Many || f.kind != "song"
 		}
 		out.Link = ls[0].Clean
-		out.Source = map[string]string{"youtube": "YouTube", "spotify": "Spotify"}[ls[0].Service] + map[bool]string{true: " playlist", false: " song"}[out.Many]
-		if ls[0].Kind == "album" {
-			out.Source = "Spotify album"
-		}
 		if len(ls) > 1 {
 			out.Source = fmt.Sprintf("%d links", len(ls))
+			break
+		}
+		out.Kind, out.By, out.Picture = f.kind, f.by, f.picture
+		out.Releases = append(out.Releases, f.releases...)
+		out.Source = map[string]string{"youtube": "YouTube ", "spotify": "Spotify "}[ls[0].Service] + f.kind
+		if ls[0].Service == "youtube" && f.kind != "song" && f.kind != "playlist" {
+			out.Source = "YouTube Music " + f.kind
 		}
 	}
 	out.Many = out.Many || len(want) > 1
@@ -162,50 +174,78 @@ func (s *Server) look(a *ask, text string) (looked, error) {
 	return out, nil
 }
 
-func (s *Server) follow(a *ask, l links.Link) (name string, want []store.Want, note string) {
+// follow finds out what a link leads to. A note says why when that is less than one would expect.
+func (s *Server) follow(a *ask, l links.Link) (f reached) {
+	open := s.db.Setting("linkSongs") == "1"
+	if open && l.Kind != "song" {
+		read := s.tubeMusic
+		if l.Service == "spotify" {
+			read = s.spotifyList
+		}
+		f, err := read(a.Context(), l)
+		if err == nil {
+			f.kind = kindOf(f.kind, l.Kind)
+			return f
+		}
+		log.Print("link: ", l.Service, " ", l.Kind, ": ", err)
+	}
+	f.kind = kindOf("", l.Kind)
+	switchOn := "the owner switches on “List the songs of links” on the server page, under Requests."
+
+	// The official way knows only names, and nothing of YouTube's artists and albums.
+	if l.Service == "youtube" && (l.Kind == "artist" || l.Kind == "album") {
+		f.note = "No songs were found behind this " + l.Kind + " link. It may not be music, or YouTube Music is not answering. Try again later, or paste a list."
+		if !open {
+			f.note = "To list the songs of this " + l.Kind + ", " + switchOn
+		}
+		return
+	}
 	var o struct {
 		Title  string
 		Author string `json:"author_name"`
-	}
-	lists := l.Service == "spotify" && s.db.Setting("spotifyLists") == "1"
-	if lists {
-		name, want, err := s.spotifyList(a.Context(), l)
-		if err == nil {
-			if l.Kind == "playlist" && len(want) >= spotifyMost {
-				note = fmt.Sprintf("Spotify shows only the first %d songs of a playlist. If “%s” is longer, paste the others as a list.", spotifyMost, name)
-			}
-			return name, want, note
-		}
-		log.Print("spotify: ", err)
 	}
 	base := s.urls.youtube
 	if l.Service == "spotify" {
 		base = s.urls.spotify
 	}
 	if err := s.get(a.Context(), base+"/oembed?format=json&url="+url.QueryEscape(l.Clean), &o); err != nil || o.Title == "" {
-		return "", nil, "One link could not be opened. It may be private or removed."
+		f.note = "One link could not be opened. It may be private or removed."
+		return
 	}
-	switch l.Service + " " + l.Kind {
-	case "youtube song":
+	f.name = o.Title
+	key := s.db.Setting("googleKey")
+	switch {
+	case f.kind == "song" && l.Service == "youtube":
 		by, title := links.Name(o.Title, o.Author)
-		return title, []store.Want{{Title: title, Artist: by}}, ""
-	case "youtube playlist":
-		key := s.db.Setting("googleKey")
-		if key == "" {
-			return o.Title, nil, "Found the playlist “" + o.Title + "”. To list its songs, the owner adds a free Google key on the server page. Until then, paste the songs as a list."
+		f.name, f.songs = title, []store.Want{{Title: title, Artist: by}}
+	case f.kind == "song":
+		f.songs = []store.Want{{Title: o.Title}}
+		f.note = "Spotify does not say who sings “" + o.Title + "”. Please check the artist."
+	case l.Service == "youtube" && key != "":
+		var err error
+		if f.songs, err = s.tubeList(a, l.ID, key); err != nil {
+			f.note = "YouTube did not give the songs of “" + o.Title + "”. Ask the owner to check the Google key, or try again later."
 		}
-		want, err := s.tubeList(a, l.ID, key)
-		if err != nil {
-			return o.Title, nil, "YouTube did not give the songs of “" + o.Title + "”. Ask the owner to check the Google key, or try again later."
-		}
-		return o.Title, want, ""
-	case "spotify track":
-		return o.Title, []store.Want{{Title: o.Title}}, "Spotify does not say who sings “" + o.Title + "”. Please check the artist."
+	case open:
+		f.note = "Found “" + o.Title + "”, but its songs could not be listed. Try again later, or paste them as a list."
+	default:
+		f.note = "Found “" + o.Title + "”. To list its songs, " + switchOn + " Until then, paste the songs as a list."
 	}
-	if lists {
-		return o.Title, nil, "Found “" + o.Title + "”, but Spotify did not give its songs. Try again later, or paste them as a list."
+	return
+}
+
+// kindOf says what a link leads to, in the words shown to people. The page itself knows best.
+func kindOf(page, link string) string {
+	switch p := strings.ToLower(page); p {
+	case "album", "single", "artist", "playlist":
+		return p
+	case "ep":
+		return "EP"
 	}
-	return o.Title, nil, "Found “" + o.Title + "”. To list its songs, the owner switches on Spotify song lists on the server page. Until then, paste the songs as a list."
+	if link == "track" {
+		return "song"
+	}
+	return link
 }
 
 func (s *Server) tubeList(a *ask, id, key string) (l []store.Want, err error) {

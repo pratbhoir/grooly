@@ -26,7 +26,16 @@ On the server page, "Tidy up" finds missing covers, joins albums that messy tags
 
 What is found is kept in the database, never in the music files.
 
-On the Requests tab, "List the songs of Spotify links" (off at first) reads the names, artists and lengths of songs from the public player page at open.spotify.com, never the music. It is not an official service, so it can stop working, and Spotify's terms may not allow it. It lists at most 100 songs of a playlist.
+On the Requests tab, "List the songs of links" (off at first) reads song names, artists, lengths and cover pictures from the public pages of open.spotify.com and music.youtube.com, never the music. These are not official services, so they can stop working, and the terms of Spotify and YouTube may not allow it. The server fetches the pictures itself, so nobody's browser or phone calls these services.
+
+| Link | What Grooly lists |
+|---|---|
+| YouTube Music artist | Up to 50 top songs, and the albums, singles and EPs to choose from |
+| YouTube Music album | Every song |
+| YouTube or YouTube Music playlist | Up to 1,000 songs |
+| Spotify album | Every song |
+| Spotify playlist | The first 100 songs |
+| Spotify artist | The 10 most played songs |
 
 Suggested song details wait under Tidy up, Songs. What you do not want to go through can be put aside: one match, several with Select, or many at once with Clean up, which picks out the unlikely ones, those without a match, or a folder. They stay under Skipped and can be brought back. "Never suggest" also keeps a song out of later searches, and a folder can be left out for new songs too. Problems you do not mind can be ignored. The notice on the home page can be hidden until there are new matches.
 

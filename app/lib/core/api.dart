@@ -522,6 +522,11 @@ class Api {
       ? null
       : '${session!.base}$root/albums/$image/cover?size=${switch (size) { 'xsmall' || 'small' => 96, 'medium' => 320, _ => 800 }}';
 
+  /// The picture of a pasted link. The server fetches it, so the phone never asks those services itself.
+  String? linkPicture(String picture) => picture.isEmpty || session == null
+      ? null
+      : '${session!.base}$root/requests/picture?u=${Uri.encodeQueryComponent(picture)}';
+
   /// The server shows pictures only to people who are signed in.
   Map<String, String> get pictureHeaders => session?.headers ?? const {};
 

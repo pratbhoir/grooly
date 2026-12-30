@@ -16,6 +16,13 @@ func TestRead(t *testing.T) {
 		"https://open.spotify.com/intl-de/track/06zJUeKU5KFy50Cho6pDcr":                                      {"spotify", "track", "06zJUeKU5KFy50Cho6pDcr", ""},
 		" spotify:track:06zJUeKU5KFy50Cho6pDcr ":                                                             {"spotify", "track", "06zJUeKU5KFy50Cho6pDcr", ""},
 		"https://www.youtube.com/watch?v=eVTXPUF4Oz4&list=PLcw4uXTGSF4BqFIAoibzJ6hpvHnScjGhn&index=3":        {"youtube", "song", "eVTXPUF4Oz4", ""},
+		"https://music.youtube.com/@thelocaltrain?si=x&drli=1":                                               {"youtube", "artist", "@thelocaltrain", ""},
+		"https://www.youtube.com/@LinkinPark/videos":                                                         {"youtube", "artist", "@LinkinPark", ""},
+		"https://www.youtube.com/@%E0%A4%85%E0%A4%B0%E0%A4%BF%E0%A4%9C%E0%A5%80%E0%A4%A4":                    {"youtube", "artist", "@अरिजीत", ""},
+		"https://music.youtube.com/channel/UCwXvxgmYjgO1PKBCXdufT4Q?si=x":                                    {"youtube", "artist", "UCwXvxgmYjgO1PKBCXdufT4Q", ""},
+		"https://music.youtube.com/browse/MPREb_0zVXxrZ8Ohp":                                                 {"youtube", "album", "MPREb_0zVXxrZ8Ohp", ""},
+		"https://music.youtube.com/browse/VLPLcw4uXTGSF4BqFIAoibzJ6hpvHnScjGhn":                              {"youtube", "playlist", "PLcw4uXTGSF4BqFIAoibzJ6hpvHnScjGhn", ""},
+		"https://open.spotify.com/artist/4YRxDV8wJFPHPTeXepOstw?si=x":                                        {"spotify", "artist", "4YRxDV8wJFPHPTeXepOstw", ""},
 	}
 	for in, want := range good {
 		got, err := Read(in)
@@ -23,7 +30,7 @@ func TestRead(t *testing.T) {
 			t.Errorf("%s: %+v %v", in, got, err)
 		}
 	}
-	for _, in := range []string{"", "hello", "https://youtube.com.evil.example/watch?v=eVTXPUF4Oz4", "https://evil.example/?u=https://youtu.be/eVTXPUF4Oz4", "http://youtu.be@127.0.0.1/eVTXPUF4Oz4", "https://youtu.be:8080/eVTXPUF4Oz4", "file:///etc/passwd", "https://youtu.be/", "https://youtu.be/short", "https://open.spotify.com/show/06zJUeKU5KFy50Cho6pDcr", "https://www.youtube.com/@LinkinPark"} {
+	for _, in := range []string{"", "hello", "https://youtube.com.evil.example/watch?v=eVTXPUF4Oz4", "https://evil.example/?u=https://youtu.be/eVTXPUF4Oz4", "http://youtu.be@127.0.0.1/eVTXPUF4Oz4", "https://youtu.be:8080/eVTXPUF4Oz4", "file:///etc/passwd", "https://youtu.be/", "https://youtu.be/short", "https://open.spotify.com/show/06zJUeKU5KFy50Cho6pDcr", "https://www.youtube.com/@", "https://www.youtube.com/@a/../../x?y", "https://music.youtube.com/channel/UCshort", "https://music.youtube.com/browse/FEmusic_home", "https://music.youtube.com.evil.example/@thelocaltrain"} {
 		if l, err := Read(in); err == nil {
 			t.Errorf("accepted %q as %+v", in, l)
 		}

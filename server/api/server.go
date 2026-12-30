@@ -48,11 +48,12 @@ type Server struct {
 	urls      services
 	draw      drawing
 	covers    chan struct{} // pictures fetched from the archive at the same time
+	linked    chan struct{} // pictures of pasted links fetched at the same time
 	hashing   chan struct{}
 }
 
 func New(db *store.Store, data string, web fs.FS) *Server {
-	s := &Server{Data: data, SetupCode: rand.Text()[:8], db: db, web: web, urls: public, covers: make(chan struct{}, 3), draw: drawing{slots: make(chan struct{}, 3), patience: 4 * time.Second}, hashing: make(chan struct{}, 2)}
+	s := &Server{Data: data, SetupCode: rand.Text()[:8], db: db, web: web, urls: public, covers: make(chan struct{}, 3), linked: make(chan struct{}, 8), draw: drawing{slots: make(chan struct{}, 3), patience: 4 * time.Second}, hashing: make(chan struct{}, 2)}
 	leftBackups(data)
 	s.copies = newCopying(s)
 	s.casting = newCasting(s)
@@ -61,6 +62,11 @@ func New(db *store.Store, data string, web fs.FS) *Server {
 	s.find.what, s.find.look, s.faces.what, s.faces.look = "covers", s.lookForCovers, "artist pictures", s.lookForFaces
 	s.archive = &http.Client{Timeout: 25 * time.Second, CheckRedirect: archiveOnly}
 	s.photos = &http.Client{Timeout: 25 * time.Second, CheckRedirect: commonsOnly}
+	if db.Setting("spotifyLists") == "1" && db.Setting("linkSongs") == "" { // its name while it was only for Spotify
+		if err := db.Set("linkSongs", "1"); err != nil {
+			log.Print("problem: ", err)
+		}
+	}
 	if db.Setting("id") == "" { // lets the phone app know this server again when its address changes
 		if err := db.Set("id", rand.Text()); err != nil {
 			log.Print("problem: ", err)

@@ -14,8 +14,11 @@ type Link struct{ Service, Kind, ID, Clean string }
 var (
 	ytID   = regexp.MustCompile(`^[A-Za-z0-9_-]{11}$`)
 	ytList = regexp.MustCompile(`^[A-Za-z0-9_-]{10,64}$`)
+	ytUser = regexp.MustCompile(`^@[\p{L}\p{M}\p{N}._·-]{3,60}$`)
+	ytChan = regexp.MustCompile(`^UC[A-Za-z0-9_-]{22}$`)
+	ytDisc = regexp.MustCompile(`^MPREb_[A-Za-z0-9_-]{8,24}$`)
 	spID   = regexp.MustCompile(`^[A-Za-z0-9]{22}$`)
-	ErrBad = errors.New("not a YouTube or Spotify song, album or playlist link")
+	ErrBad = errors.New("not a YouTube or Spotify song, album, artist or playlist link")
 )
 
 // Read accepts only the exact hosts below, so a pasted link can never make the server call another address.
@@ -41,12 +44,20 @@ func Read(s string) (Link, error) {
 			return video(q.Get("v"))
 		case parts[0] == "shorts" && len(parts) == 2:
 			return video(parts[1])
+		case ytUser.MatchString(parts[0]):
+			return Link{"youtube", "artist", parts[0], "https://music.youtube.com/" + url.PathEscape(parts[0])}, nil
+		case len(parts) >= 2 && ytChan.MatchString(parts[1]) && (parts[0] == "channel" || parts[0] == "browse"):
+			return Link{"youtube", "artist", parts[1], "https://music.youtube.com/channel/" + parts[1]}, nil
+		case len(parts) == 2 && parts[0] == "browse" && ytDisc.MatchString(parts[1]):
+			return Link{"youtube", "album", parts[1], "https://music.youtube.com/browse/" + parts[1]}, nil
+		case len(parts) == 2 && parts[0] == "browse" && strings.HasPrefix(parts[1], "VL") && ytList.MatchString(parts[1][2:]):
+			return Link{"youtube", "playlist", parts[1][2:], "https://www.youtube.com/playlist?list=" + parts[1][2:]}, nil
 		}
 	case "open.spotify.com":
 		if len(parts) == 3 && strings.HasPrefix(parts[0], "intl-") {
 			parts = parts[1:]
 		}
-		if len(parts) == 2 && spID.MatchString(parts[1]) && (parts[0] == "track" || parts[0] == "album" || parts[0] == "playlist") {
+		if len(parts) == 2 && spID.MatchString(parts[1]) && (parts[0] == "track" || parts[0] == "album" || parts[0] == "artist" || parts[0] == "playlist") {
 			return Link{"spotify", parts[0], parts[1], "https://open.spotify.com/" + parts[0] + "/" + parts[1]}, nil
 		}
 	}

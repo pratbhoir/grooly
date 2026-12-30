@@ -31,7 +31,11 @@ class _RequestsScreenState extends ConsumerState<RequestsScreen> {
   late final App _app = ref.read(appProvider);
   late final _text = TextEditingController(text: widget.text);
   final _name = TextEditingController();
+  final _top = GlobalKey();
   Look? _look;
+
+  /// The artist whose album is open, to go back to.
+  Look? _before;
   var _busy = false, _playlist = true, _all = false;
   String? _error;
   late final Timer _again;
@@ -60,25 +64,51 @@ class _RequestsScreenState extends ConsumerState<RequestsScreen> {
     super.dispose();
   }
 
-  Future<void> _find() async {
-    final text = _text.text.trim();
+  /// Reads what is typed, or a [release] of the artist on the page.
+  Future<void> _find([Release? release]) async {
+    final text = release?.link ?? _text.text.trim();
     if (text.isEmpty || _busy) return;
+    final from = release == null ? null : _look;
+    if (from != null) _toTop();
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       _busy = true;
       _error = null;
       _look = null;
+      _before = from;
       _all = false;
     });
     try {
       final l = await _app.api.look(text);
-      _look = l;
-      _playlist = l.many;
-      _name.text = l.name;
+      if (!mounted) return;
+      _show(l);
     } on Exception catch (e) {
       _error = '$e';
     }
     if (mounted) setState(() => _busy = false);
+  }
+
+  /// An album is opened from far down the page, and what it holds is shown at the top.
+  void _toTop() {
+    final at = _top.currentContext;
+    if (at != null) Scrollable.of(at).position.jumpTo(0);
+  }
+
+  void _show(Look l) {
+    _look = l;
+    _playlist = l.many;
+    _name.text = l.name;
+  }
+
+  void _back() {
+    final l = _before;
+    if (l == null || _busy) return;
+    setState(() {
+      _before = null;
+      _error = null;
+      _all = false;
+      _show(l);
+    });
   }
 
   Future<void> _paste() async {
@@ -98,7 +128,7 @@ class _RequestsScreenState extends ConsumerState<RequestsScreen> {
       ref.invalidate(wishesProvider);
       if (w.playlist.isNotEmpty) _app.lists.value++;
       setState(() {
-        _look = null;
+        _look = _before = null;
         _text.clear();
       });
       say(
@@ -125,7 +155,12 @@ class _RequestsScreenState extends ConsumerState<RequestsScreen> {
     final wishes = ref.watch(wishesProvider);
     final away = !ref.watch(reachableProvider);
     final w = wishes.value;
-    return ScrollingPage(title: 'Add music', slivers: [
+    return PopScope(
+      canPop: _before == null,
+      onPopInvokedWithResult: (gone, _) {
+        if (!gone) _back();
+      },
+      child: ScrollingPage(title: 'Add music', slivers: [
       if (away)
         const SliverToBoxAdapter(
           child: Message(
@@ -151,10 +186,11 @@ class _RequestsScreenState extends ConsumerState<RequestsScreen> {
           ),
         const SliverToBoxAdapter(child: SizedBox(height: 24)),
       ],
-    ]);
+    ]));
   }
 
   Widget _ask() => Padding(
+        key: _top,
         padding: const EdgeInsets.fromLTRB(gutter, 8, gutter, 0),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           const Text('Paste a link. Your server finds the songs it has and asks its owner for the rest.', style: Type.second),
@@ -174,7 +210,7 @@ class _RequestsScreenState extends ConsumerState<RequestsScreen> {
                   : IconButton(
                       onPressed: () => setState(() {
                         _text.clear();
-                        _look = null;
+                        _look = _before = null;
                         _error = null;
                       }),
                       tooltip: 'Clear',
@@ -183,14 +219,20 @@ class _RequestsScreenState extends ConsumerState<RequestsScreen> {
             ),
           ),
           const SizedBox(height: 10),
-          if (_look == null) ...[
+          if (_before case final artist? when !_busy)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Pill(artist.name, icon: Icons.arrow_back_rounded, onTap: _back),
+            )
+          else if (_look == null) ...[
             FilledButton(
               onPressed: _busy || _text.text.trim().isEmpty ? null : _find,
               child: Text(_busy ? 'Reading' : 'Find songs'),
             ),
             const SizedBox(height: 12),
             Text(
-              'Works with YouTube, YouTube Music and Spotify. In those apps you can also choose Share, then Grooly. '
+              'Songs, albums, artists and playlists from YouTube, YouTube Music and Spotify. '
+              'In those apps you can also choose Share, then Grooly. '
               'A list has one song on each line, like: Artist - Song',
               style: Type.second.copyWith(fontSize: 13),
             ),
@@ -206,16 +248,17 @@ class _RequestsScreenState extends ConsumerState<RequestsScreen> {
   List<Widget> _result(Look l) {
     final here = l.songs.where((s) => s.here).length, open = l.songs.where((s) => !s.sure).length;
     final missing = l.songs.length - here;
-    final shown = _all ? l.songs : l.songs.take(8).toList();
+    // An artist's albums should not be far down.
+    final shown = _all ? l.songs : l.songs.take(l.releases.isEmpty ? 8 : 5).toList();
+    final albums = l.releases.where((r) => r.album).toList(), others = l.releases.where((r) => !r.album).toList();
     return [
       SliverToBoxAdapter(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(gutter, 8, gutter, 0),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             for (final n in l.notes) Padding(padding: const EdgeInsets.only(bottom: 10), child: _Note(n, Icons.info_outline_rounded)),
+            if (l.songs.isNotEmpty || l.releases.isNotEmpty) _head(l),
             if (l.songs.isNotEmpty) ...[
-              Text('${l.source}, ${plural(l.songs.length, 'song')}', style: Type.second),
-              const SizedBox(height: 4),
               Text(
                 here == l.songs.length ? 'Everything is already here' : '$here of ${l.songs.length} already here',
                 style: Type.section,
@@ -270,14 +313,54 @@ class _RequestsScreenState extends ConsumerState<RequestsScreen> {
             ]),
           ),
         ),
+        if (l.artist) const SliverToBoxAdapter(child: SectionTitle('Top songs')),
         SliverList.builder(itemCount: shown.length, itemBuilder: (_, i) => _WantedRow(shown[i], onTap: () => _choose(shown[i]))),
         if (shown.length < l.songs.length)
           SliverToBoxAdapter(
             child: TextButton(onPressed: () => setState(() => _all = true), child: Text('Show all ${l.songs.length}')),
           ),
       ],
+      if (albums.isNotEmpty) SliverToBoxAdapter(child: _shelf('Albums', albums)),
+      if (others.isNotEmpty) SliverToBoxAdapter(child: _shelf('Singles and EPs', others)),
     ];
   }
+
+  /// What the link leads to, with its picture.
+  Widget _head(Look l) {
+    final about = [
+      l.source,
+      if (l.by.isNotEmpty) l.by,
+      if (l.songs.isNotEmpty) plural(l.songs.length, l.artist ? 'top song' : 'song'),
+    ].join(', ');
+    final words = Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 4, children: [
+      Semantics(header: true, child: Text(l.name, maxLines: 3, overflow: TextOverflow.ellipsis, style: Type.section)),
+      Text(about, style: Type.second),
+    ]);
+    return Padding(
+      padding: const EdgeInsets.only(top: 8, bottom: 18),
+      child: l.picture.isEmpty
+          ? words
+          : Row(spacing: 16, children: [
+              LinkCover(l.picture, title: l.name, size: 88, round: l.artist),
+              Expanded(child: words),
+            ]),
+    );
+  }
+
+  Widget _shelf(String title, List<Release> l) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        SectionTitle(title),
+        SizedBox(
+          height: _ReleaseCard.width + 8 + MediaQuery.textScalerOf(context).scale(44),
+          child: ListView.separated(
+            key: PageStorageKey(title),
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: gutter),
+            itemCount: l.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 14),
+            itemBuilder: (_, i) => _ReleaseCard(l[i], onTap: () => _find(l[i])),
+          ),
+        ),
+      ]);
 
   Future<void> _choose(Wanted w) async {
     if (w.found.isEmpty) return say(context, 'This song isn\'t in your library yet');
@@ -331,6 +414,36 @@ class _Note extends StatelessWidget {
             Icon(icon, size: 21),
             Expanded(child: Text(text, style: const TextStyle(fontSize: 15, height: 1.4))),
           ]),
+        ),
+      );
+}
+
+class _ReleaseCard extends StatelessWidget {
+  const _ReleaseCard(this.r, {required this.onTap});
+  static const width = 148.0;
+  final Release r;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        width: width,
+        child: Semantics(
+          button: true,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(6),
+            onTap: onTap,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              LinkCover(r.picture, title: r.title, size: width),
+              const SizedBox(height: 8),
+              Text(r.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: Type.title),
+              Text(
+                [if (!r.album) r.kind, if (r.year.isNotEmpty) r.year].join(', '),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Type.second,
+              ),
+            ]),
+          ),
         ),
       );
 }

@@ -170,6 +170,41 @@ class ArtistPhoto extends ConsumerWidget {
   }
 }
 
+/// The picture of something a pasted link leads to.
+class LinkCover extends ConsumerWidget {
+  const LinkCover(this.picture, {super.key, required this.title, required this.size, this.round = false});
+  final String picture, title;
+  final double size;
+  final bool round;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final api = ref.watch(appProvider).api;
+    final url = api.linkPicture(picture);
+    final drawn = DrawnCover(seed: title, title: title);
+    return ExcludeSemantics(
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(round ? size / 2 : 6),
+        child: SizedBox.square(
+          dimension: size,
+          child: url == null
+              ? drawn
+              : CachedNetworkImage(
+                  imageUrl: url,
+                  httpHeaders: api.pictureHeaders,
+                  cacheManager: coverCache,
+                  fit: BoxFit.cover,
+                  fadeInDuration: const Duration(milliseconds: 180),
+                  fadeOutDuration: Duration.zero,
+                  placeholder: (_, _) => const ColoredBox(color: Shade.bar),
+                  errorWidget: (_, _, _) => drawn,
+                ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Colours are worked out once per cover and kept while the app is open.
 final tintProvider = FutureProvider.family<Tint, (String albumId, String image)>((ref, key) async {
   final app = ref.watch(appProvider);

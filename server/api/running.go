@@ -173,20 +173,20 @@ func (s *Server) running(owner route) {
 		return m{"version": Version, "totals": t, "scan": s.scan.state(), "autoApprove": s.db.Setting("autoApprove") == "1",
 			"onlineLyrics": s.db.Setting("onlineLyrics") == "1", "onlineCovers": s.db.Setting("onlineCovers") == "1", "covers": s.find.state(),
 			"onlineFaces": s.db.Setting("onlineFaces") == "1", "faces": s.faces.state(), "volume": s.volume.state(), "copies": s.copies.state(),
-			"speakersAway": s.db.Setting("speakersAway") == "1", "googleKey": s.db.Setting("googleKey") != "", "spotifyLists": s.db.Setting("spotifyLists") == "1", "tidy": s.db.Tidying(), "review": s.waitingForYou(), "reviewHidden": s.hidden(), "detailsHidden": s.unseen.Load(),
+			"speakersAway": s.db.Setting("speakersAway") == "1", "googleKey": s.db.Setting("googleKey") != "", "linkSongs": s.db.Setting("linkSongs") == "1", "tidy": s.db.Tidying(), "review": s.waitingForYou(), "reviewHidden": s.hidden(), "detailsHidden": s.unseen.Load(),
 			"onlineDetails": s.db.Setting("onlineDetails") == "1", "fillSure": s.db.Setting("fillSure") != "0", "askApple": s.db.Setting("askApple") == "1", "details": s.lookups.state()}, err
 	})
 	owner("PUT /api/v1/server", func(a *ask) (any, error) {
 		var b struct {
 			AutoApprove, OnlineLyrics, OnlineCovers, OnlineFaces, Measure *bool
-			SpeakersAway, OnlineDetails, FillSure, AskApple, SpotifyLists *bool
+			SpeakersAway, OnlineDetails, FillSure, AskApple, LinkSongs    *bool
 			GoogleKey                                                     *string
 			Copies                                                        *copyChoice
 		}
 		if err := a.body(&b); err != nil {
 			return nil, err
 		}
-		for k, v := range map[string]*bool{"autoApprove": b.AutoApprove, "onlineLyrics": b.OnlineLyrics, "onlineCovers": b.OnlineCovers, "onlineFaces": b.OnlineFaces, "measure": b.Measure, "speakersAway": b.SpeakersAway, "onlineDetails": b.OnlineDetails, "fillSure": b.FillSure, "askApple": b.AskApple, "spotifyLists": b.SpotifyLists} {
+		for k, v := range map[string]*bool{"autoApprove": b.AutoApprove, "onlineLyrics": b.OnlineLyrics, "onlineCovers": b.OnlineCovers, "onlineFaces": b.OnlineFaces, "measure": b.Measure, "speakersAway": b.SpeakersAway, "onlineDetails": b.OnlineDetails, "fillSure": b.FillSure, "askApple": b.AskApple, "linkSongs": b.LinkSongs} {
 			if v != nil {
 				if err := s.db.Set(k, map[bool]string{true: "1", false: "0"}[*v]); err != nil {
 					return nil, err

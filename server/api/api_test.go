@@ -290,6 +290,8 @@ func TestLinksToSongs(t *testing.T) {
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		u := q.URL.Query().Get("url")
 		switch {
+		case strings.HasPrefix(q.URL.Path, "/youtubei/"):
+			http.Error(w, "not now", 503)
 		case strings.HasSuffix(q.URL.Path, "/playlistItems"):
 			if q.URL.Query().Get("key") != "good" {
 				http.Error(w, "no", 403)
@@ -301,7 +303,7 @@ func TestLinksToSongs(t *testing.T) {
 		case q.URL.Path == "/embed/track/06zJUeKU5KFy50Cho6pDcr":
 			io.WriteString(w, spotifyPage(`{"type":"track","name":"In The End","duration":2000,"artists":[{"name":"Linkin Park"},{"name":"Guest"}]}`))
 		case q.URL.Path == "/embed/album/4aawyAB9vmqN3uQ7FjRGTy":
-			io.WriteString(w, spotifyPage(`{"type":"album","name":"Two","trackList":[{"title":"In The End","subtitle":"Linkin Park,\u00a0Guest","duration":1000,"entityType":"track"},{"title":"Talk","subtitle":"Someone","entityType":"episode"},{"title":"Other","subtitle":"Someone","duration":3000,"entityType":"track"}]}`))
+			io.WriteString(w, spotifyPage(`{"type":"album","name":"Two","subtitle":"Linkin Park","visualIdentity":{"image":[{"url":"https://i.scdn.co/image/small","maxWidth":64},{"url":"https://i.scdn.co/image/large","maxWidth":640}]},"trackList":[{"title":"In The End","subtitle":"Linkin Park,\u00a0Guest","duration":1000,"entityType":"track"},{"title":"Talk","subtitle":"Someone","entityType":"episode"},{"title":"Other","subtitle":"Someone","duration":3000,"entityType":"track"}]}`))
 		case q.URL.Path == "/embed/playlist/1111111111111111111111":
 			one := `{"title":"Other","subtitle":"Someone","entityType":"track"}`
 			io.WriteString(w, spotifyPage(`{"type":"playlist","name":"Long","trackList":[`+strings.Repeat(one+",", 99)+one+`]}`))
@@ -320,7 +322,7 @@ func TestLinksToSongs(t *testing.T) {
 		}
 	}))
 	defer fake.Close()
-	r.s.urls = services{fake.URL, fake.URL, fake.URL, fake.URL, "", "", "", "", ""}
+	r.s.urls = services{fake.URL, fake.URL, fake.URL, fake.URL, "", "", "", "", "", fake.URL}
 	o := r.signin("Owner", "owner", "")
 	u := r.signin("U", "member", o)
 	tone.Write(t, filepath.Join(r.music, "x.mp3"), 1, "In the End", "Linkin Park", "Hybrid Theory")
@@ -341,11 +343,11 @@ func TestLinksToSongs(t *testing.T) {
 	if l := look("https://open.spotify.com/playlist/37i9dQZF1E4y0CRDTWps4P"); l.Name != "Radio" || len(l.Songs) != 0 || len(l.Notes) != 1 {
 		t.Errorf("%+v", l)
 	}
-	r.get(o, "PUT", "/api/v1/server", m{"spotifyLists": true}, nil)
+	r.get(o, "PUT", "/api/v1/server", m{"linkSongs": true}, nil)
 	if l := look("https://open.spotify.com/track/06zJUeKU5KFy50Cho6pDcr"); len(l.Songs) != 1 || l.Songs[0].State != "have" || l.Songs[0].Artist != "Linkin Park, Guest" || len(l.Notes) != 0 || l.Source != "Spotify song" {
 		t.Errorf("%+v", l)
 	}
-	if l := look("https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy"); l.Name != "Two" || l.Source != "Spotify album" || len(l.Notes) != 0 || len(l.Songs) != 2 ||
+	if l := look("https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy"); l.Name != "Two" || l.By != "Linkin Park" || l.Picture != "https://i.scdn.co/image/large" || l.Kind != "album" || l.Source != "Spotify album" || len(l.Notes) != 0 || len(l.Songs) != 2 ||
 		l.Songs[0].State != "have" || l.Songs[0].Artist != "Linkin Park, Guest" || l.Songs[1].State != "need" || l.Songs[1].Ms != 3000 {
 		t.Errorf("%+v", l)
 	}
