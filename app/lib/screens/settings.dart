@@ -10,6 +10,7 @@ import '../widgets/common.dart';
 import '../widgets/lyrics_size.dart';
 import '../widgets/page.dart';
 import '../widgets/scan.dart';
+import '../widgets/server_card.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -25,24 +26,12 @@ class SettingsScreen extends ConsumerWidget {
 
     return ScrollingPage(title: 'Settings', slivers: [
       SliverList.list(children: [
-        ListTile(
-          leading: CircleAvatar(
-            backgroundColor: Shade.raised,
-            foregroundColor: Shade.text,
-            child: Icon(session == null ? Icons.link_off_rounded : Icons.dns_outlined),
-          ),
-          title: Text(session == null ? 'Not signed in' : session.user, style: title),
-          subtitle: Text(
-            session == null
-                ? 'Your downloads still play'
-                : '${session.base}\n${reachable ? 'Connected' : 'Out of reach'}',
-            style: Type.second,
-          ),
-          isThreeLine: session != null,
-          trailing: TextButton(
-            onPressed: () => session == null ? context.push('/connect') : _signOut(context, ref),
-            child: Text(session == null ? 'Sign in' : 'Sign out'),
-          ),
+        ServerCard(
+          session: session,
+          reachable: reachable,
+          retry: app.api.ping,
+          signIn: () => context.push('/connect'),
+          signOut: () => _signOut(context, ref),
         ),
         if (session != null) ...[const SectionTitle('Library'), const ScanTile()],
         const SectionTitle('Music'),
@@ -142,7 +131,7 @@ class SettingsScreen extends ConsumerWidget {
         ),
         const SectionTitle('About'),
         ListTile(
-          title: const Text('Grooly 1.11, test build', style: title),
+          title: const Text('Grooly 1.15, test build', style: title),
           subtitle: const Text('Your music from your own server. Free software under GPL-3.0.', style: Type.second),
           onTap: () => showLicensePage(context: context, applicationName: 'Grooly'),
         ),

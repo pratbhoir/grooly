@@ -240,8 +240,8 @@ class Harness {
   }
 
   Future<void> wait([int ms = 900]) => tester.pump(Duration(milliseconds: ms));
-  Future<void> shot(String name) async {
-    await wait();
+  Future<void> shot(String name, [int after = 900]) async {
+    await wait(after);
     await Directory('build/screens').create(recursive: true);
     final b = key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
     final image = await b.toImage();

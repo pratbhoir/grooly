@@ -12,6 +12,7 @@ import 'screens/album.dart';
 import 'screens/artist.dart';
 import 'screens/checks.dart';
 import 'screens/connect.dart';
+import 'screens/scan_code.dart';
 import 'screens/folder.dart';
 import 'screens/history.dart';
 import 'screens/home.dart';

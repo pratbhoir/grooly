@@ -2,7 +2,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../core/app.dart';
 import '../core/session.dart';
@@ -49,6 +48,7 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
   Future<void> _scan() async {
     final text = await context.push<String>('/connect/scan');
     if (text == null || !mounted) return;
+    if (text.isEmpty) return setState(() => _typing = true);
     final p = parsePairing(text);
     if (p == null) {
       setState(() => _error = 'That isn\'t a code from your server. Open your server in a browser, then Settings, Devices, Show code.');
@@ -195,75 +195,4 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
       ),
     );
   }
-}
-
-class ScanScreen extends StatefulWidget {
-  const ScanScreen({super.key});
-  @override
-  State<ScanScreen> createState() => _ScanScreenState();
-}
-
-class _ScanScreenState extends State<ScanScreen> {
-  final _camera = MobileScannerController(formats: const [BarcodeFormat.qrCode]);
-  var _done = false;
-
-  @override
-  void dispose() {
-    _camera.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-        body: Stack(fit: StackFit.expand, children: [
-          MobileScanner(
-            controller: _camera,
-            onDetect: (c) {
-              final text = c.barcodes.firstOrNull?.rawValue;
-              if (text == null || _done) return;
-              _done = true;
-              HapticFeedback.mediumImpact();
-              context.pop(text);
-            },
-            errorBuilder: (context, e) => Center(
-              child: Padding(
-                padding: const EdgeInsets.all(36),
-                child: Text(
-                  e.errorCode == MobileScannerErrorCode.permissionDenied
-                      ? 'Allow the camera in Android settings to scan the code, or go back and type the address.'
-                      : 'The camera didn\'t start. Go back and type the address instead.',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 16, height: 1.45),
-                ),
-              ),
-            ),
-          ),
-          IgnorePointer(
-            child: Center(
-              child: Container(
-                width: 250,
-                height: 250,
-                decoration: BoxDecoration(
-                  border: Border.all(color: Colors.white, width: 3),
-                  borderRadius: BorderRadius.circular(28),
-                ),
-              ),
-            ),
-          ),
-          SafeArea(
-            child: Align(
-              alignment: Alignment.topLeft,
-              child: Padding(
-                padding: const EdgeInsets.all(8),
-                child: IconButton.filled(
-                  style: IconButton.styleFrom(backgroundColor: Colors.black54, foregroundColor: Colors.white),
-                  onPressed: () => context.pop(),
-                  tooltip: 'Back',
-                  icon: const Icon(Icons.arrow_back_rounded),
-                ),
-              ),
-            ),
-          ),
-        ]),
-      );
 }
