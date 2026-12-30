@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/api.dart';
 import '../core/app.dart';
 import '../core/models.dart';
 import '../core/theme.dart';
@@ -44,7 +45,8 @@ class HomeScreen extends ConsumerWidget {
     return _Glow(
       albumId: id,
       image: track?.image ?? first?.image ?? '',
-      child: RefreshIndicator(
+      child: _UnderStatusBar(
+        child: RefreshIndicator(
         onRefresh: refresh,
         color: Shade.onWhite,
         backgroundColor: Shade.text,
@@ -74,9 +76,6 @@ class HomeScreen extends ConsumerWidget {
               Pill('Downloads', onTap: () => showLibrary(context, ref, LibraryFilter.downloads)),
               Pill('Favourites', onTap: () => openPage(context, 'favourites')),
               Pill('Playlists', onTap: () => showLibrary(context, ref, LibraryFilter.playlists)),
-              Pill('Albums', onTap: () => showLibrary(context, ref, LibraryFilter.albums)),
-              Pill('Artists', onTap: () => showLibrary(context, ref, LibraryFilter.artists)),
-              Pill('Folders', onTap: () => showLibrary(context, ref, LibraryFilter.folders)),
             ]),
             if (away) const AwayNote(),
             if (away) const _OnThisPhone(),
@@ -90,6 +89,65 @@ class HomeScreen extends ConsumerWidget {
               Loaded(home, onRetry: refresh, data: (r) => Column(children: [for (final row in r) _Row(row)])),
           ],
         ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Darkens the page where it passes under the clock and battery, once it has been scrolled.
+class _UnderStatusBar extends StatefulWidget {
+  const _UnderStatusBar({required this.child});
+  final Widget child;
+  @override
+  State<_UnderStatusBar> createState() => _UnderStatusBarState();
+}
+
+class _UnderStatusBarState extends State<_UnderStatusBar> {
+  double _shown = 0;
+
+  bool _moved(ScrollMetrics m, int depth) {
+    // Only the page itself, not the rows that slide sideways inside it.
+    if (depth == 0 && m.axis == Axis.vertical) {
+      final shown = (m.pixels / 24).clamp(0.0, 1.0);
+      if (shown != _shown) setState(() => _shown = shown);
+    }
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final top = MediaQuery.paddingOf(context).top;
+    return NotificationListener<ScrollMetricsNotification>(
+      onNotification: (n) => _moved(n.metrics, n.depth),
+      child: NotificationListener<ScrollUpdateNotification>(
+        onNotification: (n) => _moved(n.metrics, n.depth),
+        child: Stack(children: [
+          widget.child,
+          if (top > 0)
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              height: top + 16,
+              child: IgnorePointer(
+                child: Opacity(
+                  key: const ValueKey('status-fade'),
+                  opacity: _shown,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Shade.page, Shade.page.withValues(alpha: .92), Shade.page.withValues(alpha: 0)],
+                        stops: [0, top / (top + 16), 1],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ]),
       ),
     );
   }
@@ -235,8 +293,12 @@ class _Row extends ConsumerWidget {
     // A row of one kind gets the layout that suits it. A mixed row becomes a paged list.
     final Widget body;
     final lists = row.items.whereType<Playlist>().toList();
-    if (row.id == 'made_for_you') {
-      body = _Strip(height: 164 + 78, text: 58, children: [for (final p in lists) _MixCard(p)]);
+    if (row.id == 'recently_played') {
+      // With one album there is nothing to choose between, and the mini player has it already.
+      if (albums.length < jumpBackLeast) return const SizedBox.shrink();
+      return Column(children: [SectionTitle(row.title, top: 8), _JumpGrid(albums.take(jumpBackMost).toList())]);
+    } else if (row.id == 'made_for_you') {
+      body = _Strip(height: 148 + 78, text: 58, children: [for (final p in lists) _MixCard(p)]);
     } else if (albums.length == row.items.length) {
       body = _Strip(height: 164 + 58, children: [for (final a in albums) AlbumCard(a)]);
     } else if (artists.length == row.items.length) {
@@ -251,11 +313,7 @@ class _Row extends ConsumerWidget {
         row.title.isEmpty ? 'For you' : row.title,
         action: tracks.length > 1 ? 'Play all' : null,
         onAction: () => ref.read(appProvider).player.playAll(tracks, source),
-        onMore: switch (row.id) {
-          'recently_added' => () => showLibrary(context, ref, LibraryFilter.albums),
-          'recently_played' => () => openPage(context, 'history'),
-          _ => null,
-        },
+        onMore: row.id == 'recently_added' ? () => showLibrary(context, ref, LibraryFilter.albums) : null,
       ),
       body,
     ]);
@@ -286,19 +344,67 @@ class _Strip extends StatelessWidget {
   }
 }
 
+/// The albums played last, small and side by side, so that going back to one takes a single tap.
+class _JumpGrid extends StatelessWidget {
+  const _JumpGrid(this.albums);
+  final List<Album> albums;
+
+  @override
+  Widget build(BuildContext context) {
+    const size = 13.0, line = 17.0;
+    final scaled = MediaQuery.textScalerOf(context).scale(size) / size;
+    // Two lines of the name always fit, however large the system makes text.
+    final height = (line * 2 * scaled + 12).clamp(56.0, 96.0);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: gutter),
+      child: LayoutBuilder(builder: (context, c) {
+        final columns = scaled > 1.3 ? 1 : 2;
+        final width = (c.maxWidth - 8 * (columns - 1)) / columns;
+        return Wrap(spacing: 8, runSpacing: 8, children: [
+          for (final a in albums)
+            SizedBox(
+              width: width,
+              height: height,
+              child: Material(
+                color: Shade.bar,
+                borderRadius: BorderRadius.circular(8),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: () => openAlbum(context, a.id),
+                  child: Row(children: [
+                    Cover(image: a.image, albumId: a.id, title: a.title, size: height, radius: 0),
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        child: Text(a.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: size, height: line / size, fontWeight: FontWeight.w500)),
+                      ),
+                    ),
+                  ]),
+                ),
+              ),
+            ),
+        ]);
+      }),
+    );
+  }
+}
+
 /// A list the server made, with what it is about in up to two lines.
 class _MixCard extends StatelessWidget {
   const _MixCard(this.list);
   final Playlist list;
   @override
   Widget build(BuildContext context) => SizedBox(
-        width: 164,
+        width: 148,
         child: InkWell(
           borderRadius: BorderRadius.circular(8),
           onTap: () => openPlaylist(context, list.id),
           onLongPress: () => showPlaylistMenu(context, list),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 2, children: [
-            PlaylistArt(list.images, title: list.name, size: 164, radius: 8),
+            PlaylistArt(list.images, title: list.name, size: 148, radius: 8),
             const SizedBox(height: 6),
             Text(list.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: Type.title),
             Text(list.note, maxLines: 2, overflow: TextOverflow.ellipsis, style: Type.second),

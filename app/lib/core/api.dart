@@ -247,13 +247,14 @@ class Api {
             image: coverId(s['albumId']),
           ),
     ];
-    return [
-      HomeRow('made_for_you', 'Made for you', maps(autos).map(readAuto).toList()),
-      HomeRow('recently_played', 'Recently played', recent.take(16).toList()),
-      HomeRow('often', 'You play these most', readSongs(often)),
-      HomeRow('artists', 'Artists', maps(artists).map(readArtist).toList()),
-      HomeRow('recently_added', 'New in your library', maps(fresh).map(readAlbum).toList()),
-    ]..removeWhere((r) => r.items.isEmpty);
+    return homeRows(
+      autos: maps(autos).map(readAuto).toList(),
+      recent: recent.take(16).toList(),
+      // A song heard once is not yet one that is played most.
+      repeated: readSongs([for (final j in maps(often)) if (whole(j['plays']) >= 2) j]),
+      artists: maps(artists).map(readArtist).toList(),
+      fresh: maps(fresh).map(readAlbum).toList(),
+    );
   }
 
   /// The server does not count ahead. A full page means there may be more.
@@ -518,4 +519,31 @@ class Api {
   String? artistUrl(String image, {bool large = false}) => session != null && image.startsWith('artists/')
       ? '${session!.base}$root/${image.replaceFirst('?', '/picture?size=${large ? 800 : 320}&')}'
       : coverUrl(image, large ? 'large' : 'medium');
+}
+
+/// How many recent albums the home page offers to go back to, and from how many it offers any.
+const jumpBackMost = 6, jumpBackLeast = 2;
+
+/// Whether a list the server makes comes from what somebody played. The others are
+/// groups of the whole library, by language, genre or decade, and what is new.
+bool fromPlays(String id) => RegExp('^$autoMark(mix\\d+|top|repeat|back|best)\$').hasMatch(id);
+
+/// The home page, top first: where to go back to, then what else there is to play.
+/// Rows with nothing in them are left out.
+List<HomeRow> homeRows({
+  required List<Playlist> autos,
+  required List<Album> recent,
+  required List<Track> repeated,
+  required List<Artist> artists,
+  required List<Album> fresh,
+}) {
+  // What is already offered at the top is not offered again as new.
+  final shown = {if (recent.length >= jumpBackLeast) for (final a in recent.take(jumpBackMost)) a.id};
+  return [
+    HomeRow('recently_played', 'Jump back in', recent),
+    HomeRow('made_for_you', autos.any((p) => fromPlays(p.id)) ? 'Made for you' : 'Browse your library', autos),
+    HomeRow('recently_added', 'New in your library', [for (final a in fresh) if (!shown.contains(a.id)) a]),
+    HomeRow('often', 'You play these most', repeated.length >= 4 ? repeated : const <Track>[]),
+    HomeRow('artists', 'Artists', artists),
+  ]..removeWhere((r) => r.items.isEmpty);
 }

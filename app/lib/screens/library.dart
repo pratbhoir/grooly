@@ -125,7 +125,11 @@ class _Overview extends ConsumerWidget {
     final wishes = signedIn ? ref.watch(wishesProvider).value : null;
     final asked = wishes?.asked.length ?? 0;
     final coming = wishes?.mine.where((w) => w.state == 'asked' || w.state == 'approved').length ?? 0;
-    final recent = (ref.watch(homeProvider).value ?? const <HomeRow>[])
+    // New albums come last here, after what was played, wherever the home page shows them.
+    final home = ref.watch(homeProvider).value ?? const <HomeRow>[];
+    final recent = home
+        .where((r) => r.id != 'recently_added')
+        .followedBy(home.where((r) => r.id == 'recently_added'))
         .expand((r) => r.items)
         .where((i) => i is Album || i is Artist || i is Playlist && !i.id.startsWith(autoMark))
         .toList();

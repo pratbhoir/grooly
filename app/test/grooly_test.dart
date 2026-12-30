@@ -276,7 +276,8 @@ void main() {
         app.library.value++;
         await h.press(find.text('Home').last, 'Home tab');
         await h.press(find.text('Home').last, 'the first page');
-        await h.until(find.text('Made for you'), 'made for you');
+        final title = autos.any((a) => fromPlays('$autoMark${a['key']}')) ? 'Made for you' : 'Browse your library';
+        await h.until(find.text(title), 'the lists the server makes');
         await h.wait(1200);
         await h.shot('g12-made-for-you');
         await h.press(find.text(autos.first['title'] as String).hitTestable(), 'a mix');

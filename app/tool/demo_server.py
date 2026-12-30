@@ -12,6 +12,7 @@ While it runs, these addresses change how it behaves:
     /demo/lyrics?hang=1  makes lyrics slow (0 stops)
     /demo/online?on=0    stops looking for lyrics online
     /demo/owner?on=0     makes the account an ordinary one
+    /demo/mixes?on=1     lists the server makes: 1 groups of the library, 2 mixes from plays too
     /demo/scans          how many scans have run
     /demo/log            what the app asked for, and the plays it reported
 """
@@ -23,7 +24,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 HERE = Path(__file__).parent
 RATE = 22050
-OPTS = {"slow": 0, "cut": 0, "hang": 0, "online": 1, "owner": 1}
+OPTS = {"slow": 0, "cut": 0, "hang": 0, "online": 1, "owner": 1, "mixes": 0}
 LOG, PLAYS, LIKED, TOKENS = [], [], set(), set()
 PUNJABI = ["ਅੱਜ ਮੌਸਮ ਬਹੁਤ ਸੋਹਣਾ ਹੈ", "ਮੇਰਾ ਭਰਾ ਕੱਲ੍ਹ ਪਿੰਡ ਜਾਵੇਗਾ", "ਮੈਂ ਘਰ ਬੈਠ ਕੇ ਚਾਹ ਪੀਵਾਂਗਾ", "ਤੂੰ ਕਦੋਂ ਆਵੇਂਗੀ, ਦੱਸ ਮੈਨੂੰ",
            "ਰੇਡੀਓ ਤੇ ਪੁਰਾਣਾ ਗੀਤ ਵੱਜਦਾ ਹੈ", "Daily ਦਾ routine ਆ", "ਸਾਡੇ ਖੇਤਾਂ ਵਿੱਚ ਹਵਾ ਚੱਲਦੀ ਹੈ", "ਰਾਤ ਨੂੰ ਤਾਰੇ ਗਿਣਦੇ ਹਾਂ", "ਸਵੇਰੇ ਫਿਰ ਕੰਮ ਤੇ ਜਾਣਾ ਹੈ"]
@@ -208,7 +209,7 @@ class Handler(BaseHTTPRequestHandler):
     def control(self, what, q):
         if what == "scans": return self.send(SCAN)
         if what == "log": return self.send({"requests": LOG[-200:], "plays": PLAYS})
-        key, name = {"slow": ("slow", "kb"), "cut": ("cut", "after"), "lyrics": ("hang", "hang"), "online": ("online", "on"), "owner": ("owner", "on")}[what]
+        key, name = {"slow": ("slow", "kb"), "cut": ("cut", "after"), "lyrics": ("hang", "hang"), "online": ("online", "on"), "owner": ("owner", "on"), "mixes": ("mixes", "on")}[what]
         OPTS[key] = int(q[name])
         self.send(OPTS)
 
@@ -231,11 +232,18 @@ class Handler(BaseHTTPRequestHandler):
         match method, *path:
             case "POST", "signout": TOKENS.discard(token)
             case "GET", "qualities": return self.send(["original"])
-            case "GET", "autos" | "requests": return self.send([])
+            case "GET", "autos":
+                made = [("mix1", "Mix 1", "Mara Voss, Ilse Brandt and more")] * (OPTS["mixes"] > 1)
+                made += [("lang:English", "English", "34 songs in your library"), ("genre:Dance", "Dance", "28 songs in your library"),
+                         ("decade:2010", "2010s", "25 songs in your library")] * (OPTS["mixes"] > 0)
+                return self.send([{"key": k, "title": t, "sub": s, "count": 30, "covers": [str(101 + (n * 3 + i) % len(ALB)) for i in range(4)]}
+                                  for n, (k, t, s) in enumerate(made)])
+            case "GET", "requests": return self.send([])
             case "GET", "requests", "mine": return self.send([])
             case "GET", "history": return self.send([{"id": str(i), "at": 0, "song": s} for i, s in enumerate(songs(SONGS[_s[n]] for n in (0, 1, 15, 21)))])
             case "GET", "songs":
                 l = [s for s in SONGS.values() if ("songs", s["id"]) in LIKED] if by == "liked" else list(SONGS.values())[5:12]
+                if by == "plays": l = [s | {"plays": 9 - i} for i, s in enumerate(l)]
                 return self.send(songs(l[skip:skip + limit]))
             case "GET", ("albums" | "artists") as kind:
                 l = list((ALB if kind == "albums" else ART).values())

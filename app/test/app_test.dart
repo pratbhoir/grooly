@@ -23,7 +23,7 @@ void main() {
       await h.shot('02-wrong-password');
       await tester.enterText(find.byType(TextField).at(2), 'demo');
       await h.press(find.text('Connect'), 'button');
-      await h.until(find.text('Recently played'), 'Home');
+      await h.until(find.text('Jump back in'), 'Home');
       await h.wait(1500);
       await h.shot('03-home');
 

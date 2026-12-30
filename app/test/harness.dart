@@ -294,7 +294,7 @@ class Harness {
     await tester.enterText(find.byType(TextField).at(1), 'demo');
     await tester.enterText(find.byType(TextField).at(2), 'demo');
     await press(find.text('Connect'), 'button');
-    await until(find.text('Recently played'), 'Home');
+    await until(find.text('Jump back in'), 'Home');
     await wait(1500);
     return app;
   }
