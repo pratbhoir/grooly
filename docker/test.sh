@@ -13,7 +13,10 @@ at=http://127.0.0.1:$PORT/api/v1
 dc() { docker compose -f compose.yaml "$@"; }
 
 ok() { echo "  ok  $*"; }
-fail() { echo "  NOT OK  $*" >&2; exit 1; }
+# On GitHub the reason is also shown on the page of the run, not only in the log.
+tell() { [ -z "${GITHUB_ACTIONS:-}" ] || echo "::error file=docker/test.sh::$(tr '\r\n' '  ' <<<"$*" | cut -c1-900)"; }
+fail() { echo "  NOT OK  $*" >&2; tell "$*"; exit 1; }
+trap 'tell "a command failed in line $LINENO"' ERR
 end() {
   code=$?
   [ $code = 0 ] || { echo "--- log"; dc logs --no-color || true; }
@@ -76,9 +79,11 @@ ok "plays the song, a part of it, and a smaller copy"
 ok "sends phones to an address they can reach"
 
 about=$(docker exec grooly yt-dlp --ignore-config -v --js-runtimes quickjs 2>&1 || true) # without a link it ends with an error
-grep -q 'JS runtimes: quickjs' <<<"$about" || fail "yt-dlp does not find its JavaScript engine"
-call "$at/downloads" | jq -e '.on == false and .ready and (.version | test("^20[0-9][0-9]\\."))' >/dev/null || fail "downloads are not ready, or are on by themselves"
-call -X PUT -d '{"on":true}' "$at/downloads" | jq -e '.problem | contains("MUSIC_READ_ONLY=false")' >/dev/null || fail "it does not say that the music folder is read-only"
+grep -q 'JS runtimes: quickjs' <<<"$about" || fail "yt-dlp does not find its JavaScript engine: $(tail -n 12 <<<"$about")"
+got=$(call "$at/downloads")
+jq -e '.on == false and .ready and (.version | test("^20[0-9][0-9][.]"))' >/dev/null <<<"$got" || fail "downloads are not ready, or are on by themselves: $got"
+got=$(call -X PUT -d '{"on":true}' "$at/downloads")
+jq -e '.problem | contains("MUSIC_READ_ONLY=false")' >/dev/null <<<"$got" || fail "it does not say that the music folder is read-only: $got"
 call -X PUT -d '{"on":false}' "$at/downloads" >/dev/null
 ok "has all that downloads need, keeps them off, and says when the music folder is read-only"
 
