@@ -10,21 +10,22 @@
   import Switch from './Switch.svelte'
   let { on: covers }: { on: boolean } = $props() // covers are looked for online
 
-  type V = { on: boolean; apple: boolean; fill: boolean; run: Look; health: Health; songs: Song[] }
-  let v = $state.raw<V | null>(null), tab = $state<State | ''>(''), error = $state(''), busy = $state(false)
+  type V = { on: boolean; apple: boolean; fill: boolean; run: Look; health: Health; songs: Song[]; quiet: string[] }
+  let v = $state.raw<V | null>(null), of = $state<State>('check'), tab = $state<State | ''>(''), error = $state(''), busy = $state(false)
   const reviewing = $derived(new URLSearchParams(router.path.split('?')[1] ?? '').get('view') === 'review')
   let asked = 0
   async function load() {
     const n = ++asked
     try {
-      let x = await get<V>('/found?state=' + (tab || 'check'))
+      let s: State = tab || 'check'
+      let x = await get<V>(`/found?state=${s}&limit=500`)
       // Open on the list that has something in it.
       if (!tab) {
         const first = x.health.check ? 'check' : x.health.sure ? 'sure' : x.health.none ? 'none' : 'check'
-        if (first !== 'check') x = await get<V>('/found?state=' + first)
+        if (first !== 'check') x = await get<V>(`/found?state=${(s = first)}&limit=500`)
         if (n === asked) tab = first
       }
-      if (n === asked) { v = x; error = '' }
+      if (n === asked) { v = x; of = s; error = '' }
     } catch (e) { error = (e as Error).message }
   }
   $effect(() => { tab; over.edited; reviewing; load() })
@@ -57,9 +58,10 @@
 {:else if reviewing}
   <div class="row" style="justify-content:space-between">
     <a class="f back" href="/server?tab=Tidy&of=songs"><Icon name="back" size={20} />Songs overview</a>
+    <button type="button" class="f narrow" onclick={() => (over.clean = true)}><Icon name="broom" size={18} />Clean up</button>
     {#if v.run.running}<span class="small soft" role="status">Looking: {v.run.done.toLocaleString('en')} of {v.run.all.toLocaleString('en')}. {left}</span>{/if}
   </div>
-  <Review songs={v.songs} health={v.health} bind:tab={() => tab || 'check', (x) => (tab = x)} {covers} changed={load} />
+  <Review songs={of === (tab || 'check') ? v.songs : null} quiet={v.quiet} health={v.health} bind:tab={() => tab || 'check', (x) => (tab = x)} {covers} changed={load} />
 {:else}
   <Names>
     {#if v.health.songs}
@@ -124,6 +126,8 @@
   .buttons { display: flex; gap: 10px; flex-wrap: wrap }
   .track { display: block; height: 6px; border-radius: 3px; background: rgba(255,255,255,.16); overflow: hidden; margin: 8px 0 }
   .track span { display: block; height: 100%; background: #fff; transition: width .4s }
+  .narrow { display: none; align-items: center; gap: 8px }
+  @media (max-width: 900px) { .narrow { display: inline-flex } }
   .back { display: inline-flex; align-items: center; gap: 8px; text-decoration: none }
   @media (max-width: 760px) { .health { grid-template-columns: repeat(2, minmax(0, 1fr)) } }
 </style>

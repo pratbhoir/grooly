@@ -14,9 +14,9 @@ export type Field = { value: string; from: '' | 'you' | 'online' | 'tidied' | 'f
 export type Details = { fields: Record<string, Field>; edited: boolean; kept: boolean; path?: string; kbps: number; format: string; size: number; ms: number; cover?: 'chosen' | 'online' | 'file' | ''; words?: string; lines?: number }
 export type Change = { id: string; at: number; kind: 'edit' | 'reset' | 'tidy' | 'found'; label: string; songs: number }
 export type Candidate = { title: string; artists: string[]; album: string; year: number; ms: number; off: number; albumArtist: string; genre: string; kind: string; group?: string; sources: string[]; changes: { field: string; now: string; to: string; missing: boolean; yours: boolean }[] }
-export type Review = { id: string; state: 'waiting' | 'check' | 'sure' | 'none' | 'done' | 'never' | ''; replace: boolean; title: string; artist: string; album: string; albumId: string; path: string; ms: number; found: Candidate[]; query: string }
-export type Lacking = Song & { reasons: string[] }
-export type Health = { songs: number; unknown: number; noYear: number; guessed: number; noCover: number; waiting: number; check: number; sure: number; none: number }
+export type Review = { id: string; state: 'waiting' | 'check' | 'sure' | 'none' | 'done' | 'skipped' | 'never' | ''; replace: boolean; title: string; artist: string; album: string; albumId: string; path: string; ms: number; found: Candidate[]; unlikely: boolean; query: string }
+export type Lacking = Song & { reasons: string[]; kinds: string[] }
+export type Health = { songs: number; unknown: number; noYear: number; guessed: number; noCover: number; waiting: number; check: number; sure: number; none: number; skipped: number }
 
 export class Problem extends Error { constructor(public code: number, text: string) { super(text) } }
 

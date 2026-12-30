@@ -55,6 +55,7 @@ export const icons = {
   "image": "<rect x=\"4\" y=\"5\" width=\"16\" height=\"14\" rx=\"2\"/><circle cx=\"9\" cy=\"10\" r=\"1.500\"/><path d=\"m6 17 4.500-4 2.500 2 3-3 4 4\"/>",
   "join": "<path d=\"M6 4.500c0 5 6 4 6 9V19M18 4.500c0 5-6 4-6 9M8.500 16l3.500 3.500 3.500-3.500\"/>",
   "moon": "<path d=\"M19.500 14.200A7.800 7.800 0 1 1 9.800 4.500a6.200 6.200 0 0 0 9.700 9.700z\"/>",
+  "broom": "<path d=\"m19.500 4.500-7 7M9.500 9.500l5 5-4.500 5-5.500-5.500zM7 16.500l2-2\"/>",
   "disc": "<circle cx=\"12\" cy=\"12\" r=\"8\"/><circle cx=\"12\" cy=\"12\" r=\"2.300\"/>",
 } as const
 export type IconName = keyof typeof icons

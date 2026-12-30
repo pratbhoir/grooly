@@ -131,7 +131,11 @@ insert or ignore into setting(key,value) select 'tidy', case when exists(select 
 `,
 	// What outside services say about songs, until it is taken or passed over.
 	`create table match(song_id int primary key references song(id) on delete cascade, state text not null, replace int not null default 0, at int not null, data text not null);
-create index match_state on match(state);`}
+create index match_state on match(state);`,
+	// What the owner does not want to go through: where a passed match stood, problems that do not matter, folders not looked up.
+	`alter table match add column was text not null default '';
+create table ignored(song_id int not null references song(id) on delete cascade, kind text not null, primary key(song_id, kind)) without rowid;
+create table quiet_folder(path text primary key) without rowid;`}
 
 func Open(path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {

@@ -1,10 +1,13 @@
 <script lang="ts">
   // One song and what was found for it: listen, compare, tick what to use, or search again.
-  import { untrack } from 'svelte'
+  import { tick, untrack } from 'svelte'
   import { clock, post, type Change, type Review, type Song } from '../api'
   import { notes, over, renamed, trying, undo } from '../state.svelte'
   import { keys } from '../keys'
   import Cover from './Cover.svelte'
+  import { apartBy } from '../choose'
+  import { pass as passOver } from '../passing'
+  import Acts from './Acts.svelte'
   import Compare from './Compare.svelte'
   import Icon from './Icon.svelte'
   import Tag from './Tag.svelte'
@@ -35,6 +38,7 @@
   // Why a person is asked, in one sentence.
   const why = $derived.by(() => {
     if (!c) return ''
+    if (v.unlikely) return `Probably not your song: ${v.found.length > 1 ? 'this' : 'the'} match is ${apartBy(c.off)}.`
     if (v.artist === 'Unknown artist') return 'Your file does not name a singer, so check by ear.'
     if (v.found.every((x) => !x.ms || Math.abs(x.off) > 3000)) return 'None is the same length as your file.'
     if (new Set(v.found.slice(0, 3).map((x) => x.album.toLowerCase())).size > 1) return 'More than one album has this song.'
@@ -57,7 +61,7 @@
     const r = chosen.length ? await trying(() => post<Change>('/found/take', { takes: [{ id: v.id, pick, fields: chosen }] })) : null
     if (r || !chosen.length) {
       if (cover) await giveCover(v.id, group)
-      if (!chosen.length) await trying(() => post('/found/pass', { ids: [v.id], never: false }))
+      if (!chosen.length) await trying(() => post('/found/pass', { ids: [v.id], done: true }))
       await renamed()
       if (r && r.id !== '0') notes.say(cover ? 'Details and cover saved' : 'Details saved', { label: 'Undo', run: () => undo(r.id) })
       else if (cover) notes.say('Cover saved')
@@ -67,8 +71,15 @@
   }
   async function pass(never: boolean) {
     busy = true
-    if (await trying(() => post('/found/pass', { ids: [v.id], never }))) await changed()
+    if (await passOver([v.id], never, v.title)) await changed()
     busy = false
+  }
+  let field = $state<HTMLInputElement>()
+  async function again() {
+    searching = true
+    await tick()
+    field?.scrollIntoView({ block: 'center' })
+    field?.focus({ preventScroll: true })
   }
   async function search(e: SubmitEvent) {
     e.preventDefault()
@@ -80,7 +91,6 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 <article class="panel" tabindex="0" aria-label="{v.title}, {v.artist}" onkeydown={(e) => keys(e, { play: () => listen?.toggle(), apply: use, skip: () => pass(false), move })}>
   <div class="who">
     <div class="pic"><Cover id={v.albumId} size="100%" /></div>
@@ -88,7 +98,7 @@
       <b class="name">{v.title}</b>
       <span class="small soft">{v.artist} · {v.album}</span>
       <span class="small soft">{file} · {clock(v.ms)}</span>
-      <Tag state={v.state} />
+      <Tag state={v.unlikely && v.state === 'check' ? 'unlikely' : v.state} />
     </div>
   </div>
   {#key v.id}<Listen bind:this={listen} id={v.id} ms={v.ms} pick={c ? pick : null} match={c?.ms ?? 0} />{/key}
@@ -96,7 +106,7 @@
   {#if !c}
     <p class="soft">Which song is this? Type it with its singer, film or album, or paste a YouTube or Spotify link.</p>
   {:else}
-    {#if why}<p class="why small"><Icon name="alert" size={18} />{why}</p>{/if}
+    {#if why}<p class="why small" class:bad={v.unlikely}><Icon name="alert" size={18} />{why}</p>{/if}
     <fieldset>
       <legend class="small soft">{v.found.length > 1 ? 'Which one is it?' : 'Suggestion'}</legend>
       {#each v.found.slice(0, every || pick > 2 ? v.found.length : 3) as x, i (i)}
@@ -117,23 +127,15 @@
 
   {#if searching || !c}
     <form class="row search" onsubmit={search}>
-      <input class="in" aria-label="Search for this song" placeholder="Song, singer, film or album, or a link" maxlength="500" bind:value={q}>
+      <input class="in" bind:this={field} aria-label="Search for this song" placeholder="Song, singer, film or album, or a link" maxlength="500" bind:value={q}>
       <button class="p solid" disabled={busy || !q.trim()}>{busy ? 'Searching…' : 'Search'}</button>
     </form>
   {/if}
   {#if error}<p class="err" role="alert">{error}</p>{/if}
 
-  <div class="actions">
-    <div>
-      <button type="button" class="f" disabled={busy} onclick={() => pass(false)}>{c ? 'Skip' : 'Leave it as it is'}</button>
-      <button type="button" class="f" disabled={busy} onclick={() => pass(true)}>Never suggest this</button>
-      <button type="button" class="f" disabled={busy} onclick={byHand}>Edit by hand</button>
-    </div>
-    <div>
-      {#if c}<button type="button" class="f" aria-expanded={searching} onclick={() => (searching = !searching)}>Search again</button>{/if}
-      {#if rows.length}<button type="button" class="f solid" disabled={busy || !count} onclick={use}>Apply {count === 1 ? '1 detail' : `${count} details`}</button>{/if}
-    </div>
-  </div>
+  <Acts {busy} skip={() => pass(false)} never={() => pass(true)}
+    more={[...(c ? [{ icon: 'search' as const, label: 'Search again', run: again }] : []), { icon: 'edit' as const, label: 'Edit by hand', run: byHand }]}
+    apply={rows.length ? { label: `Apply ${count === 1 ? '1 detail' : `${count} details`}`, off: !count, run: use } : undefined} />
 </article>
 
 <style>
@@ -142,8 +144,7 @@
   .pic { width: 96px; flex: none }
   .name { font-size: 22px; line-height: 28px; font-weight: 700 }
   .why { display: flex; gap: 10px; align-items: center; padding: 10px 14px; border-radius: 10px; background: rgba(255,190,80,.13); color: #ffe2b0 }
-  .actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between }
-  .actions > div { display: flex; flex-wrap: wrap; gap: 10px }
+  .why.bad { background: rgba(255,130,115,.16); color: #ffd5cf }
   .who b, .who span, .option b, .option span span { display: block; overflow-wrap: anywhere }
   b { font-weight: 500; font-size: 16px; line-height: 22px }
   b .soft { display: inline; font-weight: 400 }

@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"grooly/store"
@@ -30,9 +31,10 @@ type Server struct {
 	db        *store.Store
 	scan      scanner
 	find      finder
-	faces     finder // pictures of artists
-	lookups   finder // missing details of songs
-	shop      turn   // Apple allows about twenty questions a minute
+	faces     finder      // pictures of artists
+	lookups   finder      // missing details of songs
+	unseen    atomic.Bool // the owner hid the home notice until this run is over
+	shop      turn        // Apple allows about twenty questions a minute
 	volume    measurer
 	copies    *copying
 	casting   *casting

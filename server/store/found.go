@@ -36,6 +36,7 @@ const (
 	Sure    = "sure"
 	None    = "none"
 	Done    = "done"
+	Skipped = "skipped"
 	Never   = "never"
 )
 
@@ -113,7 +114,7 @@ func (s *Store) Guesses(id int64) (title, artist, album bool, err error) {
 // Wanting is the next song to look up: first those asked for, then songs that lack something.
 func (s *Store) Wanting() (id int64, replace bool, ok bool, err error) {
 	err = s.r.QueryRow(`select s.id,coalesce(m.replace,0) from song s join album al on al.id=s.album_id left join match m on m.song_id=s.id left join song_file x on x.song_id=s.id
-		where (m.state='waiting' or m.song_id is null and `+lacking+`) and exists(select 1 from file f where f.song_id=s.id and f.missing=0)
+		where (m.state='waiting' or m.song_id is null and `+lacking+` and `+wanted+`) and exists(select 1 from file f where f.song_id=s.id and f.missing=0)
 		order by m.song_id is null, al.id, s.disc, s.no limit 1`).Scan(&id, &replace)
 	if err == sql.ErrNoRows {
 		return 0, false, false, nil
@@ -131,14 +132,15 @@ type Health struct {
 	Check   int `json:"check"`
 	Sure    int `json:"sure"`
 	None    int `json:"none"`
+	Skipped int `json:"skipped"` // passed over, or never to be suggested
 }
 
 func (s *Store) Health() (h Health, err error) {
-	err = s.r.QueryRow(`select count(*), coalesce(sum(s.artist='`+unknown+`'),0), coalesce(sum(al.year=0),0), coalesce(sum(coalesce(json_extract(x.data,'$.Guess'),0)>0),0),
-		coalesce(sum(m.state='waiting' or m.song_id is null and `+lacking+`),0), coalesce(sum(m.state='check'),0), coalesce(sum(m.state='sure'),0), coalesce(sum(m.state='none'),0),
-		coalesce(sum(`+coverless+`),0)
+	err = s.r.QueryRow(`select count(*), coalesce(sum(`+minds("artist")+`),0), coalesce(sum(`+minds("year")+`),0), coalesce(sum(`+minds("guessed")+`),0),
+		coalesce(sum(m.state='waiting' or m.song_id is null and `+lacking+` and `+wanted+`),0), coalesce(sum(m.state='check'),0), coalesce(sum(m.state='sure'),0), coalesce(sum(m.state='none'),0),
+		coalesce(sum(`+minds("cover")+`),0), coalesce(sum(m.state in ('skipped','never')),0)
 		from song s join album al on al.id=s.album_id left join match m on m.song_id=s.id left join song_file x on x.song_id=s.id
-		where exists(select 1 from file f where f.song_id=s.id and f.missing=0)`).Scan(&h.Songs, &h.Unknown, &h.NoYear, &h.Guessed, &h.Waiting, &h.Check, &h.Sure, &h.None, &h.NoCover)
+		where exists(select 1 from file f where f.song_id=s.id and f.missing=0)`).Scan(&h.Songs, &h.Unknown, &h.NoYear, &h.Guessed, &h.Waiting, &h.Check, &h.Sure, &h.None, &h.NoCover, &h.Skipped)
 	return
 }
 
@@ -158,17 +160,18 @@ type Candidate struct {
 }
 
 type Review struct {
-	Song    int64       `json:"id,string"`
-	State   string      `json:"state"`
-	Replace bool        `json:"replace"`
-	Title   string      `json:"title"`
-	Artist  string      `json:"artist"`
-	Album   string      `json:"album"`
-	AlbumID int64       `json:"albumId,string"`
-	Path    string      `json:"path"`
-	Ms      int64       `json:"ms"`
-	Found   []Candidate `json:"found"`
-	Query   string      `json:"query"` // what to start a search with
+	Song     int64       `json:"id,string"`
+	State    string      `json:"state"`
+	Replace  bool        `json:"replace"`
+	Title    string      `json:"title"`
+	Artist   string      `json:"artist"`
+	Album    string      `json:"album"`
+	AlbumID  int64       `json:"albumId,string"`
+	Path     string      `json:"path"`
+	Ms       int64       `json:"ms"`
+	Found    []Candidate `json:"found"`
+	Unlikely bool        `json:"unlikely"` // every answer is much longer or shorter than the file
+	Query    string      `json:"query"`    // what to start a search with
 }
 
 func offered(c Found) map[string]string {
@@ -247,7 +250,7 @@ func (s *Store) Reviews(state string, limit int) ([]Review, error) {
 	l, err := list(s.r, func(r *sql.Rows, x *row) error {
 		return r.Scan(&x.r.Song, &x.r.State, &x.r.Replace, &x.data, &x.r.Title, &x.r.Artist, &x.r.Album, &x.r.AlbumID, &x.r.Path, &x.r.Ms)
 	}, `select s.id,m.state,m.replace,m.data,s.title,s.artist,al.name,al.id,f.path,s.ms from match m join song s on s.id=m.song_id join album al on al.id=s.album_id
-		join file f on f.id=(select f.id from file f where f.song_id=s.id and f.missing=0 order by `+finest+` limit 1) where m.state=? order by al.name collate nocase,al.id,s.disc,s.no,f.path limit ?`, state, limit)
+		join file f on f.id=(select f.id from file f where f.song_id=s.id and f.missing=0 order by `+finest+` limit 1) where m.state=?1 or ?1='skipped' and m.state='never' order by al.name collate nocase,al.id,s.disc,s.no,f.path limit ?2`, state, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -257,7 +260,11 @@ func (s *Store) Reviews(state string, limit int) ([]Review, error) {
 		if err := json.Unmarshal([]byte(x.data), &found); err != nil {
 			return nil, err
 		}
-		x.r.Found = []Candidate{}
+		x.r.Found, x.r.Unlikely = []Candidate{}, unlikely(x.r.Ms, found)
+		if state == Skipped { // only listed, so what would change is not worked out
+			out = append(out, x.r)
+			continue
+		}
 		for _, c := range found {
 			d, err := s.diffs(s.r, x.r.Song, c)
 			if err != nil {
@@ -283,7 +290,7 @@ func (s *Store) Review(uid, id int64) (Review, error) {
 	if err = s.fillRaw([]int64{id}); err != nil {
 		return Review{}, err
 	}
-	r := Review{Song: id, State: m.State, Replace: m.Replace, Title: x.Title, Artist: x.Artist, Album: x.Album, AlbumID: x.AlbumID, Path: x.Path, Ms: x.Ms, Found: []Candidate{}}
+	r := Review{Song: id, State: m.State, Replace: m.Replace, Title: x.Title, Artist: x.Artist, Album: x.Album, AlbumID: x.AlbumID, Path: x.Path, Ms: x.Ms, Found: []Candidate{}, Unlikely: unlikely(x.Ms, m.Found)}
 	for _, c := range m.Found {
 		d, err := s.diffs(s.r, id, c)
 		if err != nil {

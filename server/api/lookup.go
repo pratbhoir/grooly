@@ -201,6 +201,7 @@ func (s *Server) lookUp(ctx context.Context, id int64, replace bool) (string, er
 }
 
 func (s *Server) lookForDetails(f *finder, ctx context.Context, _ bool) string {
+	defer s.unseen.Store(false)
 	h, err := s.db.Health()
 	if err != nil {
 		log.Print("details: ", err)
@@ -343,6 +344,27 @@ func (s *Server) waitingForYou() int {
 	return h.Check + h.Sure
 }
 
+// hidden says if the owner put the home notice away and nothing new was found since.
+func (s *Server) hidden() bool {
+	at, _ := strconv.ParseInt(s.db.Setting("reviewHidden"), 10, 64)
+	if at == 0 {
+		return false
+	}
+	news, err := s.db.NewsSince(at)
+	if err != nil {
+		log.Print("details: ", err)
+	}
+	return !news
+}
+
+func texts(l []int64) []string {
+	out := []string{}
+	for _, id := range l {
+		out = append(out, strconv.FormatInt(id, 10))
+	}
+	return out
+}
+
 // renamedAlbums looks for covers again, since an album with a new name may now be found.
 func (s *Server) renamedAlbums() {
 	if s.db.Setting("onlineCovers") == "1" {
@@ -379,6 +401,14 @@ func (s *Server) lookingUp(owner route) {
 		}
 		return out, nil
 	}
+	// many takes any number of songs; those that are not there are left out by the store.
+	many := func(l []string) ([]int64, error) {
+		out := ids(l)
+		if len(out) == 0 || len(out) != len(l) || len(out) > 50000 {
+			return nil, bad(400, "Choose the songs.")
+		}
+		return out, nil
+	}
 	owner("GET /api/v1/found", func(a *ask) (any, error) {
 		state := cmp.Or(a.q("state"), store.Check)
 		l, err := s.db.Reviews(state, a.limit(200, 500))
@@ -391,7 +421,11 @@ func (s *Server) lookingUp(owner route) {
 			}
 		}
 		h, err := s.db.Health()
-		return m{"on": s.db.Setting("onlineDetails") == "1", "apple": s.db.Setting("askApple") == "1", "fill": s.db.Setting("fillSure") != "0",
+		if err != nil {
+			return nil, err
+		}
+		quiet, err := s.db.QuietFolders()
+		return m{"quiet": quiet, "on": s.db.Setting("onlineDetails") == "1", "apple": s.db.Setting("askApple") == "1", "fill": s.db.Setting("fillSure") != "0",
 			"run": s.lookups.state(), "health": h, "songs": l}, err
 	})
 	owner("POST /api/v1/found/run", func(a *ask) (any, error) {
@@ -443,21 +477,75 @@ func (s *Server) lookingUp(owner route) {
 	})
 	owner("POST /api/v1/found/pass", func(a *ask) (any, error) {
 		var b struct {
-			IDs   []string
-			Never bool
+			IDs         []string
+			Never, Done bool // Done: it was dealt with, so it is not one to bring back
 		}
 		if err := a.body(&b); err != nil {
 			return nil, err
 		}
-		l, err := songs(a, b.IDs)
+		l, err := many(b.IDs)
 		if err != nil {
 			return nil, err
 		}
-		state := store.Done
-		if b.Never {
-			state = store.Never
+		if b.Done {
+			return m{"ids": []string{}}, s.db.SetState(l, store.Done, false)
 		}
-		return m{}, s.db.SetState(l, state, false)
+		l, err = s.db.Pass(l, b.Never)
+		return m{"ids": texts(l)}, err
+	})
+	owner("POST /api/v1/found/back", func(a *ask) (any, error) {
+		var b struct{ IDs []string }
+		if err := a.body(&b); err != nil {
+			return nil, err
+		}
+		l, err := many(b.IDs)
+		if err != nil {
+			return nil, err
+		}
+		if l, err = s.db.BringBack(l); err == nil && on() == nil {
+			s.lookups.start(false) // some may have been waiting for their turn
+		}
+		return m{"ids": texts(l)}, err
+	})
+	// What there is to pass over at once, song by song, so a choice can be counted before it is made.
+	owner("GET /api/v1/found/passable", func(a *ask) (any, error) {
+		l, err := s.db.Passables()
+		return m{"songs": l}, err
+	})
+	owner("PUT /api/v1/found/quiet", func(a *ask) (any, error) {
+		var b struct {
+			Folder string
+			On     bool
+		}
+		if err := a.body(&b); err != nil {
+			return nil, err
+		}
+		if strings.Trim(b.Folder, `/\ `) == "" {
+			return nil, bad(400, "Choose a folder.")
+		}
+		if err := s.db.SetQuiet(b.Folder, b.On); err != nil {
+			return nil, err
+		}
+		if !b.On && on() == nil {
+			s.lookups.start(false)
+		}
+		return m{}, nil
+	})
+	// The notice on the home page: hidden until something new is found, or until a running search is over.
+	owner("PUT /api/v1/found/notice", func(a *ask) (any, error) {
+		var b struct{ Hide, Run bool }
+		if err := a.body(&b); err != nil {
+			return nil, err
+		}
+		if b.Run {
+			s.unseen.Store(b.Hide && s.lookups.state().Running)
+			return m{}, nil
+		}
+		at := int64(0)
+		if b.Hide {
+			at = time.Now().UnixMilli()
+		}
+		return m{}, s.db.Set("reviewHidden", strconv.FormatInt(at, 10))
 	})
 	owner("POST /api/v1/found/ask", func(a *ask) (any, error) {
 		var b struct {
@@ -481,12 +569,34 @@ func (s *Server) lookingUp(owner route) {
 		return m{"songs": len(l)}, nil
 	})
 	owner("GET /api/v1/problems", func(a *ask) (any, error) {
-		l, all, err := s.db.Problems(a.user.ID, a.q("kind"), a.q("in"), a.limit(100, 2000))
+		l, all, gone, err := s.db.Problems(a.user.ID, a.q("kind"), a.q("in"), a.limit(100, 2000), a.q("ignored") == "1")
 		if err != nil {
 			return nil, err
 		}
 		folders, err := s.db.ProblemFolders()
-		return m{"songs": l, "all": all, "folders": folders}, err
+		return m{"songs": l, "all": all, "ignored": gone, "folders": folders}, err
+	})
+	owner("POST /api/v1/problems/ignore", func(a *ask) (any, error) {
+		var b struct {
+			IDs  []string
+			Kind string
+		}
+		if err := a.body(&b); err != nil {
+			return nil, err
+		}
+		l, err := many(b.IDs)
+		if err != nil {
+			return nil, err
+		}
+		done, err := s.db.Ignore(l, b.Kind)
+		return m{"ignored": done}, err
+	})
+	owner("POST /api/v1/problems/mind", func(a *ask) (any, error) {
+		var b struct{ Ignored []store.Ignored }
+		if err := a.body(&b); err != nil {
+			return nil, err
+		}
+		return m{}, s.db.Unignore(b.Ignored)
 	})
 	owner("POST /api/v1/found/all", func(a *ask) (any, error) {
 		if err := on(); err != nil {

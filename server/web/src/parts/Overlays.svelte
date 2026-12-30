@@ -8,6 +8,7 @@
   import FindSong from './FindSong.svelte'
   import Update from './Update.svelte'
   import Join from './Join.svelte'
+  import CleanUp from './CleanUp.svelte'
   import Quick from './Quick.svelte'
   import PickCover from './PickCover.svelte'
   import PickFace from './PickFace.svelte'
@@ -53,7 +54,7 @@
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="veil" onclick={() => close(false)}></div>
   <div class="menu" role="menu" tabindex="-1" onkeydown={keys} use:placed>
-    {#each over.menu.items as c, i}{#if c.line && i}<hr>{/if}<button type="button" role="menuitem" onclick={() => { close(); c.run() }}><Icon name={c.icon} size={22} /><span style="flex:1">{c.label}</span>{#if c.on}<Icon name="check" size={20} />{/if}</button>{/each}
+    {#each over.menu.items as c, i}{#if c.line && i}<hr>{/if}<button type="button" role="menuitem" onclick={() => { close(); c.run() }}><Icon name={c.icon} size={22} /><span style="flex:1">{c.label}{#if c.sub}<span class="sub">{c.sub}</span>{/if}</span>{#if c.on}<Icon name="check" size={20} />{/if}</button>{/each}
   </div>
 {/if}
 
@@ -79,6 +80,7 @@
 {#if over.edit}<EditSongs />{/if}
 {#if over.update}<Update />{/if}
 {#if over.find}<FindSong />{/if}
+{#if over.clean}<CleanUp />{/if}
 
 {#if over.adding}
   <dialog use:shown onclose={() => (over.adding = null)} aria-label="Add to a playlist">
@@ -97,6 +99,8 @@
   .menu { position: fixed; z-index: 21; background: #282828; border: 1px solid rgba(255,255,255,.12); border-radius: 14px; padding: 6px; min-width: 224px; max-height: calc(100dvh - 16px); overflow: auto; box-sizing: border-box; box-shadow: 0 18px 50px rgba(0,0,0,.6) }
   hr { border: 0; height: 1px; background: rgba(255,255,255,.12); margin: 6px 8px }
   .menu button { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 44px; padding: 0 14px; border: 0; background: none; color: #fff; font: 500 15px Roboto, system-ui, sans-serif; border-radius: 9px; cursor: pointer; text-align: left }
+  .menu .sub { display: block; font-weight: 400; font-size: 13px; line-height: 18px; color: #b3b3b3; max-width: 280px }
+  .menu button:has(.sub) { padding: 9px 14px }
   .menu button:hover, .menu button:focus-visible { background: rgba(255,255,255,.12) }
   dialog { border: 1px solid rgba(255,255,255,.12); border-radius: 22px; background: #1d1d1d; color: #fff; padding: 24px; width: min(460px, calc(100vw - 32px)); font-family: Roboto, system-ui, sans-serif }
   dialog::backdrop { background: rgba(0,0,0,.65) }

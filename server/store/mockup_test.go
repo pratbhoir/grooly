@@ -40,7 +40,7 @@ func TestProblemsInOneFolder(t *testing.T) {
 		tone.Write(t, l.p(p), byte(i+1), "Song "+p, "Sam Lee", "Album "+p)
 	}
 	l.scan()
-	all, n, err := l.Problems(l.me, "year", "", 100)
+	all, n, _, err := l.Problems(l.me, "year", "", 100, false)
 	if err != nil || n != 3 || len(all) != 3 {
 		t.Fatal(n, err)
 	}
@@ -49,7 +49,7 @@ func TestProblemsInOneFolder(t *testing.T) {
 		t.Fatal(folders, err)
 	}
 	// "onetwo" only starts the same, so it is another folder.
-	if _, n, err = l.Problems(l.me, "year", l.p("one"), 100); err != nil || n != 2 {
+	if _, n, _, err = l.Problems(l.me, "year", l.p("one"), 100, false); err != nil || n != 2 {
 		t.Fatal(n, err)
 	}
 }

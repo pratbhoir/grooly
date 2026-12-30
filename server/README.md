@@ -26,6 +26,8 @@ On the server page, "Tidy up" finds missing covers, joins albums that messy tags
 
 What is found is kept in the database, never in the music files.
 
+Suggested song details wait under Tidy up, Songs. What you do not want to go through can be put aside: one match, several with Select, or many at once with Clean up, which picks out the unlikely ones, those without a match, or a folder. They stay under Skipped and can be brought back. "Never suggest" also keeps a song out of later searches, and a folder can be left out for new songs too. Problems you do not mind can be ignored. The notice on the home page can be hidden until there are new matches.
+
 ## Speakers and TVs
 
 The cast button in the player lists the Google Cast speakers and TVs on the server's network. The server talks to

@@ -1,6 +1,7 @@
 // Run with: npm test
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { apartBy, chosen, inside, names, type Passable } from './choose.ts'
 import { apart } from './mix.ts'
 import { lines, written } from './words.ts'
 
@@ -43,4 +44,22 @@ test('a large library shuffles quickly', () => {
   const l = [...Array(40000)].map((_, i) => ({ artistId: String(i % 9000) })), t = performance.now()
   apart(l)
   assert.ok(performance.now() - t < 400)
+})
+test('cleaning up counts a song once and keeps to the folder', () => {
+  const l: Passable[] = [
+    { id: '1', state: 'check', unlikely: true, folder: '/m/one' }, { id: '2', state: 'check', unlikely: false, folder: '/m/one/sub' },
+    { id: '3', state: 'none', unlikely: false, folder: '/m/onetwo' }, { id: '4', state: 'sure', unlikely: false, folder: '/m/three' }]
+  const no = { unlikely: false, none: false, all: false, folder: '' }
+  assert.deepEqual(chosen(l, no), [])
+  assert.deepEqual(chosen(l, { ...no, unlikely: true, folder: '/m/one' }), ['1', '2'])
+  assert.deepEqual(chosen(l, { ...no, none: true }), ['3'])
+  assert.deepEqual(chosen(l, { ...no, all: true, unlikely: true }), ['1', '2', '4'])
+  assert.ok(inside('D:\\m\\a\\b', 'D:\\m\\a') && !inside('D:\\m\\ab', 'D:\\m\\a') && inside('D:\\a', 'D:\\') && inside('/a', '/'))
+})
+test('folders that would read the same are named in full', () => {
+  const n = names(['/x/a/b', '/y/a/b', '/x/c'])
+  assert.deepEqual(['/x/a/b', '/y/a/b', '/x/c'].map(n), ['/x/a/b', '/y/a/b', 'x / c'])
+})
+test('how far a match is off, in words', () => {
+  assert.deepEqual([-25000, 21000, 185000].map(apartBy), ['25 seconds shorter', '21 seconds longer', 'about 3 minutes longer'])
 })

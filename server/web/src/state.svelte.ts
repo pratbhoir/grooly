@@ -53,7 +53,7 @@ export const trying = async <T>(f: () => Promise<T>, done?: string): Promise<T |
   try { const v = await f(); if (done) notes.say(done); return v } catch (e) { notes.say((e as Error).message) }
 }
 
-export type Choice = { icon: import('./icons').IconName; label: string; run: () => void; line?: boolean; on?: boolean } // line: a new group begins here
+export type Choice = { icon: import('./icons').IconName; label: string; sub?: string; run: () => void; line?: boolean; on?: boolean } // line: a new group begins here
 class Overlay {
   menu = $state<{ x: number; y: number; items: Choice[]; from: HTMLElement | null } | null>(null)
   adding = $state<string[] | null>(null)
@@ -67,10 +67,11 @@ class Overlay {
   edit = $state.raw<Song[] | null>(null) // whose details are being changed
   update = $state.raw<{ songs: Song[]; name: string } | null>(null) // what is to be looked at again
   find = $state.raw<Song | null>(null) // whose details are being looked up
+  clean = $state(false) // passing over many matches at once
   edited = $state(0) // counts up after names change, so pages look again
   joined = $state(0) // counts up, so pages know to look again
   pictured = $state(0)
-  get busy() { return !!(this.menu || this.adding || this.ask || this.art || this.face || this.join || this.quick || this.cast || this.details || this.edit || this.update || this.find) }
+  get busy() { return !!(this.menu || this.adding || this.ask || this.art || this.face || this.join || this.quick || this.cast || this.details || this.edit || this.update || this.find || this.clean) }
   open(e: MouseEvent, items: Choice[]) {
     const el = e.currentTarget as HTMLElement, r = el.getBoundingClientRect()
     e.stopPropagation()

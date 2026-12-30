@@ -5,6 +5,8 @@
   import { giveCover, hasCover } from '../covers'
   import { keys } from '../keys'
   import { notes, over, renamed, trying, undo } from '../state.svelte'
+  import { pass as passOver } from '../passing'
+  import Acts from './Acts.svelte'
   import Compare from './Compare.svelte'
   import Cover from './Cover.svelte'
   import Icon from './Icon.svelte'
@@ -51,7 +53,7 @@
     const r = any ? await trying(() => post<Change>('/found/take', { takes })) : null
     if (r || !any) {
       if (cover) await giveCover(first, from)
-      if (!any) await trying(() => post('/found/pass', { ids, never: false }))
+      if (!any) await trying(() => post('/found/pass', { ids, done: true }))
       await renamed()
       if (r && r.id !== '0') notes.say(`Changed ${many(r.songs, 'song')}`, { label: 'Undo', run: () => undo(r.id) })
       else if (cover) notes.say('Cover saved')
@@ -61,7 +63,7 @@
   }
   async function pass(never: boolean) {
     busy = true
-    if (await trying(() => post('/found/pass', { ids: covered.map((s) => s.id), never }))) await changed()
+    if (await passOver(covered.map((s) => s.id), never, covered[0].title)) await changed()
     busy = false
   }
   async function again() {
@@ -105,18 +107,10 @@
   {#if rows.length}<Compare {rows} set={(k, x) => (ticked[k] = x)} />{:else}<p class="soft">The album details already match. Titles and singers that are missing will be filled.</p>{/if}
   <p class="small soft">Title, artists and track number of each song are under “See all {v.songs.length} songs”, each with its own play button.{' '}{#if rest}{many(rest, 'other song')} of this folder {rest === 1 ? 'has' : 'have'} no match for this album and {rest === 1 ? 'stays' : 'stay'} in the list.{/if}</p>
 
-  <div class="actions">
-    <div>
-      <button type="button" class="f" disabled={busy} onclick={() => pass(false)}>Skip</button>
-      <button type="button" class="f" disabled={busy} onclick={() => pass(true)}>Never suggest this</button>
-      <button type="button" class="f" disabled={busy} onclick={byHand}>Edit by hand</button>
-    </div>
-    <div>
-      <button type="button" class="f" aria-expanded={every} onclick={() => (every = !every)}>{every ? 'Hide the songs' : `See all ${v.songs.length} songs`}</button>
-      <button type="button" class="f solid" disabled={busy || (!any && !takeCover)} onclick={apply}>Apply to {many(covered.length, 'song')}</button>
-    </div>
-  </div>
+  <div><button type="button" class="f" aria-expanded={every} onclick={() => (every = !every)}>{every ? 'Hide the songs' : `See all ${v.songs.length} songs`}</button></div>
   {#if every}<div class="each">{#each v.songs as s (s.id)}<Match v={s} {changed} {covers} />{/each}</div>{/if}
+  <Acts {busy} skip={() => pass(false)} never={() => pass(true)} more={[{ icon: 'edit', label: 'Edit by hand', run: byHand }]}
+    apply={{ label: `Apply to ${many(covered.length, 'song')}`, off: !any && !takeCover, run: apply }} />
 </article>
 
 <style>
@@ -128,8 +122,6 @@
   .again { display: inline-flex; align-items: center; gap: 8px }
   .songs { display: flex; flex-direction: column; gap: 8px }
   .why { display: flex; gap: 10px; align-items: center; padding: 10px 14px; border-radius: 10px; background: rgba(255,190,80,.13); color: #ffe2b0 }
-  .actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between }
-  .actions > div { display: flex; flex-wrap: wrap; gap: 10px }
   .each { display: flex; flex-direction: column; gap: 12px; padding-left: 12px; border-left: 2px solid rgba(255,255,255,.14) }
   @media (max-width: 760px) { .pic { width: 64px } .name { font-size: 18px; line-height: 24px } .each { padding-left: 8px } }
 </style>
