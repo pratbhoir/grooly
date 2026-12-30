@@ -1,0 +1,57 @@
+# Grooly server
+
+Your own music, on your own server. One program: the server, the web client and the database.
+
+## Start
+
+Build it first (see below). Then double-click `start-grooly.cmd` on Windows, or run `bin/grooly`. Open http://localhost:1971, create the owner account, then add a music folder.
+From another device use the computer's address, such as `http://192.168.1.20:1971`. The first time, that needs the setup code shown in the server's window.
+
+| Option | Setting | Meaning |
+|---|---|---|
+| `-data` | `GROOLY_DATA` | Where accounts, playlists and history are kept (default `data`) |
+| `-addr` | `GROOLY_ADDR` | Address and port (default `:1971`) |
+| `-reset-password NAME` | | Gives someone a new password |
+| | `GROOLY_FFMPEG` | Where ffmpeg is, when it is not in the `ffmpeg` folder or on the PATH |
+
+To connect the phone app, open Settings, Devices, Show code, and scan it with Grooly on the phone. Each code works once, for five minutes.
+
+On the server page, "Tidy up" finds missing covers, joins albums that messy tags split, and joins or renames artists and gives them pictures. Joins and names can be undone. Two switches send names to outside services, and both are off until the owner turns them on:
+
+- Covers: album and artist names go to musicbrainz.org, pictures come from coverartarchive.org.
+- Artist pictures: artist names go to musicbrainz.org and Wikimedia (Wikidata and Commons), which only has free pictures. The photographer and licence are shown on the artist's page.
+
+What is found is kept in the database, never in the music files.
+
+## ffmpeg
+
+Two things need [ffmpeg](https://ffmpeg.org), and only these: Grooly works without it. Put the program in an `ffmpeg` folder next to Grooly's own folder `bin`, or have it on the PATH.
+
+- **Measuring** (off at first): finds how loud each song is and where it is silent at the start and end. About a second a song, once. Even volume and Skip silence use it.
+- **Smaller files**: 256, 128 or 64 kbps for phones and slow connections (Opus, or AAC where a browser needs it). A file is never made bigger than it was. Copies are kept in `data/copies`, 10 GB at most unless changed, and the ones not played for longest go first. They can be deleted at any time.
+
+Settings, Playback decides how songs follow each other (as they are, without a gap, or fading), whether loud and quiet recordings play at the same level, and how shuffle works. These are kept in each browser. Even volume uses what Grooly measured, or else ReplayGain, R128 or iTunes notes in the music files; songs without either play as they are. Press `/` to search from any page.
+
+Grooly only reads the music folders. The one exception is a file the owner adds on the Requests page; it never replaces a file.
+Outside your home, put it behind HTTPS (a reverse proxy) or use a VPN.
+
+## Build
+
+Needs Go 1.27 and Node 24.
+
+    cd web && npm ci && npm run build && cd ..
+    go build -trimpath -ldflags "-s -w" -o bin/grooly .
+
+On Windows, end the name with `.exe`: `bin/grooly.exe`.
+
+Tests: `go test ./...` and, in `web`, `npm run check` and `npm test`. The tests that need ffmpeg are skipped unless `GROOLY_FFMPEG` says where it is.
+To change the web client, run the server and `npm run dev` in `web`.
+For a library of invented songs to try things on: `go run ./tone/demo FOLDER`.
+
+## Where things are
+
+`links` reads links and lists. `store` holds the database, scanner, search, mixes and requests. `api` answers the web client and apps. `web` is the client (Svelte). `tone` makes test files.
+
+## Licence
+
+AGPL-3.0. See `LICENSE`.

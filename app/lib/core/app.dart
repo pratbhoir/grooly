@@ -1,0 +1,389 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:audio_service/audio_service.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:path_provider/path_provider.dart';
+
+import '../cast/cast.dart';
+import '../downloads/downloads.dart';
+import '../player/history.dart';
+import '../player/levels.dart';
+import '../player/player.dart';
+import '../player/plays.dart';
+import 'api.dart';
+import 'disk.dart';
+import 'earlier.dart';
+import 'journal.dart';
+import 'models.dart';
+import 'phone.dart';
+import 'quality.dart';
+import 'scan.dart';
+import 'session.dart';
+import 'settings.dart';
+import 'share.dart';
+
+/// Everything that outlives a screen. Built once, before the first frame.
+class App with WidgetsBindingObserver {
+  App._(this.disk, this.settings, this.journal);
+
+  final Disk disk;
+  final SettingsStore settings;
+  final Journal journal;
+  final session = ValueNotifier<Session?>(null);
+  final reachable = ValueNotifier(true);
+  final favorites = ValueNotifier<Map<String, bool>>(const {});
+  late final Api api;
+  late final Downloads downloads;
+  late final phone = PhoneMusic(disk);
+  late final history = History(disk);
+  late final scan = LibraryScan(api, onDone: () => library.value++);
+
+  /// Links from other apps.
+  final shared = Shared();
+
+  /// Goes up after a scan, so pages read the library again.
+  final library = ValueNotifier(0);
+  late final PlayCounter plays;
+  final network = Network();
+  late final levels = Levels(disk, api);
+  late final GroolyPlayer player;
+
+  static const _vault = FlutterSecureStorage();
+  Timer? _knock;
+
+  /// [stage] is told what is being opened, so a start that gets stuck can say where.
+  static Future<App> open(void Function(String) stage) async {
+    stage('app storage');
+    final disk = Disk(Directory((await getApplicationSupportDirectory()).path));
+    await bringOver(disk);
+    final app = App._(disk, await SettingsStore.open(disk), Journal(disk));
+    await app._start(stage);
+    return app;
+  }
+
+  Future<void> _start(void Function(String) stage) async {
+    stage('sign-in');
+    api = Api(disk: disk, onSession: _sessionChanged, onReachable: _reached);
+    String? stored;
+    try {
+      stored = await _vault.read(key: 'session');
+    } on Exception {
+      // The phone's key store can lose its keys, for example after a restore. Sign in again.
+    }
+    api.session = session.value = Session.decode(stored);
+    if (session.value case final s?) disk.write('server.json', {'base': s.base, 'server': s.server}).ignore();
+    stage('saved plays');
+    await journal.open();
+    await history.open();
+    plays = PlayCounter(disk, api, onHeard: (t, at) {
+      if (settings.value.history) history.add(t, at);
+    });
+    await plays.open();
+    stage('downloads');
+    downloads = Downloads(disk, api, settings);
+    await downloads.open();
+    await phone.open();
+    await levels.open();
+    await network.open();
+    stage('the player');
+    player = await AudioService.init(
+      builder: () => GroolyPlayer(disk, api, downloads, phone, plays, journal, settings, network, levels),
+      config: const AudioServiceConfig(
+        androidNotificationChannelId: 'app.grooly.playback',
+        androidNotificationChannelName: 'Playback',
+        androidNotificationIcon: 'drawable/ic_stat_music',
+        androidNotificationOngoing: true,
+        androidStopForegroundOnPause: true,
+        artDownscaleWidth: 512,
+        artDownscaleHeight: 512,
+      ),
+    );
+    stage('the last queue');
+    await player.open();
+    WidgetsBinding.instance.addObserver(this);
+    await shared.open();
+    if (session.value != null) unawaited(_wake());
+  }
+
+  Future<void> _wake() async {
+    try {
+      if (await api.ping()) await plays.send();
+    } on Exception {
+      // Offline. The knock timer takes over.
+    }
+  }
+
+  void _sessionChanged(Session? s) {
+    session.value = s;
+    if (s != null) disk.write('server.json', {'base': s.base, 'server': s.server}).ignore();
+    unawaited(s == null ? _vault.delete(key: 'session') : _vault.write(key: 'session', value: s.encode()));
+    if (s != null) unawaited(player.signInChanged());
+  }
+
+  void _reached(bool yes) {
+    if (reachable.value != yes) {
+      reachable.value = yes;
+      journal.add(yes ? 'Server reached' : 'Server out of reach');
+      if (yes) unawaited(plays.send());
+    }
+    _knock?.cancel();
+    // While the server is away, look for it now and then, but only with the app open.
+    if (!yes) _knock = Timer(const Duration(seconds: 20), () => unawaited(api.ping()));
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      _knock?.cancel();
+      journal.add('App in the background or screen off');
+    } else if (state == AppLifecycleState.resumed) {
+      journal.add('App opened');
+      unawaited(phone.refresh());
+      if (session.value != null) unawaited(_wake());
+    }
+  }
+
+  Future<void> signIn(Session s) async {
+    final before = session.value;
+    // Names of songs and paths belong to one library, so another server starts clean.
+    final last = before ?? await _last();
+    if (last != null && !last.sameServer(s)) await _clear();
+    api.session = s;
+    _sessionChanged(s);
+  }
+
+  /// The server the music on this phone came from, also after the sign-in has ended.
+  Future<Session?> _last() async {
+    final j = await disk.read('server.json');
+    return j is Map
+        ? Session(base: j['grooly'] == false ? '' : '${j['base']}', token: '', user: '', server: '${j['server'] ?? ''}')
+        : null;
+  }
+
+  Future<void> signOut() async {
+    await api.leave();
+    await _clear();
+    api.session = null;
+    _sessionChanged(null);
+  }
+
+  Future<void> _clear() async {
+    scan.forget();
+    await player.forget();
+    await downloads.removeAll();
+    await plays.forget();
+    history.set(const []);
+    await levels.forget();
+    favorites.value = const {};
+    await disk.deleteDir('cache');
+  }
+
+  /// Looks on the phone, then on the server, which looks online by itself if it may.
+  Future<LyricsFind> findLyrics(Track t) async {
+    if (t.onPhone) {
+      final twin = await _twin(t);
+      if (twin == null) return const LyricsFind(null, stranger: true);
+      return findLyrics(twin);
+    }
+    final saved = await downloads.lyricsFor(t.id);
+    if (saved != null) return LyricsFind(saved);
+    // Lyrics seen before are kept, so they open without the server too.
+    final kept = 'cache/lyrics_${t.id}.json';
+    Future<Map<String, dynamic>> copy() async {
+      final j = await disk.read(kept);
+      return j is Map ? Map<String, dynamic>.from(j) : const {};
+    }
+
+    // With a copy at hand, a server that is away or slow is not worth waiting for.
+    final before = Lyrics.of(await copy());
+    if (before != null && !reachable.value) return LyricsFind(before);
+    final ({Map<String, dynamic> body, bool online}) got;
+    try {
+      final asked = api.lyrics(t);
+      got = await (before == null ? asked : asked.timeout(const Duration(seconds: 2)));
+    } on Exception {
+      if (before == null) rethrow;
+      return LyricsFind(before);
+    }
+    final body = Lyrics.of(got.body) == null ? await copy() : got.body;
+    final l = Lyrics.of(body);
+    if (l != null) {
+      disk.write(kept, body).ignore();
+      if (settings.value.saveLyrics && downloads.value.has(t.id)) await downloads.keepLyrics(t.id, body);
+    }
+    return LyricsFind(l, online: got.online);
+  }
+
+  /// The server's copy of a song on the phone. Remembered, so its lyrics open offline too.
+  Future<Track?> _twin(Track t) async {
+    final kept = 'cache/twin_${t.id}.json';
+    final j = await disk.read(kept);
+    if (j is Map) return Track.of(Map<String, dynamic>.from(j));
+    var twin = twinOf(t, downloads.value.done.map((s) => s.track));
+    if (twin == null) {
+      final name = t.title.replaceAll(RegExp(r'\(.*?\)|\[.*?\]'), '').trim();
+      final found = await api.searchType('${name.isEmpty ? t.title : name} ${t.artists.firstOrNull?.name ?? ''}'.trim(), 'tracks');
+      twin = twinOf(t, found.whereType<Track>());
+    }
+    if (twin != null) disk.write(kept, twin.toJson()).ignore();
+    return twin;
+  }
+
+  /// Songs from [path] and the folders inside it that can play right now.
+  Future<List<Track>> folderTracks(String path) async {
+    if (reachable.value) {
+      try {
+        final all = await api.folderTracks(path);
+        if (reachable.value) return all;
+      } on Unreachable {
+        // The songs on the phone still play.
+      }
+    }
+    return downloads.savedIn(path);
+  }
+
+  /// Goes up whenever a playlist changes, so every page showing one reads it again.
+  final lists = ValueNotifier(0);
+
+  Future<void> changeLists(Future<void> Function(Api) change) async {
+    await change(api);
+    lists.value++;
+  }
+
+  /// Songs added to a downloaded playlist belong on the phone too.
+  Future<void> savePlaylistAgain(String id) async {
+    final g = downloads.value.groups['playlist:$id'];
+    if (g == null) return;
+    final p = await api.playlist(id);
+    await downloads.addGroup(g.id, p.info.name, g.subtitle, p.info.images.join(' '), p.tracks);
+  }
+
+  bool isFavorite(Track t) => favorites.value[t.id] ?? t.favorite;
+
+  Future<void> setFavorite(String type, String id, bool on) async {
+    void show(bool v) {
+      favorites.value = {...favorites.value, id: v};
+      if (type == 'track') player.setFavorite(id, v);
+    }
+
+    show(on);
+    try {
+      await api.setFavorite(type, id, on);
+    } on Exception {
+      show(!on);
+      rethrow;
+    }
+  }
+}
+
+final appProvider = Provider<App>((_) => throw UnimplementedError('Set in main()'));
+
+Provider<T> _watch<T>(ValueListenable<T> Function(App) pick) => Provider((ref) {
+      final l = pick(ref.watch(appProvider));
+      void changed() => ref.invalidateSelf();
+      l.addListener(changed);
+      ref.onDispose(() => l.removeListener(changed));
+      return l.value;
+    });
+
+final sessionProvider = _watch((a) => a.session);
+final reachableProvider = _watch((a) => a.reachable);
+final settingsProvider = _watch<Settings>((a) => a.settings);
+final downloadsProvider = _watch<SavedState>((a) => a.downloads);
+final nowProvider = _watch((a) => a.player.now);
+final problemProvider = _watch((a) => a.player.problem);
+final favoritesProvider = _watch((a) => a.favorites);
+final listsProvider = _watch((a) => a.lists);
+final libraryProvider = _watch((a) => a.library);
+final scanProvider = _watch<ScanState?>((a) => a.scan);
+
+/// Whether this account may scan. Unknown while the server is away.
+final adminProvider = FutureProvider<bool>((ref) {
+  ref.watch(sessionProvider.select((s) => (s?.base, s?.user)));
+  if (!ref.watch(reachableProvider)) throw const Unreachable();
+  return ref.watch(appProvider).api.admin();
+});
+
+/// Requests for music: the listener's own, and for the owner those that wait for an answer.
+final wishesProvider = FutureProvider.autoDispose<({List<Wish> mine, List<Wish> asked})>((ref) async {
+  ref.watch(sessionProvider.select((s) => (s?.base, s?.user)));
+  if (!ref.watch(reachableProvider)) throw const Unreachable();
+  final api = ref.watch(appProvider).api;
+  final owner = await api.admin();
+  final [mine, all] = await Future.wait([api.wishes(), owner ? api.wishes(everyone: true) : Future.value(const <Wish>[])]);
+  return (mine: mine, asked: [for (final w in all) if (w.state == 'asked') w]);
+});
+final historyProvider = _watch<List<Heard>>((a) => a.history);
+final phoneProvider = _watch<PhoneState>((a) => a.phone);
+
+/// The phone's own music without the folders the listener has hidden.
+final phoneSongsProvider = Provider<List<Track>>((ref) {
+  final all = ref.watch(phoneProvider.select((s) => s.songs));
+  final hidden = ref.watch(settingsProvider.select((s) => s.hidden)).toSet();
+  return hidden.isEmpty ? all : [for (final t in all) if (!hidden.contains(parentFolder(t.filepath))) t];
+});
+
+/// Whether the phone is on mobile data.
+final networkProvider = _watch<bool>((a) => a.network);
+
+/// Sizes the server offers. Without ffmpeg it has only the files themselves.
+final qualitiesProvider = FutureProvider.autoDispose<List<Quality>>((ref) async {
+  ref.watch(reachableProvider);
+  final base = ref.watch(sessionProvider.select((s) => s?.base));
+  return base == null ? const [Quality.original] : ref.watch(appProvider).api.qualities();
+});
+
+final playingProvider = _watch<bool>((a) => a.player.playing);
+final busyProvider = _watch<bool>((a) => a.player.busy);
+final castProvider = _watch<CastState>((a) => a.player.cast);
+final positionProvider = StreamProvider<Duration>((ref) => ref.watch(appProvider).player.positions());
+
+/// Reloads by itself when the server comes back.
+final homeProvider = FutureProvider<List<HomeRow>>((ref) {
+  ref.watch(libraryProvider);
+  ref.watch(reachableProvider);
+  ref.watch(sessionProvider.select((s) => s?.base));
+  return ref.watch(appProvider).api.home();
+});
+final albumProvider = FutureProvider.autoDispose.family<AlbumPage, String>((ref, id) {
+  ref.watch(libraryProvider);
+  ref.watch(reachableProvider);
+  return ref.watch(appProvider).api.album(id);
+});
+final artistProvider = FutureProvider.autoDispose.family<ArtistPage, String>((ref, id) {
+  ref.watch(libraryProvider);
+  ref.watch(reachableProvider);
+  return ref.watch(appProvider).api.artist(id);
+});
+final folderProvider = FutureProvider.autoDispose.family<FolderPage, String>((ref, path) {
+  ref.watch(libraryProvider);
+  ref.watch(reachableProvider);
+  return ref.watch(appProvider).api.folder(path);
+});
+final favoriteSongsProvider = FutureProvider.autoDispose<List<Track>>((ref) {
+  ref.watch(reachableProvider);
+  return ref.watch(appProvider).api.favorites();
+});
+
+final playlistsProvider = FutureProvider.autoDispose<List<Playlist>>((ref) {
+  ref.watch(reachableProvider);
+  ref.watch(listsProvider);
+  return ref.watch(appProvider).api.playlists();
+});
+final playlistProvider = FutureProvider.autoDispose.family<PlaylistPage, String>((ref, id) {
+  ref.watch(reachableProvider);
+  ref.watch(listsProvider);
+  return ref.watch(appProvider).api.playlist(id);
+});
+
+/// Lyrics saved with a download come first, so they work without the server.
+final lyricsProvider = FutureProvider.autoDispose.family<LyricsFind, String>((ref, id) async {
+  ref.watch(reachableProvider);
+  final app = ref.watch(appProvider);
+  final t = app.player.now.value.queue.map((e) => e.track).where((t) => t.id == id).firstOrNull;
+  return t == null ? const LyricsFind(null) : app.findLyrics(t);
+});

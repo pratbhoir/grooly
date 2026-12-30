@@ -1,2 +1,63 @@
-# grooly
-Your music. Your groove. A self-hosted music server with a web player and an Android app.
+<p align="center"><img src="app/branding/grooly-icon-512.png" width="112" alt="Grooly icon: white sound bars on black"></p>
+<h1 align="center">Grooly</h1>
+<p align="center"><b>Your music. Your groove.</b><br>A self-hosted music server with a web player and an Android app.</p>
+
+![The web player's home page](docs/web-home.jpg)
+
+Grooly plays the music files you already own, from your own computer, on all your devices. The server is a single
+program with the web player and the database inside.
+
+> **Early version.** It works and is tested, but there are no ready-made downloads yet: you build it yourself.
+
+## What it does
+
+- **Your library**: songs, albums, artists, folders, favourites, playlists and search
+- **Lyrics** that follow the song, with Punjabi, Hindi and Gujarati also in English letters so you can sing along
+- **Made for you**: Top 50, On repeat and mixes from what you play, plus listening stats and history
+- **Even volume, gapless playing and fading** between songs
+- **Several people**, each with their own playlists and history, and an owner who runs the server
+- **Requests**: people paste a link to a song or playlist, and the owner decides what to add
+- **Tidy up**: find missing covers and join albums or artists that messy tags split. Your files are never changed
+
+The Android app adds **downloads** for offline listening, the music already on your phone, and playing on
+**Google Cast** speakers.
+
+| Now playing | Album |
+|---|---|
+| ![Lyrics next to the cover](docs/web-player.jpg) | ![An album page](docs/web-album.jpg) |
+
+![The Android app: home, now playing, an album and an artist](docs/phone.png)
+
+## Start
+
+You need [Go](https://go.dev) 1.27 and [Node](https://nodejs.org) 24.
+
+    git clone https://github.com/pratbhoir/grooly.git
+    cd grooly/server/web
+    npm ci
+    npm run build
+    cd ..
+    go build -trimpath -ldflags "-s -w" -o bin/grooly.exe .
+
+On Linux and macOS, leave out `.exe`. Then start `bin/grooly` (on Windows, `start-grooly.cmd`), open
+http://localhost:1971, create the owner account and add a music folder.
+
+[ffmpeg](https://ffmpeg.org) is optional. It is needed only for measuring loudness and for smaller files on slow
+connections. The [server's page](server/README.md) has all options, and the [app's page](app/README.md) says how to
+build the Android app.
+
+Using it outside your home? Put it behind HTTPS or a VPN.
+
+## Privacy
+
+Grooly sends no usage data anywhere. Looking up lyrics, covers and artist pictures uses outside services, and the
+owner can switch each of them on or off. A link pasted on the Requests page is read from the site it points to.
+
+## What is where
+
+| Folder | What | Licence |
+|---|---|---|
+| [`server`](server) | Server (Go) and web player (Svelte) | [AGPL-3.0](LICENSE) |
+| [`app`](app) | Android app (Flutter) | [GPL-3.0](app/LICENSE) |
+
+The pictures show invented artists, songs and covers.

@@ -1,0 +1,506 @@
+import 'package:dio/dio.dart';
+
+import 'answers.dart';
+import 'disk.dart';
+import 'models.dart';
+import 'quality.dart';
+import 'session.dart';
+
+/// The server could not be reached at all.
+class Unreachable implements Exception {
+  const Unreachable();
+  @override
+  String toString() => 'Can\'t reach your server';
+}
+
+/// The server answered, but refused or failed.
+class ServerSaid implements Exception {
+  const ServerSaid(this.status, this.message);
+  final int status;
+  final String message;
+  @override
+  String toString() => message;
+}
+
+/// How far a scan has come.
+typedef ScanNow = ({bool running, int done, int all});
+
+/// The list of songs heard lately, on any device.
+const recentList = 'recent';
+
+/// Every request the app makes to the Grooly server.
+class Api {
+  Api({required this.disk, required this.onSession, required this.onReachable, Dio? dio}) : _dio = dio ?? Dio() {
+    _dio.options
+      ..connectTimeout = const Duration(seconds: 6)
+      ..receiveTimeout = const Duration(seconds: 25)
+      ..headers['User-Agent'] = 'Grooly/1.11'
+      ..validateStatus = (_) => true;
+  }
+
+  static const root = '/api/v1';
+  final Dio _dio;
+  final Disk disk;
+
+  /// Told null when the sign-in has ended.
+  final void Function(Session?) onSession;
+  final void Function(bool) onReachable;
+
+  Session? session;
+
+  Never _fail(DioException e) {
+    if (e.type != DioExceptionType.cancel) onReachable(false);
+    throw const Unreachable();
+  }
+
+  static String _message(Response<dynamic> r) {
+    final d = r.data;
+    return d is Map && d['error'] is String && '${d['error']}'.isNotEmpty ? '${d['error']}' : 'The server returned an error (${r.statusCode})';
+  }
+
+  /// [patience] is for requests that may rightly take long. Running out of it does
+  /// not mean the server is away.
+  Future<Response<dynamic>> _send(String method, String path,
+      {Object? body, Map<String, dynamic>? query, Duration? patience}) async {
+    final used = session;
+    if (used == null) throw const ServerSaid(401, 'Sign in first');
+    Future<Response<dynamic>> go(Session s) => _dio.request<dynamic>(
+          '${s.base}$root$path',
+          data: body,
+          queryParameters: query,
+          options: Options(method: method, headers: s.headers, receiveTimeout: patience),
+        );
+    try {
+      var r = await go(used);
+      onReachable(true);
+      if (r.statusCode == 401) {
+        if (identical(session, used)) {
+          // A sign-in lasts as long as the app is used, so a refusal is final.
+          session = null;
+          onSession(null);
+        }
+        // Somebody may have signed in again while this request was away.
+        final now = session;
+        if (now == null) throw const ServerSaid(401, 'Your sign-in has expired');
+        r = await go(now);
+      }
+      return r;
+    } on DioException catch (e) {
+      if (patience != null && e.type == DioExceptionType.receiveTimeout) {
+        throw const ServerSaid(0, 'Your server took too long to answer');
+      }
+      _fail(e);
+    }
+  }
+
+  Future<Object?> _json(String method, String path,
+      {Object? body, Map<String, dynamic>? query, Duration? patience}) async {
+    final r = await _send(method, path, body: body, query: query, patience: patience);
+    final code = r.statusCode ?? 0;
+    if (code < 200 || code > 299) throw ServerSaid(code, _message(r));
+    return r.data;
+  }
+
+  /// Like [_json], but keeps a copy for when the server is out of reach.
+  Future<Object?> _saved(String key, String path, {Map<String, dynamic>? query}) async {
+    final name = cacheName(key);
+    try {
+      final data = await _json('GET', path, query: query);
+      disk.write(name, data).ignore();
+      return data;
+    } on Unreachable {
+      final copy = await disk.read(name);
+      if (copy == null) rethrow;
+      return copy;
+    }
+  }
+
+  /// A safe file name for [key]. The hash keeps folders named in Hindi or other
+  /// scripts apart, because every letter outside ASCII becomes "_".
+  static String cacheName(String key) {
+    var h = 0x811c9dc5;
+    for (final c in key.codeUnits) {
+      h = ((h ^ c) * 0x01000193) & 0xffffffff;
+    }
+    final plain = key.replaceAll(RegExp('[^A-Za-z0-9_-]'), '_');
+    return 'cache/${plain.length > 60 ? plain.substring(0, 60) : plain}_${h.toRadixString(16)}_${key.length}.json';
+  }
+
+  static Map<String, dynamic> _map(Object? v) {
+    if (v is Map) return Map<String, dynamic>.from(v);
+    throw const ServerSaid(0, 'This address answered, but not like a Grooly server');
+  }
+
+  // --- Signing in ---------------------------------------------------------
+
+  /// Asks what answers at the address a person typed.
+  Future<({String base, String server})> _find(String typed) async {
+    final base = normalizeAddress(typed) ?? '';
+    final Response<dynamic> r;
+    try {
+      r = await _dio.get<dynamic>('$base$root/hello', options: Options(receiveTimeout: const Duration(seconds: 8)));
+    } on DioException catch (e) {
+      _fail(e);
+    }
+    final j = r.data;
+    if (j is! Map || j['app'] != 'Grooly') throw const ServerSaid(0, 'This address answered, but not like a Grooly server');
+    if (j['setup'] == true) {
+      throw const ServerSaid(0, 'This server is new and has no owner yet. Open its address in a browser first');
+    }
+    return (base: base, server: text(j['id']));
+  }
+
+  Future<Session> _enter(String typed, String path, Map<String, String> body) async {
+    final at = await _find(typed);
+    final Response<dynamic> r;
+    try {
+      r = await _dio.post<dynamic>('${at.base}$root$path', data: body);
+    } on DioException catch (e) {
+      _fail(e);
+    }
+    onReachable(true);
+    if (r.statusCode != 200) throw ServerSaid(r.statusCode ?? 0, _message(r));
+    final j = _map(r.data), user = j['user'];
+    if (j['token'] is! String || user is! Map) throw const ServerSaid(0, 'This address answered, but not like a Grooly server');
+    return Session(base: at.base, token: '${j['token']}', user: text(user['name']), server: at.server);
+  }
+
+  Future<Session> login(String typed, String user, String password) =>
+      _enter(typed, '/signin', {'name': user, 'password': password});
+  Future<Session> pair(String typed, String code) => _enter(typed, '/pair/use', {'code': code});
+
+  /// Takes this phone off the server's list of devices. The app signs out either way.
+  Future<void> leave() async {
+    try {
+      await _json('POST', '/signout', body: const {}).timeout(const Duration(seconds: 4));
+    } on Exception {
+      // The server forgets a phone it has not seen for 90 days.
+    }
+  }
+
+  // --- Library ------------------------------------------------------------
+
+  /// Minutes ahead of UTC, so "today" and "this week" are the listener's own.
+  static Map<String, dynamic> get _zone => {'tz': DateTime.now().timeZoneOffset.inMinutes};
+
+  Future<List<Quality>> qualities() async {
+    try {
+      final l = await _json('GET', '/qualities');
+      final known = [for (final q in l is List ? l : const []) ?Quality.values.asNameMap()['$q']];
+      return known.isEmpty ? const [Quality.original] : known;
+    } on ServerSaid {
+      return const [Quality.original];
+    }
+  }
+
+  Future<Map<String, dynamic>> levels(List<String> ids) async =>
+      _map(await _json('POST', '/levels', body: {'ids': ids}));
+
+  Future<bool> ping() async {
+    try {
+      await user();
+      return true;
+    } on Unreachable {
+      return false;
+    } on ServerSaid {
+      return true;
+    }
+  }
+
+  Future<Map<String, dynamic>> user() async {
+    final used = session;
+    final j = _map(await _json('GET', '/hello'));
+    if (j['user'] is Map) return Map<String, dynamic>.from(j['user'] as Map);
+    if (j['app'] == 'Grooly' && identical(used, session)) {
+      session = null;
+      onSession(null);
+    }
+    throw const ServerSaid(401, 'Your sign-in has expired');
+  }
+
+  Future<List<HomeRow>> home() async {
+    // Guests have no history and no plays, and the server says so.
+    Future<Object?> mine(String key, String path, Map<String, dynamic> query) async {
+      try {
+        return await _saved(key, path, query: query);
+      } on ServerSaid catch (e) {
+        if (e.status == 403) return const [];
+        rethrow;
+      }
+    }
+
+    final [autos, heard, often, artists, fresh] = await Future.wait([
+      _saved('autos', '/autos', query: _zone),
+      mine('home_history', '/history', {'limit': 80}),
+      mine('home_often', '/songs', {'by': 'plays', 'limit': 12}),
+      _saved('home_artists', '/artists', query: {'by': 'plays', 'limit': 12}),
+      _saved('home_new', '/albums', query: {'by': 'new', 'limit': 16}),
+    ]);
+    final seen = <String>{};
+    final recent = [
+      for (final p in maps(heard))
+        if (p['song'] case final Map<dynamic, dynamic> s when s['playable'] != false && seen.add('${s['albumId']}'))
+          Album(
+            id: '${s['albumId']}',
+            title: text(s['album']),
+            artists: readBy(Map<String, dynamic>.from(s)),
+            image: coverId(s['albumId']),
+          ),
+    ];
+    return [
+      HomeRow('made_for_you', 'Made for you', maps(autos).map(readAuto).toList()),
+      HomeRow('recently_played', 'Recently played', recent.take(16).toList()),
+      HomeRow('often', 'You play these most', readSongs(often)),
+      HomeRow('artists', 'Artists', maps(artists).map(readArtist).toList()),
+      HomeRow('recently_added', 'New in your library', maps(fresh).map(readAlbum).toList()),
+    ]..removeWhere((r) => r.items.isEmpty);
+  }
+
+  /// The server does not count ahead. A full page means there may be more.
+  Future<({List<T> items, int total})> _page<T>(
+      String kind, int start, int limit, String sort, T Function(Map<String, dynamic>) read) async {
+    final l = maps(await _saved('all_${kind}_${sort}_$start', '/$kind',
+        query: {'by': sort, 'skip': start, 'limit': limit}));
+    return (items: l.map(read).toList(), total: start + l.length + (l.length < limit ? 0 : 1));
+  }
+
+  /// [sort] is new, name, year, last or plays.
+  Future<({List<Album> items, int total})> albums(int start, {int limit = 60, String sort = 'new'}) =>
+      _page('albums', start, limit, sort, readAlbum);
+
+  /// [sort] is name, songs, last or plays.
+  Future<({List<Artist> items, int total})> artists(int start, {int limit = 60, String sort = 'name'}) =>
+      _page('artists', start, limit, sort, readArtist);
+
+  Future<AlbumPage> album(String id) async {
+    final j = _map(await _saved('album_$id', '/albums/$id'));
+    final tracks = readSongs(j['songs']);
+    return AlbumPage(
+        readAlbum(Map<String, dynamic>.from(j['album'] as Map), seconds: tracks.fold(0, (n, t) => n + t.seconds)), tracks);
+  }
+
+  Future<ArtistPage> artist(String id) async {
+    final j = _map(await _saved('artist_$id', '/artists/$id', query: {'limit': 12}));
+    return ArtistPage(
+      readArtist(j),
+      readSongs(j['top']),
+      {
+        'Albums': maps(j['albums']).map(readAlbum).toList(),
+        'Appears on': maps(j['appears']).map(readAlbum).toList(),
+      }..removeWhere((_, v) => v.isEmpty),
+      near: maps(j['near']).map(readArtist).toList(),
+      photo: text(j['photo']),
+    );
+  }
+
+  Future<List<Track>> artistTracks(String id) async =>
+      readSongs(_map(await _json('GET', '/artists/$id', query: {'limit': 5000}))['top']);
+
+  Future<FolderPage> folder(String path) async {
+    final j = _map(await _saved('folder_${cleanPath(path)}', '/browse', query: {'path': folderQuery(path)}));
+    return FolderPage(
+      path,
+      [for (final f in maps(j['folders'])) Folder(text(f['name']), slashes(text(f['path'])), whole(f['songs']))],
+      readSongs(j['songs']),
+    );
+  }
+
+  Future<List<Track>> folderTracks(String path) async =>
+      readSongs(_map(await _json('GET', '/browse', query: {'path': folderQuery(path), 'deep': 1}))['songs']);
+
+  Future<List<Track>> favorites() async {
+    final out = <Track>[];
+    while (true) {
+      final l = maps(await _saved('liked_${out.length}', '/songs', query: {'by': 'liked', 'limit': 500, 'skip': out.length}));
+      out.addAll(l.map(readSong));
+      if (l.length < 500) return out;
+    }
+  }
+
+  Future<void> setFavorite(String type, String id, bool on) =>
+      _json(on ? 'PUT' : 'DELETE', '/${switch (type) { 'album' => 'albums', 'artist' => 'artists', _ => 'songs' }}/$id/like');
+
+  // --- Search -------------------------------------------------------------
+
+  Future<TopResults> search(String q) async {
+    final j = _map(await _json('GET', '/search', query: {'q': q, 'limit': 8}));
+    final tracks = readSongs(j['songs']);
+    final albums = maps(j['albums']).map(readAlbum).toList(), artists = maps(j['artists']).map(readArtist).toList();
+    final typed = q.trim().toLowerCase();
+    // Somebody who types a whole name wants that artist or album. Otherwise the best song leads.
+    final top = artists.where((a) => a.name.toLowerCase() == typed).firstOrNull ??
+        albums.where((a) => a.title.toLowerCase() == typed).firstOrNull ??
+        tracks.firstOrNull ??
+        artists.firstOrNull ??
+        albums.firstOrNull;
+    return TopResults(top, tracks, albums.take(8).toList(), artists, instead: text(j['instead']));
+  }
+
+  Future<List<Object>> searchType(String q, String type) async {
+    final j = _map(await _json('GET', '/search', query: {'q': q, 'limit': 50}));
+    return switch (type) {
+      'albums' => maps(j['albums']).map(readAlbum).toList(),
+      'artists' => maps(j['artists']).map(readArtist).toList(),
+      _ => readSongs(j['songs']),
+    };
+  }
+
+  // --- Scanning -----------------------------------------------------------
+
+  /// True when this account may change the server.
+  Future<bool> admin() async => (await user())['role'] == 'owner';
+
+  static ScanNow _scan(Object? v) {
+    final j = _map(v);
+    return (running: j['running'] == true, done: whole(j['done']), all: whole(j['all']));
+  }
+
+  /// What a scan is doing now.
+  Future<ScanNow> scanNow() async => _scan(await _json('GET', '/scan'));
+
+  /// Looks for files that are new, changed or gone. While a scan runs, this does nothing.
+  Future<ScanNow> startScan() async => _scan(await _json('POST', '/scan'));
+
+  Future<int> songCount() async {
+    final totals = _map(await _json('GET', '/server'))['totals'];
+    return totals is Map ? whole(totals['songs']) : 0;
+  }
+
+  // --- Playlists ----------------------------------------------------------
+
+  /// Newest first, with pinned ones on top.
+  Future<List<Playlist>> playlists() async {
+    final all = maps(await _saved('playlists', '/playlists')).map(readList).toList();
+    return [...all.where((p) => p.pinned), ...all.where((p) => !p.pinned)];
+  }
+
+  Future<Playlist> createPlaylist(String name) async =>
+      Playlist(id: text(_map(await _json('POST', '/playlists', body: {'name': name}))['id']), name: name.trim());
+  Future<void> renamePlaylist(Playlist p, String name) => _json('PUT', '/playlists/${p.id}', body: {'name': name});
+
+  /// Pins it, or takes the pin away.
+  Future<void> pinPlaylist(Playlist p) => _json('PUT', '/playlists/${p.id}', body: {'pinned': !p.pinned});
+  Future<void> deletePlaylist(String id) => _json('DELETE', '/playlists/$id');
+
+  Future<PlaylistPage> playlist(String id) async {
+    if (id.startsWith(autoMark)) {
+      final key = id.substring(autoMark.length);
+      final j = _map(await _saved('auto_$key', '/autos/${Uri.encodeComponent(key)}', query: _zone));
+      return PlaylistPage(readAuto(j), readSongs(j['songs']));
+    }
+    if (id == recentList) {
+      final seen = <String>{};
+      final heard = [for (final p in maps(await _saved('history', '/history', query: {'limit': 300}))) p['song']];
+      return PlaylistPage(Playlist(id: id, name: 'Recently played'), readSongs(heard).where((t) => seen.add(t.id)).toList());
+    }
+    return _read(await _saved('playlist_$id', '/playlists/$id'));
+  }
+
+  PlaylistPage _read(Object? answer) {
+    final j = _map(answer);
+    final items = maps(j['items']);
+    final tracks = [
+      for (final i in items)
+        if (i['song'] case final Map<dynamic, dynamic> s when s['playable'] != false)
+          readSong(Map<String, dynamic>.from(s), item: text(i['id'])),
+    ];
+    return PlaylistPage(
+      readList(Map<String, dynamic>.from(j['playlist'] as Map)),
+      tracks,
+      // Songs that were asked for join the playlist when their files arrive.
+      waiting: items.where((i) => i['song'] == null).length,
+    );
+  }
+
+  Future<PlaylistPage> _fresh(String id) async => _read(await _json('GET', '/playlists/$id'));
+
+  /// Songs already in it are left where they are. When all of them are, it answers 409.
+  Future<void> addToPlaylist(String id, List<String> ids) async {
+    final here = {for (final t in (await _fresh(id)).tracks) t.id};
+    final add = [for (final i in ids) if (!here.contains(i)) i];
+    if (add.isEmpty) throw const ServerSaid(409, 'Already in this playlist');
+    await _json('POST', '/playlists/$id/songs', body: {'songs': add});
+  }
+
+  /// The place [t] has in the playlist now. A song that was taken out and put back has a new one.
+  static String? _place(PlaylistPage p, Track t) =>
+      (p.tracks.where((e) => e.item == t.item).firstOrNull ?? p.tracks.where((e) => e.id == t.id).lastOrNull)?.item;
+
+  Future<void> removeFromPlaylist(String id, Track t) async {
+    final item = _place(await _fresh(id), t);
+    if (item != null) await _json('DELETE', '/playlists/$id/items/$item');
+  }
+
+  Future<void> moveInPlaylist(String id, Track t, Track? before) async {
+    final p = await _fresh(id);
+    final item = _place(p, t);
+    if (item == null) return;
+    await _json('POST', '/playlists/$id/move',
+        body: {'item': item, 'before': (before == null ? null : _place(p, before)) ?? '0'});
+  }
+
+  // --- Lyrics and plays ---------------------------------------------------
+
+  /// The words, and whether the server also looked online for them.
+  Future<({Map<String, dynamic> body, bool online})> lyrics(Track t) async {
+    try {
+      final j = _map(await _json('GET', '/songs/${t.id}/lyrics'));
+      return (body: readLrc(text(j['text']), timed: j['timed'] == true), online: j['online'] == true);
+    } on ServerSaid catch (e) {
+      if (e.status == 404) return (body: const <String, dynamic>{}, online: false);
+      rethrow;
+    }
+  }
+
+  /// [play] holds the song, when it began and how long it was heard, both in milliseconds.
+  Future<void> logPlay(Map<String, dynamic> play) async {
+    try {
+      await _json('POST', '/plays', body: play);
+    } on ServerSaid catch (e) {
+      // The server keeps no plays for guests. Trying again would never help.
+      if (e.status != 403) rethrow;
+    }
+  }
+
+  // --- Asking for music ---------------------------------------------------
+
+  Future<Look> look(String words) async =>
+      Look.of(_map(await _json('POST', '/requests/look', body: {'text': words}, patience: const Duration(seconds: 90))), readSongs);
+
+  Future<Wish> wish(Look l, {required String name, required bool playlist}) async => Wish.of(_map(await _json('POST', '/requests', body: {
+        'name': name,
+        'source': l.source,
+        'link': l.link,
+        'playlist': playlist,
+        'songs': [for (final s in l.songs) s.toJson()],
+      })));
+
+  Future<List<Wish>> wishes({bool everyone = false}) async =>
+      maps(await _json('GET', everyone ? '/requests' : '/requests/mine')).map(Wish.of).toList();
+
+  Future<void> cancelWish(String id) => _json('DELETE', '/requests/$id');
+  Future<void> answerWish(String id, {required bool yes, String reason = ''}) =>
+      _json('POST', '/requests/$id/${yes ? 'approve' : 'decline'}', body: {'reason': reason});
+
+  Future<Listening> listening(String period) async =>
+      Listening.of(_map(await _saved('stats_$period', '/stats', query: {'period': period, ..._zone})));
+
+  // --- Addresses ----------------------------------------------------------
+
+  /// Without [quality] this is the file itself. [keep] says it is a download, so listeners go first.
+  Uri fileUri(Track t, {Quality? quality, bool keep = false}) => Uri.parse('${session!.base}$root/songs/${t.id}/audio')
+      .replace(queryParameters: quality == null ? null : {'quality': quality.name, if (keep) 'for': 'keep'});
+
+  /// [size] is xsmall, small, medium or large.
+  String? coverUrl(String image, String size) => image.isEmpty || session == null
+      ? null
+      : '${session!.base}$root/albums/$image/cover?size=${switch (size) { 'xsmall' || 'small' => 96, 'medium' => 320, _ => 800 }}';
+
+  /// The server shows pictures only to people who are signed in.
+  Map<String, String> get pictureHeaders => session?.headers ?? const {};
+
+  /// Where there is no picture of an artist, one of their albums stands in.
+  String? artistUrl(String image, {bool large = false}) => session != null && image.startsWith('artists/')
+      ? '${session!.base}$root/${image.replaceFirst('?', '/picture?size=${large ? 800 : 320}&')}'
+      : coverUrl(image, large ? 'large' : 'medium');
+}

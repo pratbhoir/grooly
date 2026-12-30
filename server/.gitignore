@@ -1,0 +1,6 @@
+bin/
+data/
+ffmpeg/
+web/node_modules/
+web/dist/
+*.exe

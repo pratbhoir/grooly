@@ -1,0 +1,76 @@
+<script lang="ts">
+  import { get, onSignedOut, type User } from './api'
+  import { me, over, player, router } from './state.svelte'
+  import Bar from './parts/Bar.svelte'
+  import Icon from './parts/Icon.svelte'
+  import Logo from './parts/Logo.svelte'
+  import Mosaic from './parts/Mosaic.svelte'
+  import Overlays from './parts/Overlays.svelte'
+  import Welcome from './pages/Welcome.svelte'
+  import Home from './pages/Home.svelte'
+  import Search from './pages/Search.svelte'
+  import Library from './pages/Library.svelte'
+  import Album from './pages/Album.svelte'
+  import Artist from './pages/Artist.svelte'
+  import Playlist from './pages/Playlist.svelte'
+  import ForYou from './pages/ForYou.svelte'
+  import Mix from './pages/Mix.svelte'
+  import Stats from './pages/Stats.svelte'
+  import History from './pages/History.svelte'
+  import Add from './pages/Add.svelte'
+  import Settings from './pages/Settings.svelte'
+  import ServerPage from './pages/Server.svelte'
+  import Playing from './pages/Playing.svelte'
+  import Sing from './pages/Sing.svelte'
+
+  type Hello = { setup: boolean; code: boolean; user: User | null }
+  let hello = $state<Hello | null>(null), error = $state('')
+  const enter = (u: User) => { me.user = u; me.refresh(); player.restore() }
+  async function start() {
+    error = ''
+    try { const h = await get<Hello>('/hello'); if (h.user) enter(h.user); hello = h } catch (e) { error = (e as Error).message }
+  }
+  onSignedOut(() => { if (me.user) { player.clear(); me.user = null; me.playlists = []; hello = { setup: false, code: false, user: null } } })
+  start()
+
+  const at = $derived(router.parts[0] ?? '')
+  const id = $derived(router.parts[1] ?? '')
+  const pages = { '': Home, search: Search, library: Library, foryou: ForYou, stats: Stats, history: History, add: Add, settings: Settings, server: ServerPage } as const
+  const Page = $derived(pages[at as keyof typeof pages])
+  const names: Record<string, string> = { '': 'Home', search: 'Search', library: 'Library', foryou: 'Made for you', stats: 'Your listening', history: 'History', add: 'Add music', settings: 'Settings', server: 'This server' }
+  function keys(e: KeyboardEvent) {
+    if (!me.user) return
+    const typing = (e.target as Element).closest?.('input:not([type=range]):not([type=checkbox]),textarea,select')
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') { e.preventDefault(); if (over.quick) over.quick = false; else if (!over.busy) over.quick = true }
+    if (typing || over.busy || e.ctrlKey || e.metaKey || e.altKey) return
+    if (e.key === '/') { e.preventDefault(); over.quick = true }
+    if (e.key.toLowerCase() === 'l' && player.song && at !== 'sing') { e.preventDefault(); if (at === 'playing') router.back(); else router.go('/playing?lyrics') }
+  }
+  $effect(() => { const s = player.song; document.title = s && player.playing ? `${s.title} · ${s.artist}` : `${names[at] ? names[at] + ' · ' : ''}Grooly` })
+</script>
+
+<svelte:window onkeydown={keys} />
+{#if error}
+  <div class="app"><div class="empty" style="margin:auto"><Logo size={64} /><p role="alert">{error}</p><button type="button" class="p solid" onclick={start}>Try again</button></div></div>
+{:else if hello && !me.user}
+  <Welcome setup={hello.setup} code={hello.code} {enter} />
+{:else if me.user}
+  {#if at === 'playing'}<Playing />{:else if at === 'sing'}<Sing />{:else}
+    <div class="app">
+      <nav aria-label="Main" class="rail">
+        <a href="/" aria-label="Grooly" class="logo"><Logo /></a>
+        {#each [['', 'home', 'Home'], ['search', 'search', 'Search'], ['library', 'lib', 'Library']] as const as [k, icon, label]}
+          <a href="/{k}" class="n" aria-current={at === k ? 'page' : undefined}><Icon name={icon} size={26} /><span>{label}</span></a>
+        {/each}
+        {#if me.playlists.length}<div class="pins">{#each me.playlists.slice(0, 4) as p (p.id)}<a href="/playlist/{p.id}" class="t" aria-label="Playlist: {p.name}" title={p.name}><Mosaic covers={p.covers} /></a>{/each}</div>{/if}
+        <a href="/settings" class="i acct" aria-label="Account and settings" style="width:44px;height:44px;background:#1d1d1d"><Icon name="user" /></a>
+      </nav>
+      <main class="main">
+        {#if Page}<Page />{:else if at === 'album'}{#key id}<Album {id} />{/key}{:else if at === 'artist'}{#key id}<Artist {id} />{/key}{:else if at === 'playlist'}{#key id}<Playlist {id} />{/key}{:else if at === 'mix'}{#key id}<Mix key={id} />{/key}
+        {:else}<div class="empty"><h1>Nothing here</h1><p>This page does not exist.</p><a class="p" href="/">Go home</a></div>{/if}
+        <Bar />
+      </main>
+    </div>
+  {/if}
+{/if}
+{#if me.user}<Overlays />{/if}

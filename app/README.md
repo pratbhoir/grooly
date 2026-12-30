@@ -1,0 +1,80 @@
+# Grooly
+
+<img src="branding/grooly-icon-512.png" width="96" alt="Grooly icon">
+
+*Your music. Your groove.*
+
+An Android player for your own music, streamed from your own Grooly server (`../server`).
+
+This is the **test build**. It exists to prove the risky parts: signing in, streaming,
+downloads that survive interruptions, and playing for hours with the screen off.
+
+## What works
+
+- Sign in by scanning the web client's code (Settings, Devices), or by typing the address
+- Home, Search, Library, albums, artists, folders and favourites
+- Now Playing, synced lyrics (Punjabi, Hindi and Gujarati also in English letters), queue editing, shuffle, repeat and a sleep timer
+- Playlists: make, fill, sort, rename, pin and delete them, shared with the web client
+- Downloads of songs, albums, artists, playlists and whole folders, with covers and lyrics, playable without the server
+- Music files already on the phone, with their covers, next to the server's
+- A history of what was played, by day
+- Playing on Google Cast speakers, groups and TVs
+- Scanning the server for new music, for admin accounts
+- Lock screen and headset controls; plays made offline are counted later
+- Lists made for you, such as Top 50 and mixes, which can be downloaded too
+- Your listening: time, top artists, albums and songs
+- Asking for music with a YouTube, YouTube Music or Spotify link, also straight from those apps' Share button.
+  The owner approves or declines requests on the phone
+
+`lib/core/api.dart` holds every request to the server, and `lib/core/answers.dart` turns the answers into what the
+screens use.
+
+## Build
+
+You need Flutter 3.50 or later and the Android SDK.
+
+    flutter pub get
+    flutter build apk --release
+
+The file is `build/app/outputs/flutter-apk/app-release.apk`. Without a key of your own it is
+signed with this computer's debug key, which is fine for testing only.
+
+### Your own signing key
+
+Make it once, before publishing. Android accepts updates only from the same key, so keep the file and its
+password somewhere safe and never put them in the project's repository.
+
+1. Run this and choose a password when asked:
+
+       keytool -genkeypair -v -keystore grooly-release.jks -alias grooly -keyalg RSA -keysize 4096 -validity 10000
+
+2. Create `android/key.properties`, which Git ignores:
+
+       storeFile=C:/safe/place/grooly-release.jks
+       storePassword=your password
+       keyAlias=grooly
+
+## Try it without a real server
+
+    python tool/demo_server.py
+
+In the Android emulator, connect to `10.0.2.2:1980` with user `demo` and password `demo`.
+The demo server creates its own quiet test tones. Its album names, lyrics and covers were made up for this project.
+
+## Test
+
+    flutter analyze
+    pip install protobuf   # for the pretend speaker, which also needs openssl (it comes with Git)
+    flutter test
+
+`test/grooly_test.dart` runs the app against a real Grooly server. It needs a folder of invented songs, and is skipped without one:
+
+    cd ../server && go run ./tone/demo C:/some/folder
+    cd ../app && GROOLY_MUSIC=C:/some/folder flutter test test/grooly_test.dart
+
+**Settings, Playback checks** in the app finds one song of each file type in your library and
+records long screen-off playback.
+
+## Licence
+
+GPL-3.0. See `LICENSE`.

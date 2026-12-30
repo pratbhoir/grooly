@@ -1,0 +1,533 @@
+import { apart, mix } from './mix'
+import { cover, get, post, put, del, type Album, type Artist, type Playlist, type Song, type User } from './api'
+
+// ---------- Where we are
+class Router {
+  path = $state(location.pathname + location.search)
+  parts = $derived(this.path.split('?')[0].split('/').filter(Boolean).map((x) => { try { return decodeURIComponent(x) } catch { return x } }))
+  steps = 0
+  constructor() {
+    history.scrollRestoration = 'manual'
+    addEventListener('popstate', () => {
+      this.steps = Math.max(0, this.steps - 1)
+      this.path = location.pathname + location.search
+      const y = history.state?.y ?? 0, end = Date.now() + 1500
+      const back = () => { scrollTo(0, y); if (Math.abs(scrollY - y) > 2 && Date.now() < end) requestAnimationFrame(back) }
+      requestAnimationFrame(back)
+    })
+    addEventListener('click', (e) => {
+      const a = (e.target as Element).closest?.('a')
+      if (!a || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || a.target || a.origin !== location.origin || a.hasAttribute('download')) return
+      e.preventDefault()
+      this.go(a.pathname + a.search)
+    })
+  }
+  go(path: string, replace = false) {
+    if (path === this.path) return
+    if (replace) history.replaceState(history.state, '', path)
+    else {
+      history.replaceState({ y: scrollY }, '')
+      history.pushState({}, '', path)
+      this.steps++
+      scrollTo(0, 0)
+    }
+    this.path = path
+  }
+  back(to = '/') { if (this.steps) history.back(); else this.go(to, true) }
+}
+export const router = new Router()
+
+// ---------- Short messages, menus and questions
+class Notes {
+  list = $state<{ id: number; text: string; act?: { label: string; run: () => void } }[]>([])
+  #n = 0
+  say(text: string, act?: { label: string; run: () => void }) {
+    const id = ++this.#n
+    this.list = [...this.list.slice(-1), { id, text, act }]
+    setTimeout(() => (this.list = this.list.filter((x) => x.id !== id)), act ? 8000 : 4500)
+  }
+}
+export const notes = new Notes()
+export const trying = async <T>(f: () => Promise<T>, done?: string): Promise<T | undefined> => {
+  try { const v = await f(); if (done) notes.say(done); return v } catch (e) { notes.say((e as Error).message) }
+}
+
+export type Choice = { icon: import('./icons').IconName; label: string; run: () => void; line?: boolean; on?: boolean } // line: a new group begins here
+class Overlay {
+  menu = $state<{ x: number; y: number; items: Choice[]; from: HTMLElement | null } | null>(null)
+  adding = $state<string[] | null>(null)
+  ask = $state<{ title: string; text?: string; field?: string; value?: string; secret?: boolean; button: string; run: (v: string) => unknown } | null>(null)
+  art = $state.raw<Album | null>(null) // whose cover is being chosen
+  join = $state.raw<{ kind: 'album'; of: Album } | { kind: 'artist'; of: Artist } | null>(null)
+  face = $state.raw<Artist | null>(null) // whose picture is being chosen
+  quick = $state(false) // the search that opens over any page
+  joined = $state(0) // counts up, so pages know to look again
+  pictured = $state(0)
+  get busy() { return !!(this.menu || this.adding || this.ask || this.art || this.face || this.join || this.quick) }
+  open(e: MouseEvent, items: Choice[]) {
+    const el = e.currentTarget as HTMLElement, r = el.getBoundingClientRect()
+    e.stopPropagation()
+    this.menu = { x: r.right, y: r.bottom + 6, items, from: el }
+  }
+}
+export const over = new Overlay()
+
+// A changed cover shows at once on every page.
+const fresh = $state<Record<string, number>>({})
+export const changed = (album: string) => { fresh[album] = Date.now(); over.pictured++ }
+export const picture = (album: string, size: 96 | 320 | 800 = 320) => cover(album, size) + (fresh[album] ? '&v=' + fresh[album] : '')
+
+// ---------- The person
+class Me {
+  user = $state<User | null>(null)
+  playlists = $state<Playlist[]>([])
+  guest = $derived(this.user?.role === 'guest')
+  owner = $derived(this.user?.role === 'owner')
+  async refresh() { if (this.user && !this.guest) this.playlists = await get<Playlist[]>('/playlists').catch(() => this.playlists) }
+}
+export const me = new Me()
+
+// Favourites changed here show at once on every page.
+class Likes {
+  set = $state<Record<string, boolean>>({})
+  is(s: { id: string; liked: boolean }) { return this.set[s.id] ?? s.liked }
+  async toggle(s: { id: string; liked: boolean }, kind: 'songs' | 'albums' | 'artists' = 'songs') {
+    const on = !this.is(s)
+    this.set[s.id] = on
+    try { await (on ? put : del)(`/${kind}/${s.id}/like`) } catch (e) { this.set[s.id] = !on; notes.say((e as Error).message) }
+  }
+}
+export const likes = new Likes()
+
+// ---------- How this browser plays
+export type Between = 'off' | 'none' | 'fade'
+export type Quality = 'original' | 'high' | 'normal' | 'saving'
+class Prefs {
+  between = $state<Between>('none') // what happens between two songs: the browser's own pause, no gap, or a fade
+  fade = $state(6) // seconds
+  even = $state(true)
+  skip = $state(false) // leave out silence at the start and end of songs
+  apart = $state(true)
+  quality = $state<Quality>('original')
+  script = $state<'letters' | 'original' | 'both'>('both')
+  #key = () => 'grooly.prefs.' + me.user?.id
+  load() {
+    let v: Partial<Pick<Prefs, 'between' | 'fade' | 'even' | 'skip' | 'apart' | 'script' | 'quality'>> = {}
+    try { v = JSON.parse(localStorage.getItem(this.#key()) ?? '{}') ?? {} } catch { /* start with the usual ones */ }
+    this.between = v.between ?? 'none'
+    this.fade = Math.min(Math.max(v.fade ?? 6, 1), 12)
+    this.even = v.even ?? true
+    this.skip = v.skip ?? false
+    this.apart = v.apart ?? true
+    this.quality = v.quality ?? 'original'
+    this.script = v.script ?? 'both'
+  }
+  set(v: Partial<Pick<Prefs, 'between' | 'fade' | 'even' | 'skip' | 'apart' | 'script' | 'quality'>>) {
+    Object.assign(this, v)
+    try { localStorage.setItem(this.#key(), JSON.stringify({ between: this.between, fade: this.fade, even: this.even, skip: this.skip, apart: this.apart, script: this.script, quality: this.quality })) } catch { /* storage can be full or switched off */ }
+    player.tune()
+  }
+}
+export const prefs = new Prefs()
+
+// ---------- The player
+export type From = { title: string; href: string; kind: string }
+const LOUD = 4 // decibels above the usual reference, which leaves most music too quiet in a browser
+const START = .03 // seconds a waiting song needs to begin sounding
+const OPUS = !!document.createElement('audio').canPlayType('audio/ogg; codecs="opus"')
+const AHEAD = 20 // seconds before its turn the next song is loaded
+// Some phones let only their own buttons change the volume, so a fade is not possible there.
+export const canFade = (() => { const a = new Audio(); a.volume = .5; return a.volume === .5 })()
+
+class Player {
+  queue = $state.raw<Song[]>([])
+  index = $state(0)
+  playing = $state(false)
+  waiting = $state(false)
+  time = $state(0)
+  volume = $state(1)
+  muted = $state(false)
+  shuffle = $state(false)
+  repeat = $state<'off' | 'all' | 'one'>('off')
+  from = $state<From | null>(null)
+  song = $derived<Song | undefined>(this.queue[this.index])
+  length = $derived(this.song?.ms ?? 0)
+  sleep = $state<number | 'song' | null>(null) // minutes left, or: stop when this song ends
+  #order: Song[] = [] // before shuffling
+  // Two players: one sounds, the other waits with the next song, so there is no gap between them.
+  #a = new Audio()
+  #b = new Audio()
+  #ready: Song | null = null // what waits in #b
+  #single = false // this browser allows only one
+  #turn = 0 // timer until the next song takes over
+  #ramp = 0 // timer of a fade
+  #sleepAt = 0
+  #sleeper = 0
+  #heard = 0
+  #last = 0
+  #began = 0
+  #failed = 0
+  #saved = 0
+
+  constructor() {
+    for (const a of [this.#a, this.#b]) {
+      a.preload = 'auto'
+      const on = (k: string, f: () => void) => a.addEventListener(k, () => { if (a === this.#a) f() })
+      on('timeupdate', () => {
+        const d = a.currentTime - this.#last
+        if (d > 0 && d < 2.5) this.#heard += d * 1000
+        this.#last = a.currentTime
+        this.time = a.currentTime * 1000
+        this.#ahead()
+        if (Date.now() - this.#saved > 5000) this.save()
+      })
+      on('seeking', () => (this.#last = a.currentTime))
+      on('playing', () => { this.playing = true; this.waiting = false; this.#failed = 0 })
+      on('waiting', () => (this.waiting = true))
+      on('pause', () => { if (!a.ended) { this.playing = false; this.save() } })
+      on('ended', () => this.#ended())
+      a.addEventListener('error', () => {
+        if (!a.getAttribute('src')) return
+        if (a !== this.#a) { this.#ready = null; return } // said when its turn comes
+        this.playing = this.waiting = false
+        notes.say(`“${this.song?.title}” cannot be played in this browser, or its file is not reachable.`)
+        if (++this.#failed < 3 && this.index < this.queue.length - 1) this.next()
+      })
+    }
+    addEventListener('pagehide', () => { this.#report(); this.save() })
+    const s = navigator.mediaSession
+    if (s) {
+      s.setActionHandler('play', () => this.play())
+      s.setActionHandler('pause', () => this.pause())
+      s.setActionHandler('previoustrack', () => this.prev())
+      s.setActionHandler('nexttrack', () => this.next())
+      s.setActionHandler('seekto', (d) => d.seekTime != null && this.seek(d.seekTime * 1000))
+    }
+    addEventListener('keydown', (e) => {
+      const t = e.target as HTMLElement
+      if (e.ctrlKey || e.metaKey || e.altKey || t.closest('input,textarea,select,button,a,dialog,[role=menu]')) return
+      if (e.key === ' ' && this.song) { e.preventDefault(); this.toggle() }
+      if (e.key === 'ArrowRight' && e.shiftKey) this.next()
+      if (e.key === 'ArrowLeft' && e.shiftKey) this.prev()
+    })
+  }
+
+  // Sends how long the song was really heard. The server decides whether it counts.
+  #report() {
+    const s = this.song, ms = Math.round(this.#heard)
+    this.#heard = 0
+    if (s && ms >= 5000 && !me.guest && me.user) post('/plays', { song: s.id, at: this.#began, ms }, { keepalive: true }).catch(() => {})
+  }
+
+  // ---------- One song after another
+  // The server sends the file itself, or a smaller copy that this browser can play.
+  #src = (s: Song) => `/api/v1/songs/${s.id}/audio?quality=${prefs.quality}${OPUS ? '' : '&as=aac'}`
+  // The song that follows by itself, if any.
+  #after(): number {
+    if (this.sleep === 'song' || !this.song) return -1
+    if (this.repeat === 'one') return this.index
+    if (this.index < this.queue.length - 1) return this.index + 1
+    return this.repeat === 'all' ? 0 : -1
+  }
+  // Seconds of silence to leave out at the start, and seconds left until the music of this song ends.
+  #head = (s: Song) => (prefs.skip ? (s.head ?? 0) / 1000 : 0)
+  #left = () => this.#a.duration - this.#a.currentTime - (prefs.skip ? (this.song?.tail ?? 0) / 1000 : 0)
+  #fadeTo(next: Song) {
+    const now = this.song!
+    if (prefs.between !== 'fade' || !canFade) return 0
+    if (now.albumId === next.albumId && !this.shuffle && this.from?.kind === 'album') return 0 // an album stays as it was made
+    return Math.min(prefs.fade, now.ms / 3000, next.ms / 3000)
+  }
+  // Called all the time while playing: loads the next song, and sets the moment it takes over.
+  #ahead() {
+    const a = this.#a, left = this.#left(), next = this.queue[this.#after()]
+    if (!next || !Number.isFinite(left) || a.paused || this.#ramp) return
+    if (prefs.between === 'off' || this.#single) { if (left <= 0 && !a.ended) this.#ended(); return } // the rest is silence
+    if (!this.#b.paused) return
+    const fade = this.#fadeTo(next), lead = fade || START
+    if (left > lead + AHEAD) return
+    if (this.#ready !== next) {
+      this.#ready = next
+      this.#b.src = this.#src(next)
+      this.#b.load()
+      if (this.#head(next)) this.#b.currentTime = this.#head(next)
+    }
+    if (left < lead + .6 && !this.#turn) this.#turn = window.setTimeout(() => { this.#turn = 0; this.#cross(next) }, Math.max(0, left - lead) * 1000)
+  }
+  #cross(next: Song) {
+    const old = this.#a, i = this.#after(), fade = this.#fadeTo(next), left = this.#left()
+    // Anything may have changed in the last half second. If so, the end of the song decides.
+    if (this.queue[i] !== next || this.#ready !== next || old.paused || this.#b.readyState < 3 || !(left < (fade || START) + .5)) return
+    this.#report()
+    this.index = i
+    this.#swap()
+    const now = this.#a
+    this.#begin(this.#head(next) * 1000)
+    if (!fade) { this.tune(); this.#go(); return } // the old one plays its last moment
+    const from = old.volume / (this.volume || 1), t0 = performance.now()
+    now.volume = 0
+    this.#go()
+    this.#ramp = window.setInterval(() => {
+      const x = Math.min(1, (performance.now() - t0) / fade / 1000)
+      if (x === 1) return this.#settle()
+      old.volume = Math.min(1, from * this.volume) * Math.cos(x * Math.PI / 2)
+      now.volume = this.#level() * Math.sin(x * Math.PI / 2)
+    }, 40)
+  }
+  #swap() {
+    [this.#a, this.#b] = [this.#b, this.#a]
+    this.#ready = null
+    this.#a.muted = this.muted
+  }
+  // Ends a fade or a planned change at once, for when the person does something else.
+  #settle() {
+    clearTimeout(this.#turn)
+    clearInterval(this.#ramp)
+    this.#turn = this.#ramp = 0
+    this.#b.pause()
+    this.tune()
+  }
+  #begin(at = 0) {
+    const s = this.song!
+    this.#last = at / 1000
+    this.time = at
+    this.#began = Date.now()
+    if (navigator.mediaSession) navigator.mediaSession.metadata = new MediaMetadata({ title: s.title, artist: s.artist, album: s.album, artwork: [{ src: picture(s.albumId, 320), sizes: '320x320', type: 'image/jpeg' }] })
+    this.save()
+  }
+  #load(start: boolean, at = 0) {
+    const s = this.song
+    if (!s) return
+    this.#settle()
+    const ready = start && !at && this.#ready === s && this.#b.readyState >= 2
+    if (start && !at) at = this.#head(s) * 1000
+    if (ready) {
+      this.#swap()
+      this.#b.pause()
+    } else {
+      this.#a.src = this.#src(s)
+      if (at) this.#a.currentTime = at / 1000
+    }
+    this.tune()
+    this.#begin(at)
+    if (start) this.#go()
+  }
+  #go() {
+    const a = this.#a
+    a.play().catch((e) => {
+      if (e.name !== 'NotAllowedError' || a !== this.#a) return
+      if (this.#b.currentSrc && !this.#single) { // this browser let only the first player start: stay with that one
+        this.#single = true
+        this.#settle()
+        this.#swap()
+        this.#a.src = this.#src(this.song!)
+        this.tune()
+        this.#go()
+      } else { this.playing = false; notes.say('Press play once more: the browser asks for a click first.') }
+    })
+  }
+
+  // ---------- How loud
+  #usual = { queue: null as Song[] | null, gain: 0, known: false } // for songs without a measurement among others that have one
+  #level() {
+    const s = this.song
+    let g = 0
+    if (s && prefs.even) {
+      if (this.#usual.queue !== this.queue) {
+        const l = this.queue.filter((x) => x.gain != null)
+        this.#usual = { queue: this.queue, gain: l.length ? l.reduce((n, x) => n + x.gain!, 0) / l.length : 0, known: l.length > 0 }
+      }
+      const album = this.from?.kind === 'album' && !this.shuffle
+      // An album keeps its own differences: one level for all its songs.
+      const own = album ? s.albumGain ?? (this.#usual.known ? this.#usual.gain : undefined) : s.gain
+      if (this.#usual.known) g = (own ?? this.#usual.gain) + LOUD
+    }
+    let v = 10 ** (g / 20)
+    if (s?.peak && v > 1) v = Math.max(1, Math.min(v, 1 / s.peak)) // turned up, but never so far that it distorts
+    const left = this.#sleepAt ? this.#sleepAt - Date.now() : Infinity
+    return Math.min(1, this.volume * v) * Math.min(1, Math.max(0, left / 20000))
+  }
+  tune() { if (!this.#ramp) this.#a.volume = this.#level() }
+  setVolume(v: number) { this.volume = v; this.muted = v === 0; this.#a.muted = this.#b.muted = this.muted; this.tune(); this.save() }
+  mute() { this.muted = !this.muted; if (!this.muted && this.volume === 0) this.setVolume(.5); this.#a.muted = this.#b.muted = this.muted }
+
+  // ---------- What to play
+  #mix(l: Song[], last = '') { return prefs.apart ? apart(l, last) : mix([...l]) }
+  start(list: Song[], at = 0, from: From | null = null, shuffle = this.shuffle) {
+    const first = list[at], ok = list.filter((s) => s.playable)
+    if (!ok.length) return notes.say('None of these songs can be played right now.')
+    this.#report()
+    this.#order = ok
+    this.shuffle = shuffle
+    this.from = from
+    const i = Math.max(0, ok.indexOf(first))
+    this.queue = shuffle ? [ok[i], ...this.#mix(ok.filter((_, j) => j !== i), ok[i].artistId)] : ok
+    this.index = shuffle ? 0 : i
+    this.#load(true)
+  }
+  shuffled(list: Song[], from: From | null = null) { this.start(list, Math.floor(Math.random() * list.length), from, true) }
+  play() {
+    if (!this.song) return
+    if (!this.#a.getAttribute('src')) return this.#load(true, this.time)
+    this.#go()
+  }
+  pause() { this.#settle(); this.#a.pause() }
+  toggle() { this.playing ? this.pause() : this.play() }
+  jump(i: number) { if (i >= 0 && i < this.queue.length) { this.#report(); this.index = i; this.#load(true) } }
+  #ended() {
+    if (this.sleep === 'song') {
+      this.setSleep(null)
+      this.#report()
+      this.playing = false
+      if (this.index < this.queue.length - 1) this.index++
+      this.#load(false)
+      notes.say('The sleep timer stopped the music.')
+    } else if (this.repeat === 'one') this.jump(this.index)
+    else this.next(true)
+  }
+  next(end = false) {
+    if (this.index < this.queue.length - 1) this.jump(this.index + 1)
+    else if (this.repeat === 'all' && this.queue.length) this.jump(0)
+    else if (end) { this.#report(); this.playing = false; this.seek(0) }
+    else notes.say('This is the last song.')
+  }
+  prev() { if (this.time > 4000 || this.index === 0) this.seek(0); else this.jump(this.index - 1) }
+  seek(ms: number) {
+    this.#settle()
+    this.time = Math.min(Math.max(ms, 0), this.length)
+    if (this.#a.getAttribute('src')) { this.#a.currentTime = this.time / 1000; this.#last = this.time / 1000 }
+  }
+  setShuffle(on: boolean) {
+    const s = this.song
+    this.shuffle = on
+    if (!s) return
+    if (on) { this.queue = [s, ...this.#mix(this.queue.filter((x) => x !== s), s.artistId)]; this.index = 0 }
+    else { const l = this.#order.includes(s) ? this.#order : this.queue; this.queue = l; this.index = Math.max(0, l.indexOf(s)) }
+    this.save()
+  }
+
+  // ---------- Falling asleep
+  setSleep(v: number | 'song' | null) {
+    clearInterval(this.#sleeper)
+    this.sleep = typeof v === 'number' ? Math.ceil(v) : v
+    this.#sleepAt = typeof v === 'number' ? Date.now() + v * 60000 : 0
+    this.tune()
+    if (typeof v === 'number') this.#sleeper = window.setInterval(() => {
+      const left = this.#sleepAt - Date.now()
+      if (left > 0) { this.sleep = Math.ceil(left / 60000); if (left < 21000) this.tune(); return }
+      this.pause() // before the volume comes back
+      this.setSleep(null)
+      notes.say('The sleep timer stopped the music.')
+    }, 250)
+  }
+  longer(min: number) { if (this.#sleepAt) this.setSleep(Math.max(0, this.#sleepAt - Date.now()) / 60000 + min) }
+
+  // ---------- The queue
+  add(songs: Song[], next: boolean) {
+    const ok = songs.filter((s) => s.playable).map((s) => ({ ...s })) // a copy, so the same song can stand in the queue twice
+    if (!ok.length) return notes.say('None of these songs can be played right now.')
+    if (!this.song) return this.start(ok, 0, null, false)
+    const at = next ? this.index + 1 : this.queue.length
+    this.queue = [...this.queue.slice(0, at), ...ok, ...this.queue.slice(at)]
+    this.#order = [...this.#order, ...ok]
+    this.save()
+    notes.say(next ? (ok.length > 1 ? 'These play next' : 'Plays next') : 'Added to the queue')
+  }
+  remove(i: number) {
+    if (i === this.index) return
+    const s = this.queue[i]
+    this.queue = this.queue.filter((_, j) => j !== i)
+    this.#order = this.#order.filter((x) => x !== s)
+    if (i < this.index) this.index--
+    this.save()
+  }
+  move(i: number, to: number) {
+    if (to < 0 || to >= this.queue.length) return
+    const now = this.song, l = [...this.queue]
+    l.splice(to, 0, ...l.splice(i, 1))
+    this.queue = l
+    this.index = l.indexOf(now!)
+    this.save()
+  }
+  clearNext() {
+    const queue = this.queue, order = this.#order, rest = new Set(queue.slice(this.index + 1)), now = this.song
+    if (!rest.size) return
+    this.queue = queue.slice(0, this.index + 1)
+    this.#order = order.filter((s) => !rest.has(s))
+    this.save()
+    notes.say('Nothing plays after this song', { label: 'Undo', run: () => { if (this.song === now) { this.queue = queue; this.#order = order; this.save() } } })
+  }
+  save() {
+    this.#saved = Date.now()
+    if (!me.user) return
+    try {
+      const a = Math.max(0, this.index - 50)
+      localStorage.setItem('grooly.player.' + me.user.id, JSON.stringify({ queue: this.queue.slice(a, a + 500), index: this.index - a, time: this.time, volume: this.volume, shuffle: this.shuffle, repeat: this.repeat, from: this.from }))
+    } catch { /* storage can be full or switched off */ }
+  }
+  restore() {
+    prefs.load()
+    try {
+      const v = JSON.parse(localStorage.getItem('grooly.player.' + me.user!.id) ?? 'null')
+      if (!v?.queue?.length) return
+      this.queue = this.#order = v.queue
+      this.index = v.index
+      this.time = v.time ?? 0
+      this.shuffle = v.shuffle
+      this.repeat = v.repeat
+      this.from = v.from
+      this.setVolume(v.volume ?? 1)
+    } catch { /* start empty */ }
+  }
+  clear() { // when someone signs out
+    this.#report()
+    this.setSleep(null)
+    this.#settle()
+    for (const a of [this.#a, this.#b]) { a.pause(); a.removeAttribute('src') }
+    this.#ready = null
+    this.queue = this.#order = []
+    this.index = this.time = 0
+    this.playing = false
+    this.from = null
+  }
+}
+export const player = new Player()
+
+// ---------- Menus
+export const folderOf = (s: Song) => s.path.replace(/[\\/][^\\/]*$/, '')
+export const folderHref = (path: string) => '/library?tab=Folders&path=' + encodeURIComponent(path)
+
+export const songMenu = (s: Song, more: Choice[] = []): Choice[] => [
+  { icon: 'queue', label: 'Play next', run: () => player.add([s], true) },
+  { icon: 'plus', label: 'Add to the queue', run: () => player.add([s], false) },
+  ...(me.guest ? [] : [{ icon: 'save', label: 'Add to a playlist', run: () => (over.adding = [s.id]) } as Choice]),
+  { icon: 'disc', label: 'Go to the album', run: () => router.go('/album/' + s.albumId), line: true },
+  { icon: 'user', label: 'Go to the artist', run: () => router.go('/artist/' + s.artistId) },
+  ...(s.path ? [{ icon: 'folder', label: 'Open its folder', run: () => router.go(folderHref(folderOf(s))) } as Choice] : []),
+  ...more,
+]
+
+// Every song of an album, artist, folder or playlist.
+export type Kind = 'album' | 'artist' | 'folder' | 'playlist'
+export async function gather(kind: Kind, id: string): Promise<Song[]> {
+  if (kind === 'album') return (await get<{ songs: Song[] }>('/albums/' + id)).songs
+  if (kind === 'artist') return (await get<{ top: Song[] }>(`/artists/${id}?limit=5000`)).top
+  if (kind === 'folder') return (await get<{ songs: Song[] }>('/browse?deep=1&path=' + encodeURIComponent(id))).songs
+  return (await get<{ items: { song: Song | null }[] }>('/playlists/' + id)).items.flatMap((i) => i.song ?? [])
+}
+export const listMenu = (load: () => Promise<Song[]>, more: Choice[] = []): Choice[] => {
+  const then = (f: (l: Song[]) => void) => async () => { const l = await trying(load); if (l) f(l) }
+  return [
+    { icon: 'queue', label: 'Play next', run: then((l) => player.add(l, true)) },
+    { icon: 'plus', label: 'Add to the queue', run: then((l) => player.add(l, false)) },
+    ...(me.guest ? [] : [{ icon: 'save', label: 'Add all to a playlist', run: then((l) => (over.adding = l.map((s) => s.id))) } as Choice]),
+    ...more,
+  ]
+}
+export const sleepMenu = (): Choice[] => [
+  ...[15, 30, 45, 60].map((n) => ({ icon: 'moon', label: n === 60 ? 'Stop in 1 hour' : `Stop in ${n} minutes`, run: () => { player.setSleep(n); notes.say(`The music stops in ${n === 60 ? '1 hour' : n + ' minutes'}`) } }) as Choice),
+  { icon: 'moon', label: 'Stop when this song ends', on: player.sleep === 'song', run: () => { player.setSleep('song'); notes.say('The music stops when this song ends') } },
+  ...(typeof player.sleep === 'number' ? [{ icon: 'plus', label: '5 more minutes', line: true, run: () => player.longer(5) } as Choice] : []),
+  ...(player.sleep !== null ? [{ icon: 'x', label: 'Turn off', line: player.sleep === 'song', run: () => { player.setSleep(null); notes.say('Sleep timer off') } } as Choice] : []),
+]
+export const sleepText = () => (player.sleep === 'song' ? 'Stops after this song' : `Stops in ${player.sleep} min`)

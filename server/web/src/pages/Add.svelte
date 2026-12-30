@@ -1,0 +1,134 @@
+<script lang="ts">
+  import { day, del, get, many, post, type Request, type Song, type Want } from '../api'
+  import { me, notes, over, router, trying } from '../state.svelte'
+  import Cover from '../parts/Cover.svelte'
+  import Icon from '../parts/Icon.svelte'
+  import Mosaic from '../parts/Mosaic.svelte'
+  import Switch from '../parts/Switch.svelte'
+  import Tabs from '../parts/Tabs.svelte'
+  type Row = Want & { state: 'have' | 'choose' | 'need'; found: Song[] | null }
+  type Look = { name: string; source: string; link: string; many: boolean; songs: Row[]; notes: string[] }
+  type T = 'Link' | 'File' | 'List' | 'Mine'
+  let tab = $state<T>(new URLSearchParams(location.search).get('tab') === 'mine' ? 'Mine' : 'Link')
+  let link = $state(''), text = $state(''), look = $state<Look | null>(null), busy = $state(false), error = $state(''), playlist = $state(true), all = $state(false), mine = $state.raw<Request[] | null>(null)
+  // Shared from another app: /add?url=… or /add?text=…
+  const shared = new URLSearchParams(location.search)
+  const given = shared.get('url') || shared.get('text') || ''
+  if (given) { link = given; find(given) }
+
+  async function find(t: string) {
+    if (!t.trim()) return
+    busy = true
+    error = ''
+    look = null
+    all = false
+    try { const l = await post<Look>('/requests/look', { text: t }); look = l; playlist = l.many } catch (e) { error = (e as Error).message } finally { busy = false }
+  }
+  async function file(f?: File | null) {
+    if (!f) return
+    if (f.size > 3e6) { error = 'This file is too large to be a list of songs.'; return }
+    await find(await f.text())
+    if (look) look.name = f.name.replace(/\.[^.]+$/, '')
+  }
+  const count = (s: Row['state']) => look!.songs.filter((x) => x.state === s).length
+  function choose(r: Row, id: string) { r.song = id || '0'; r.state = id ? 'have' : 'need' }
+  const missing = $derived(look?.songs.filter((s) => s.state !== 'have').length ?? 0)
+  async function send() {
+    const l = look!
+    busy = true
+    const q = await trying(() => post<Request>('/requests', { name: l.name || 'My list', source: l.source, link: l.link, playlist, songs: l.songs.map(({ title, artist, ms, song }) => ({ title, artist, ms, song })) }))
+    busy = false
+    if (!q) return
+    me.refresh()
+    notes.say(q.state === 'ready' ? 'Your playlist is ready' : q.state === 'asked' ? 'Asked. The owner will look at it.' : 'Approved. Songs join when their files are here.')
+    look = null
+    link = text = ''
+    if (q.state === 'ready' && q.playlist !== '0') router.go('/playlist/' + q.playlist)
+    else { tab = 'Mine'; refresh() }
+  }
+  const refresh = () => get<Request[]>('/requests/mine').then((l) => (mine = l)).catch((e) => (error = e.message))
+  $effect(() => { if (tab === 'Mine') { refresh(); const t = setInterval(refresh, 15000); return () => clearInterval(t) } })
+  const steps = ['Asked', 'Approved', 'Adding', 'Ready']
+  const at = (r: Request) => (r.state === 'asked' ? 0 : r.state === 'ready' ? 3 : 2)
+  let over_ = $state(false)
+</script>
+
+{#snippet hole(s: number)}<span style="width:{s}px;height:{s}px;border-radius:6px;border:1px dashed rgba(255,255,255,.4);flex:none"></span>{/snippet}
+
+{#snippet result()}
+  {#if busy && !look}<p class="empty" role="status">Reading…</p>{/if}
+  {#if error}<p class="err" role="alert">{error}</p>{/if}
+  {#if look}
+    {#each look.notes as n}<p class="panel" style="line-height:24px">{n}</p>{/each}
+    {#if look.songs.length}{@const l = look}
+      <section class="two res">
+        <div style="display:flex;flex-direction:column;gap:22px;min-width:0">
+          <label><span class="small soft">{l.source} · {many(l.songs.length, 'song')}</span><input class="name" aria-label="Name" maxlength="100" bind:value={l.name}></label>
+          <div><p style="font-size:20px;line-height:28px;font-weight:700;margin-bottom:12px">{count('have') === l.songs.length ? 'Everything is already here' : `${count('have')} of ${l.songs.length} already here`}</p>
+            <div class="split" aria-hidden="true">{#if count('have')}<span style="flex:{count('have')};background:#fff"></span>{/if}{#if count('choose')}<span style="flex:{count('choose')};background:#8c8c8c"></span>{/if}{#if count('need')}<span style="flex:{count('need')};border:1px dashed #9a9a9a"></span>{/if}</div>
+            {#if count('choose')}<p class="soft" style="margin-top:12px">{many(count('choose'), 'song')} to check: choose the right one in the list.</p>{/if}</div>
+          <Switch title="Make it a playlist" sub={missing ? 'Songs that are here play at once. The others join when they are ready.' : 'It appears in your library.'} on={playlist} set={(v) => (playlist = v)} />
+          <div><button type="button" class="p solid" disabled={busy || (!missing && !playlist)} onclick={send}><Icon name="plus" size={22} />{missing ? `Ask for ${many(missing, 'song')}` : 'Make the playlist'}</button></div>
+        </div>
+        <div class="sec" style="gap:8px"><h2>Songs</h2><ol class="list">
+          {#each all ? l.songs : l.songs.slice(0, 12) as r}{@const hit = r.found?.find((s) => s.id === r.song)}
+            <li class="r wrapr">{#if hit}<Cover id={hit.albumId} />{:else}{@render hole(48)}{/if}
+              <span style="flex:1;min-width:120px"><span class="cut" style="display:block;font-size:15px;line-height:21px;font-weight:500">{r.title}</span><span class="cut small soft" style="display:block">{r.artist || 'Artist not known'}</span></span>
+              {#if r.found?.length && (r.state !== 'have' || r.found.length > 1)}<label><span class="hid">Which song is {r.title}?</span><select class="in" style="height:44px;max-width:260px" value={r.song === '0' ? '' : r.song} onchange={(e) => choose(r, e.currentTarget.value)}><option value="">{r.state === 'choose' ? 'Which one?' : 'None of these'}</option>{#each r.found ?? [] as f}<option value={f.id}>{f.title} · {f.artist} · {f.album}</option>{/each}</select></label>
+              {:else}<span class="tag"><Icon name={r.state === 'have' ? 'check' : 'file'} size={20} />{r.state === 'have' ? 'In your library' : 'Needs a file'}</span>{/if}</li>{/each}
+        </ol>{#if l.songs.length > 12 && !all}<button type="button" class="f" style="align-self:flex-start" onclick={() => (all = true)}>Show all {l.songs.length}</button>{/if}</div>
+      </section>
+    {/if}
+  {/if}
+{/snippet}
+
+<header class="head" style="flex-wrap:wrap"><div><h1>Add music</h1><p style="color:#d0d0d0">Paste a link. Grooly finds the songs you have and asks for the rest.</p></div><Tabs label="Add music" tabs={[['Link', 'Link'], ['File', 'File'], ['List', 'Paste a list'], ['Mine', 'My requests']]} bind:value={tab} pick={() => { look = null; error = '' }} /></header>
+{#if me.guest}<p class="empty">Guests cannot ask for music.</p>
+{:else if tab === 'Link'}
+  <form class="sec" style="gap:10px" onsubmit={(e) => { e.preventDefault(); find(link) }}>
+    <div class="find"><Icon name="link" size={28} /><label for="lnk" class="hid">Link to a song or playlist</label><input id="lnk" placeholder="Paste a link here" autocomplete="off" bind:value={link} onpaste={(e) => { const t = e.clipboardData?.getData('text') ?? ''; if (!link && t.includes('://')) { e.preventDefault(); link = t.trim().replace(/\s+/g, ' '); find(link) } }}>{#if link}<button type="button" class="i" style="width:44px;height:44px" aria-label="Clear" onclick={() => { link = ''; look = null; error = '' }}><Icon name="x" /></button>{/if}<button class="p solid" disabled={busy || !link.trim()}>Find</button></div>
+    <p class="small soft">Works with YouTube, YouTube Music and Spotify. Paste several links to ask for them together.</p>
+  </form>
+  {@render result()}
+{:else if tab === 'File'}
+  <label class="drop" class:over={over_} ondragover={(e) => { e.preventDefault(); over_ = true }} ondragleave={() => (over_ = false)} ondrop={(e) => { e.preventDefault(); over_ = false; file(e.dataTransfer?.files[0]) }}><Icon name="file" size={30} /><span style="flex:1;min-width:200px"><span style="display:block;font-size:17px;line-height:24px;font-weight:500">Drop a playlist file here, or choose one</span><span class="small soft">CSV, M3U, or text with one song on each line</span></span><span class="p" aria-hidden="true">Choose a file</span><input class="hid" type="file" accept=".csv,.m3u,.m3u8,.txt,text/*" onchange={(e) => file(e.currentTarget.files?.[0])}></label>
+  {@render result()}
+{:else if tab === 'List'}
+  <form class="sec" onsubmit={(e) => { e.preventDefault(); find(text) }}><label for="txt" style="font-weight:500">One song on each line</label><textarea id="txt" class="in" placeholder="Artist - Song" bind:value={text}></textarea><div><button class="p solid" disabled={busy || !text.trim()}><Icon name="search" size={22} />Find these songs</button></div></form>
+  {@render result()}
+{:else}
+  {#if error}<p class="err" role="alert">{error}</p>{/if}
+  {#if mine && !mine.length}<p class="empty">You have not asked for anything yet.</p>{/if}
+  <ol class="cards">{#each mine ?? [] as r (r.id)}
+    <li class="panel"><Mosaic covers={r.covers} size={96} /><div style="flex:1;min-width:220px;display:flex;flex-direction:column;gap:10px"><div><h2 style="font-size:20px;line-height:27px">{r.name}</h2><p class="small soft">{r.source} · {many(r.total, 'song')} · {day(r.created)}</p></div>
+      {#if r.state === 'declined'}<p>Not approved.{r.reason ? ` “${r.reason}”` : ''}</p>{:else}
+        <ol class="steps" aria-label="Progress">{#each steps as s, i}<li class:dim={i > at(r)} aria-current={i === at(r) ? 'step' : undefined}>{#if i < at(r) || at(r) === 3}<Icon name="check" size={18} />{:else}<span class="dot" class:now={i === at(r)}></span>{/if}{s}</li>{/each}</ol>
+        <p style="color:#e2e2e2">{r.state === 'asked' ? 'Waiting for the owner.' : r.state === 'ready' ? 'Everything is in your library.' : `${r.here} of ${r.total} ready. ${many(r.missing.length, 'song waits', 'songs wait')} for a file${me.owner ? '. You can add it on the server page' : ' from the owner'}.`}</p>{/if}</div>
+      {#if r.playlist !== '0' && r.here}<a class="p" href="/playlist/{r.playlist}"><Icon name="play" size={22} />Open</a>{/if}
+      {#if r.state === 'asked'}<button type="button" class="f" onclick={() => (over.ask = { title: 'Cancel this request?', text: 'The playlist stays, if you made one.', button: 'Cancel the request', run: async () => { await del('/requests/' + r.id); refresh() } })}>Cancel</button>{/if}</li>{/each}</ol>
+{/if}
+
+<style>
+  .find { display: flex; align-items: center; gap: 14px; min-height: 72px; border-radius: 20px; background: #1d1d1d; border: 1px solid rgba(255,255,255,.2); padding: 0 12px 0 22px }
+  .find:focus-within { border-color: #fff }
+  .find input { flex: 1; min-width: 0; height: 70px; border: 0; background: none; color: #fff; font: 500 18px Roboto, system-ui, sans-serif; outline: 0 }
+  .find .p { padding: 0 20px }
+  .res { grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: 56px }
+  .name { display: block; width: 100%; border: 0; border-bottom: 1px solid rgba(255,255,255,.3); background: none; color: #fff; font: 900 30px/40px Roboto, system-ui, sans-serif; padding: 2px 0 }
+  .split { display: flex; gap: 2px; height: 14px; border-radius: 7px; overflow: hidden }
+  .tag { display: flex; align-items: center; gap: 8px; font-size: 14px; color: #ddd; flex: none }
+  .wrapr { flex-wrap: wrap }
+  textarea { height: 200px; padding: 14px 16px; line-height: 24px; resize: vertical }
+  .drop { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; border-radius: 18px; border: 1px dashed rgba(255,255,255,.42); padding: 22px 24px; cursor: pointer }
+  .drop { position: relative }
+  .drop:focus-within { outline: 2px solid #fff; outline-offset: 3px }
+  .over { background: rgba(255,255,255,.1) }
+  .cards { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px }
+  .cards > li { display: flex; gap: 20px; align-items: center; flex-wrap: wrap }
+  .steps { list-style: none; margin: 0; padding: 0; display: flex; gap: 8px 22px; flex-wrap: wrap }
+  .steps li { display: flex; align-items: center; gap: 8px; font-size: 14px }
+  .dim { color: #a8a8a8 }
+  .dot { width: 10px; height: 10px; margin: 0 4px; border-radius: 50%; border: 1.5px solid #a8a8a8 }
+  .now { background: #fff; border-color: #fff }
+  @media (max-width: 1180px) { .res { grid-template-columns: minmax(0, 1fr); gap: 36px } }
+</style>
