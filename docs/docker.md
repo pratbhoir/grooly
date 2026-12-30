@@ -34,7 +34,8 @@ All of these go in `.env`, and all but `MUSIC` can be left out. Run `docker comp
 | Setting | At first | Meaning |
 |---|---|---|
 | `MUSIC` | | The folder with your music |
-| `PORT` | `1971` | The port to open in the browser |
+| `PORT` | `1971` | The port to open in the browser, on either kind of network |
+| `COMPOSE_FILE` | `compose.yaml` | `compose.yaml:compose.host.yaml` uses the computer's own network, see [Speakers and TVs](#speakers-and-tvs) |
 | `TZ` | `Etc/UTC` | Your time zone, such as `Asia/Kolkata`, for the times in the log |
 | `PUID`, `PGID` | `1000` | The user Grooly runs as. It must be allowed to read your music. `id -u` and `id -g` show yours |
 | `DATA` | a Docker volume | Where accounts, playlists and history are kept. A folder, such as `./data`, must belong to that user |
@@ -57,12 +58,62 @@ Keep `DATA` on a drive inside the computer. The database can break on a network 
 
 ## Speakers and TVs
 
-Casting works in Docker, but the search for speakers usually does not cross Docker's own network. Either:
+Casting works either way. What differs is whether Grooly can **search** for speakers: the search does not cross
+Docker's own network.
 
-- add each speaker by its address: the cast button, then Add by address (give the speaker a fixed address in your router), or
-- on Linux, run Grooly on the computer's network: replace the `ports:` part of `compose.yaml` with `network_mode: host`.
+**Keep the usual network** and add each speaker by its address: the cast button, then Add by address. Give the speaker
+a fixed address in your router, so that it stays the same.
 
-The speaker fetches the songs from Grooly, so open Grooly by the computer's network address, or set `GROOLY_URL`.
+**Or use the computer's network** (Linux only), and speakers are found by themselves:
+
+1. Put [`compose.host.yaml`](../compose.host.yaml) beside `compose.yaml`.
+2. Add this to `.env`, with `PORT` only if you want another port than 1971:
+
+       COMPOSE_FILE=compose.yaml:compose.host.yaml
+       PORT=8080
+
+3. Run `docker compose up -d`. Grooly is now at `http://` your computer's address `:8080`.
+
+To go back, remove the `COMPOSE_FILE` line and run it again. Your data stays.
+
+On the computer's network:
+
+- Pick a port from 1024 up that nothing else uses. If it is taken, `docker compose logs` says so.
+- A firewall on the computer now applies to Grooly. Open the port for your home network. If speakers are still not
+  found, the firewall may be dropping their answers; adding them by address works then.
+- If Docker says it does not know `!reset`, update Docker Compose.
+- Docker Desktop on Windows or Mac is not the computer's network in the same way, so keep the usual network there
+  and add speakers by address.
+
+**CasaOS, Portainer and others that take one file:** remove `ports:` and `networks:` from the service, and add:
+
+```yaml
+    network_mode: host
+    environment:
+      GROOLY_ADDR: ":8080" # the port you want
+```
+
+### Who may use the speakers
+
+The speakers are in your home, so not everyone who can sign in may use them from the web player:
+
+| | On your home network | From outside |
+|---|---|---|
+| Owner | yes | yes |
+| Member, child | yes | only if you allow it: This server, Server, Speakers and TVs |
+| Guest | no | no |
+
+Somebody who leaves the home network while casting is cut off, and the speaker falls silent. This has nothing to do with
+the phone app, which plays on the speakers near the phone.
+
+Grooly takes an address such as `192.168.…` or `10.…` to be at home, and follows what a reverse proxy or tunnel says
+about its visitor (`X-Forwarded-For`, `X-Real-IP`, `Forwarded`, Cloudflare's header). A proxy or tunnel that says
+nothing makes everyone look at home, so have it send one of these. Docker Desktop and rootless Docker can hide the
+visitor's address in the same way, and so can a published port reached over IPv6 when Docker's network has no IPv6
+(host networking avoids that). A VPN such as Tailscale counts as outside.
+
+Either way the speaker fetches the songs from Grooly, so open Grooly by the computer's network address, or set
+`GROOLY_URL`, with the port: `http://192.168.1.20:8080`.
 
 ## Versions
 

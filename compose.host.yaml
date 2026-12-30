@@ -1,0 +1,14 @@
+# Runs Grooly directly on the computer's network, so that it finds Google Cast speakers and TVs
+# by itself. For Linux only. Keep it beside compose.yaml, add this line to .env:
+#
+#   COMPOSE_FILE=compose.yaml:compose.host.yaml
+#
+# and run "docker compose up -d" again. PORT in .env still chooses the port: 1971 if you say nothing.
+services:
+  grooly:
+    network_mode: host
+    # There is nothing to forward now, and Docker refuses both together.
+    ports: !reset []
+    environment:
+      # Grooly itself must listen on the port you want.
+      GROOLY_ADDR: ":${PORT:-1971}"

@@ -168,18 +168,19 @@ func (s *Server) running(owner route) {
 		return m{"version": Version, "totals": t, "scan": s.scan.state(), "autoApprove": s.db.Setting("autoApprove") == "1",
 			"onlineLyrics": s.db.Setting("onlineLyrics") == "1", "onlineCovers": s.db.Setting("onlineCovers") == "1", "covers": s.find.state(),
 			"onlineFaces": s.db.Setting("onlineFaces") == "1", "faces": s.faces.state(), "volume": s.volume.state(), "copies": s.copies.state(),
-			"googleKey": s.db.Setting("googleKey") != ""}, err
+			"speakersAway": s.db.Setting("speakersAway") == "1", "googleKey": s.db.Setting("googleKey") != ""}, err
 	})
 	owner("PUT /api/v1/server", func(a *ask) (any, error) {
 		var b struct {
 			AutoApprove, OnlineLyrics, OnlineCovers, OnlineFaces, Measure *bool
+			SpeakersAway                                                  *bool
 			GoogleKey                                                     *string
 			Copies                                                        *copyChoice
 		}
 		if err := a.body(&b); err != nil {
 			return nil, err
 		}
-		for k, v := range map[string]*bool{"autoApprove": b.AutoApprove, "onlineLyrics": b.OnlineLyrics, "onlineCovers": b.OnlineCovers, "onlineFaces": b.OnlineFaces, "measure": b.Measure} {
+		for k, v := range map[string]*bool{"autoApprove": b.AutoApprove, "onlineLyrics": b.OnlineLyrics, "onlineCovers": b.OnlineCovers, "onlineFaces": b.OnlineFaces, "measure": b.Measure, "speakersAway": b.SpeakersAway} {
 			if v != nil {
 				if err := s.db.Set(k, map[bool]string{true: "1", false: "0"}[*v]); err != nil {
 					return nil, err

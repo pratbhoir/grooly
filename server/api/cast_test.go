@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -252,6 +253,131 @@ func TestCastingBeforeTheSpeakerAnswers(t *testing.T) {
 	if s.Ended == nil || s.Ended.Key != "2" || s.Ended.Ms != 7000 || !strings.Contains(s.Ended.Message, "did not answer") {
 		t.Fatalf("%+v", s.Ended)
 	}
+}
+
+// The speakers are in the owner's home.
+func TestWhoMayUseTheSpeakers(t *testing.T) {
+	r := newRig(t)
+	r.s.casting.loopback = true
+	o := r.signin("Owner", "owner", "")
+	mem, kid, guest := r.signin("Mem", "member", o), r.signin("Kid", "child", o), r.signin("Guest", "guest", o)
+	tone.Write(t, filepath.Join(r.music, "a.mp3"), 1, "Alpha", "X", "Y")
+	r.get(o, "POST", "/api/v1/folders", m{"path": r.music}, nil)
+	r.settle()
+	sp := casttest.New(t)
+	var added struct{ ID string }
+	r.get(o, "POST", "/api/v1/speakers", m{"address": sp.Addr, "name": "Kitchen"}, &added)
+	ask := m{"speaker": added.ID, "origin": r.u, "queue": []m{{"key": "1", "song": itoa(r.songs(o)["Alpha"].ID)}}, "key": "1", "play": true}
+	ask["queue"].([]m)[0]["song"] = strings.Trim(ask["queue"].([]m)[0]["song"].(string), `"`)
+	outside := []string{"X-Forwarded-For", "203.0.113.9"}
+
+	status := func(token, method, path string, body any, head ...string) (int, string) {
+		t.Helper()
+		c, b, _ := r.do(token, method, "/api/v1"+path, body, head...)
+		return c, string(b)
+	}
+	type list struct {
+		Speakers      []struct{ Name string }
+		Away, Allowed bool
+	}
+	speakers := func(token string, head ...string) (l list) {
+		t.Helper()
+		c, b := status(token, "GET", "/speakers", nil, head...)
+		if c != 200 || json.Unmarshal([]byte(b), &l) != nil {
+			t.Fatal(c, b)
+		}
+		return l
+	}
+	playing := func(token string) {
+		t.Helper()
+		r.get(token, "POST", "/api/v1/cast", ask, nil)
+		eventually(t, "playing", func() bool { s, _, _, app := sp.Now(); return app && s == "PLAYING" })
+	}
+	silenced := func(token, why string, c int, body string) {
+		t.Helper()
+		var s casts
+		if c != 200 || json.Unmarshal([]byte(body), &s) != nil || s.State != "off" || s.Ended == nil || !strings.Contains(s.Ended.Message, why) {
+			t.Fatal(c, body)
+		}
+		eventually(t, "silent", func() bool { _, _, _, app := sp.Now(); return !app })
+	}
+
+	// Guests, wherever they are.
+	for _, head := range [][]string{nil, outside} {
+		if c, b := status(guest, "GET", "/speakers", nil, head...); c != 403 || !strings.Contains(b, "Guests") {
+			t.Error("a guest sees the speakers", c, b)
+		}
+		if c, _ := status(guest, "POST", "/cast", ask, head...); c != 403 {
+			t.Error("a guest can cast", c)
+		}
+	}
+	// Members and children, only at home.
+	for _, who := range []string{mem, kid} {
+		if l := speakers(who); !l.Allowed || l.Away || len(l.Speakers) != 1 {
+			t.Errorf("at home: %+v", l)
+		}
+		if l := speakers(who, outside...); l.Allowed || !l.Away || len(l.Speakers) != 0 {
+			t.Errorf("outside: %+v", l)
+		}
+		if c, b := status(who, "POST", "/cast", ask, outside...); c != 403 || !strings.Contains(b, "home network") {
+			t.Error("cast from outside", c, b)
+		}
+	}
+	// The owner from anywhere, and is told that these are not the speakers nearby.
+	if l := speakers(o, outside...); !l.Allowed || !l.Away || len(l.Speakers) != 1 {
+		t.Errorf("the owner outside: %+v", l)
+	}
+	if c, b := status(o, "POST", "/cast", ask, outside...); c != 200 {
+		t.Fatal(c, b)
+	}
+	eventually(t, "the owner plays", func() bool { _, _, _, app := sp.Now(); return app })
+	r.get(o, "DELETE", "/api/v1/cast", nil, nil)
+
+	// Leaving home ends it, whether the next thing the page does is to look or to press something.
+	playing(kid)
+	c, b := status(kid, "GET", "/cast", nil, outside...)
+	silenced(kid, "home network", c, b)
+	playing(mem)
+	c, b = status(mem, "POST", "/cast/do", m{"action": "volume", "volume": 1}, outside...)
+	silenced(mem, "home network", c, b)
+	if _, _, v, _ := sp.Now(); v == 1 {
+		t.Error("the volume was changed from outside")
+	}
+	// Stopping is always possible.
+	playing(mem)
+	if c, _ := status(mem, "DELETE", "/cast", nil, outside...); c != 200 {
+		t.Error("could not stop from outside", c)
+	}
+	eventually(t, "stopped", func() bool { _, _, _, app := sp.Now(); return !app })
+
+	// The owner can allow it, and can take that back while somebody is playing.
+	if c, _ := status(mem, "PUT", "/server", m{"speakersAway": true}); c != 403 {
+		t.Error("a member changed the rule", c)
+	}
+	r.get(o, "PUT", "/api/v1/server", m{"speakersAway": true}, nil)
+	if l := speakers(mem, outside...); !l.Allowed || !l.Away || len(l.Speakers) != 1 {
+		t.Errorf("allowed outside: %+v", l)
+	}
+	if c, _ := status(guest, "GET", "/speakers", nil); c != 403 {
+		t.Error("the switch let a guest in", c)
+	}
+	if c, b := status(mem, "POST", "/cast", ask, outside...); c != 200 {
+		t.Fatal(c, b)
+	}
+	eventually(t, "playing from outside", func() bool { _, _, _, app := sp.Now(); return app })
+	r.get(o, "PUT", "/api/v1/server", m{"speakersAway": false}, nil)
+	eventually(t, "silenced by the owner", func() bool { _, _, _, app := sp.Now(); return !app })
+
+	// Somebody who is made a guest is cut off too.
+	playing(mem)
+	var people []struct{ ID, Name string }
+	r.get(o, "GET", "/api/v1/users", nil, &people)
+	for _, p := range people {
+		if p.Name == "Mem" {
+			r.get(o, "PUT", "/api/v1/users/"+p.ID, m{"role": "guest", "closed": []string{}}, nil)
+		}
+	}
+	eventually(t, "silenced as a guest", func() bool { _, _, _, app := sp.Now(); return !app })
 }
 
 func TestReachBack(t *testing.T) {

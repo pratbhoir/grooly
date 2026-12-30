@@ -36,6 +36,9 @@ the speaker and keeps the queue, so the page is only a remote control: it works 
 - A speaker that is not found by itself can be added by its IP address (owner only). This is the usual case in Docker.
 - A speaker fetches songs from addresses nobody can guess, without signing in. They stop working when casting stops.
 - With HTTPS, the certificate must be one the speaker trusts. A self-made one does not work.
+- Guests cannot use the speakers. Members and children can only from the home network, unless the owner allows more
+  (This server, Server). Behind a proxy, it must say whom it speaks for, with `X-Forwarded-For` or the like. See
+  [who may use the speakers](../docs/docker.md#who-may-use-the-speakers).
 
 ## ffmpeg
 

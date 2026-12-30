@@ -4,6 +4,8 @@
 #
 # then run:  docker compose up -d
 # and open:  http://localhost:1971   (the setup code is in:  docker compose logs)
+#
+# For another port add PORT=8080 to .env. To let Grooly find speakers and TVs, see compose.host.yaml.
 
 name: grooly
 

@@ -5,7 +5,8 @@
   import { me, over, player, trying } from '../state.svelte'
   import Icon from './Icon.svelte'
 
-  type Found = { speakers: Speaker[]; looking: boolean; container: boolean }
+  // away: this page is used from outside the home network. allowed: the speakers may be used all the same.
+  type Found = { speakers: Speaker[]; looking: boolean; container: boolean; away: boolean; allowed: boolean }
   let found = $state.raw<Found | null>(null), looking = $state(true), problem = $state('')
   let adding = $state(false), address = $state(''), name = $state(''), busy = $state(false), error = $state('')
   const cast = $derived(player.cast)
@@ -21,6 +22,9 @@
     else looking = false
   }
   $effect(() => { open = true; look(); return () => { open = false; clearTimeout(timer) } })
+  // When casting ends, the list may have changed: the server ends it for someone who has left home.
+  let was = false
+  $effect(() => { const on = cast.on; if (was && !on) look(1); was = on })
 
   const shown = (el: HTMLDialogElement) => { el.showModal() }
   const close = () => (over.cast = false)
@@ -53,6 +57,8 @@
       <p class="soft note">Play a song first, then choose a speaker.</p>
     {/if}
 
+    {#if found?.away && found.allowed}<p class="away" role="note">You are away from home. These speakers are where your Grooly server is, not near you.</p>{/if}
+
     <ul>
       <li><button type="button" class="pick" aria-current={!cast.on} onclick={() => (cast.on ? player.stopCasting() : close())}><Icon name="web" size={24} /><span class="words"><span>This browser</span></span>{#if !cast.on}<Icon name="check" size={20} />{/if}</button></li>
       {#each others as s (s.id)}
@@ -62,6 +68,12 @@
 
     {#if problem}<p class="err" role="alert">{problem}</p>{/if}
     {#if looking}<p class="small soft note" role="status"><i class="spin" aria-hidden="true"></i>Looking for speakers…</p>
+    {:else if found && !found.allowed}
+      <div class="away" role="note">
+        <p>You are not on the home network, so the speakers there are not shown. The owner can allow it under This server.</p>
+        <p class="soft">If you are at home, open Grooly by its home address, such as http://192.168.1.20:1971. To play on speakers near you, use the Grooly phone app.</p>
+      </div>
+      <div class="row"><button type="button" class="p" onclick={() => look()}>Try again</button></div>
     {:else}
       {#if found && !found.speakers.length}
         <p class="soft note">No speakers found. Google Cast speakers and TVs show up here when they are on the same network as the Grooly server. Bluetooth speakers are paired in your computer's settings instead.</p>
@@ -102,6 +114,8 @@
   .pick:disabled { cursor: default; opacity: .5 }
   .pick[aria-current=true] { background: rgba(255,255,255,.1) }
   .note { line-height: 22px; display: flex; gap: 10px; align-items: center }
+  .away { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 12px 14px; border-radius: 12px; border: 1px solid rgba(255,255,255,.16); font-size: 14px; line-height: 20px }
+  .away p { margin: 0 }
   .spin { width: 16px; height: 16px; border-radius: 50%; border: 2px solid rgba(255,255,255,.25); border-top-color: #fff; animation: spin .8s linear infinite; flex: none }
   @keyframes spin { to { rotate: 360deg } }
   form { display: flex; flex-direction: column; gap: 12px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,.12) }

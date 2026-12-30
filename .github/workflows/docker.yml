@@ -12,9 +12,9 @@ on:
   push:
     branches: ["**"]
     tags: ["v*.*.*"]
-    paths: ["server/**", "docker/**", "compose.yaml", ".github/workflows/docker.yml"]
+    paths: ["server/**", "docker/**", "compose*.yaml", ".github/workflows/docker.yml"]
   pull_request:
-    paths: ["server/**", "docker/**", "compose.yaml", ".github/workflows/docker.yml"]
+    paths: ["server/**", "docker/**", "compose*.yaml", ".github/workflows/docker.yml"]
   workflow_dispatch:
 
 concurrency:

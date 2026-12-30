@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Tries a Grooly image the way a new user would: with compose.yaml, from the first start to a song.
+# Tries a Grooly image the way a new user would: with compose.yaml, from the first start to a song,
+# and then on the computer's own network, on another port, with compose.host.yaml.
 #   docker/test.sh IMAGE
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -82,4 +83,16 @@ healthy
 [ "$(call "$at/songs?limit=5" | jq -r '.[0].id')" = "$song" ] || fail "the library was lost"
 docker exec grooly grooly -reset-password Test | grep -q 'New password for Test' || fail "no new password"
 ok "stops cleanly, and a new container keeps accounts and library"
+
+# As the documentation says to: both files beside a .env that names them.
+mkdir "$work/host" && cp compose.yaml compose.host.yaml "$work/host/"
+echo "COMPOSE_FILE=compose.yaml:compose.host.yaml" > "$work/host/.env"
+there=$((PORT + 1))
+(cd "$work/host" && PORT=$there docker compose up -d --force-recreate)
+healthy
+[ "$(docker inspect -f '{{.HostConfig.NetworkMode}}' grooly)" = host ] || fail "it is not on the computer's network"
+at=http://127.0.0.1:$there/api/v1
+[ "$(call "$at/songs?limit=5" | jq -r '.[0].id')" = "$song" ] || fail "it does not answer on the chosen port, or lost the library"
+call "$at/speakers" | jq -e '.speakers | type == "array"' >/dev/null || fail "no list of speakers"
+ok "runs on the computer's network, on the port that was chosen"
 echo "All good. $(docker image inspect -f '{{.Size}}' "$image" | awk '{printf "Image size: %.0f MB", $1 / 1e6}')"

@@ -581,7 +581,7 @@ class Player {
       this.repeat = v.repeat
       this.from = v.from
       this.setVolume(v.volume ?? 1)
-    } catch { /* start empty */ } finally { this.cast.adopt() }
+    } catch { /* start empty */ } finally { if (!me.guest) this.cast.adopt() }
   }
   clear() { // when someone signs out
     this.cast.forget()

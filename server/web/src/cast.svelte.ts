@@ -76,6 +76,7 @@ export class Caster {
   async adopt() {
     const n = this.#issued
     const v = await get<Remote>('/cast?queue=1').catch(() => null)
+    if (v?.ended) this.#hooks.say(v.ended.message) // it stopped while this page was closed
     if (!v || n !== this.#issued || v.state === 'off' || !v.queue?.length) return
     this.#noted = v.noted
     this.#hooks.adopt(v)

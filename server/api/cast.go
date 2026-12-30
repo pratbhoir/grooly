@@ -23,6 +23,9 @@ import (
 
 // Casting: the server holds the line to the speaker, and the web player is its remote control.
 // It also holds the queue, so the music goes on when the page is closed or the phone sleeps.
+//
+// The speakers stand where the server does, so not everyone who can sign in may use them:
+// guests never, members and children from the home network unless the owner says otherwise.
 
 const (
 	longestQueue = 1000
@@ -65,6 +68,7 @@ type session struct {
 	device  string
 	speaker cast.Speaker
 	base    string // where the speaker finds this server
+	away    bool   // last used from outside the home network. Guarded by mu
 
 	mu       sync.Mutex
 	deck     *cast.Deck // nil while connecting
@@ -95,6 +99,37 @@ type session struct {
 
 func newCasting(s *Server) *casting {
 	return &casting{s: s, sessions: map[string]*session{}, last: map[string]farewell{}, links: map[string]link{}}
+}
+
+// ---------- Who may
+
+// refusal says why somebody may not use the speakers, or nothing when they may.
+func (c *casting) refusal(role string, away bool) string {
+	switch {
+	case role == "guest":
+		return "Guests cannot use the speakers at home."
+	case away && role != "owner" && c.s.db.Setting("speakersAway") != "1":
+		return "The speakers are at home, and you are not on the home network."
+	}
+	return ""
+}
+
+// mine is the session this request may still steer. Where the person has left home, or
+// may no longer use the speakers, the speaker falls silent, as it does for the phone app.
+func (c *casting) mine(a *ask) *session {
+	x := c.get(a.token)
+	if x == nil {
+		return nil
+	}
+	away := !atHome(a.Request)
+	if why := c.refusal(a.user.Role, away); why != "" {
+		x.end("Casting stopped. "+why, true)
+		return nil
+	}
+	x.mu.Lock()
+	x.away = away
+	x.mu.Unlock()
+	return x
 }
 
 // ---------- Which speakers there are
@@ -242,7 +277,7 @@ func (c *casting) get(token string) *session {
 
 func (c *casting) start(a *ask, to cast.Speaker, base string) *session {
 	x := &session{s: c.s, token: a.token, user: a.user, device: a.dev, speaker: to, base: base, repeat: "off",
-		quit: make(chan struct{}), seen: time.Now(), moved: time.Now()}
+		away: !atHome(a.Request), quit: make(chan struct{}), seen: time.Now(), moved: time.Now()}
 	// This browser lets go of its old speaker, and whoever else had this one loses it.
 	c.mu.Lock()
 	var out []*session
@@ -321,13 +356,20 @@ func (x *session) watch() {
 			x.failed = 0
 		}
 		idle := time.Since(x.moved) > quietFor && time.Since(x.seen) > quietFor
+		away := x.away
 		x.mu.Unlock()
-		if !idle && n%5 == 0 {
-			_, _, err := x.s.db.Who(x.token)
-			idle = err != nil
+		why := ""
+		if !idle && n%2 == 0 { // signed out, made a guest, or the owner changed their mind
+			u, _, err := x.s.db.Who(x.token)
+			if idle = err != nil; !idle {
+				why = x.s.casting.refusal(u.Role, away)
+			}
 		}
-		if idle {
-			x.end("", true)
+		if why != "" {
+			why = "Casting stopped. " + why
+		}
+		if idle || why != "" {
+			x.end(why, true)
 			return
 		}
 	}
@@ -747,6 +789,13 @@ func (x *session) do(b castAsk) error {
 func (s *Server) speaking(user, owner route, mux *http.ServeMux) {
 	c := s.casting
 	user("GET /api/v1/speakers", func(a *ask) (any, error) {
+		away := !atHome(a.Request)
+		if why := c.refusal(a.user.Role, away); why != "" {
+			if a.user.Role == "guest" {
+				return nil, bad(403, why)
+			}
+			return m{"speakers": []m{}, "looking": false, "container": false, "away": true, "allowed": false}, nil
+		}
 		done := c.look()
 		select { // a short wait finds most; the page asks again while the search goes on
 		case <-done:
@@ -769,7 +818,7 @@ func (s *Server) speaking(user, owner route, mux *http.ServeMux) {
 		for _, x := range c.speakers() {
 			l = append(l, m{"id": x.ID, "name": x.Name, "model": x.Model, "kind": x.Kind, "added": added[x.ID], "by": busy[x.ID]})
 		}
-		return m{"speakers": l, "looking": looking, "container": os.Getenv("GROOLY_CONTAINER") != ""}, nil
+		return m{"speakers": l, "looking": looking, "container": os.Getenv("GROOLY_CONTAINER") != "", "away": away, "allowed": true}, nil
 	})
 	owner("POST /api/v1/speakers", func(a *ask) (any, error) {
 		var b struct{ Address, Name string }
@@ -782,11 +831,17 @@ func (s *Server) speaking(user, owner route, mux *http.ServeMux) {
 		return m{}, c.keep(slices.DeleteFunc(c.added(), func(x cast.Speaker) bool { return x.ID == a.PathValue("id") }))
 	})
 
-	user("GET /api/v1/cast", func(a *ask) (any, error) { return c.state(a, a.q("queue") == "1"), nil })
+	user("GET /api/v1/cast", func(a *ask) (any, error) {
+		c.mine(a)
+		return c.state(a, a.q("queue") == "1"), nil
+	})
 	user("POST /api/v1/cast", func(a *ask) (any, error) {
 		var b castAsk
 		if err := a.body(&b); err != nil {
 			return nil, err
+		}
+		if why := c.refusal(a.user.Role, !atHome(a.Request)); why != "" {
+			return nil, bad(403, why)
 		}
 		l := c.speakers()
 		i := slices.IndexFunc(l, func(x cast.Speaker) bool { return x.ID == b.Speaker })
@@ -814,7 +869,7 @@ func (s *Server) speaking(user, owner route, mux *http.ServeMux) {
 			if err := a.body(&b); err != nil {
 				return nil, err
 			}
-			x := c.get(a.token)
+			x := c.mine(a)
 			if x == nil {
 				return c.state(a, false), nil
 			}
