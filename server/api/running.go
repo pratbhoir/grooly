@@ -158,6 +158,7 @@ func (s *Server) Stop() {
 	s.find.end()
 	s.faces.end()
 	s.volume.end()
+	s.casting.end()
 	s.copies.end()
 }
 

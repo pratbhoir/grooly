@@ -101,6 +101,7 @@ func (s *Server) people(open, user, member, owner route) {
 	})
 	user("POST /api/v1/signout", func(a *ask) (any, error) {
 		a.setCookie("", -1)
+		s.casting.signedOut(a.token)
 		return m{}, s.db.SignOut(a.token)
 	})
 	s.pairing(open, user)

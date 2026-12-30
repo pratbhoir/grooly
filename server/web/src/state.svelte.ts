@@ -1,3 +1,4 @@
+import { Caster, type Remote, type Speaker, type Told } from './cast.svelte'
 import { apart, mix } from './mix'
 import { cover, get, post, put, del, type Album, type Artist, type Playlist, type Song, type User } from './api'
 
@@ -61,9 +62,10 @@ class Overlay {
   join = $state.raw<{ kind: 'album'; of: Album } | { kind: 'artist'; of: Artist } | null>(null)
   face = $state.raw<Artist | null>(null) // whose picture is being chosen
   quick = $state(false) // the search that opens over any page
+  cast = $state(false) // choosing where to play
   joined = $state(0) // counts up, so pages know to look again
   pictured = $state(0)
-  get busy() { return !!(this.menu || this.adding || this.ask || this.art || this.face || this.join || this.quick) }
+  get busy() { return !!(this.menu || this.adding || this.ask || this.art || this.face || this.join || this.quick || this.cast) }
   open(e: MouseEvent, items: Choice[]) {
     const el = e.currentTarget as HTMLElement, r = el.getBoundingClientRect()
     e.stopPropagation()
@@ -168,11 +170,18 @@ class Player {
   #began = 0
   #failed = 0
   #saved = 0
+  // While casting, the server plays and this player only shows it and passes on what is pressed.
+  readonly cast = new Caster({ told: () => this.#told(), took: (v) => this.#took(v), adopt: (v) => this.#adopt(v), back: (k, ms, why) => this.#back(k, ms, why), say: (t) => notes.say(t) })
+  #keys = new WeakMap<Song, string>() // tells apart the same song standing twice in the queue
+  #mark = Math.random().toString(36).slice(2, 8)
+  #made = 0
+  #from = 0 // the place the speaker last told, and when
+  #told_at = 0
 
   constructor() {
     for (const a of [this.#a, this.#b]) {
       a.preload = 'auto'
-      const on = (k: string, f: () => void) => a.addEventListener(k, () => { if (a === this.#a) f() })
+      const on = (k: string, f: () => void) => a.addEventListener(k, () => { if (a === this.#a && !this.cast.on) f() })
       on('timeupdate', () => {
         const d = a.currentTime - this.#last
         if (d > 0 && d < 2.5) this.#heard += d * 1000
@@ -187,7 +196,7 @@ class Player {
       on('pause', () => { if (!a.ended) { this.playing = false; this.save() } })
       on('ended', () => this.#ended())
       a.addEventListener('error', () => {
-        if (!a.getAttribute('src')) return
+        if (!a.getAttribute('src') || this.cast.on) return
         if (a !== this.#a) { this.#ready = null; return } // said when its turn comes
         this.playing = this.waiting = false
         notes.say(`“${this.song?.title}” cannot be played in this browser, or its file is not reachable.`)
@@ -195,6 +204,9 @@ class Player {
       })
     }
     addEventListener('pagehide', () => { this.#report(); this.save() })
+    setInterval(() => { // between two answers of the server the song goes on
+      if (this.cast.on && this.playing && !this.waiting) this.time = Math.min(this.#from + Date.now() - this.#told_at, this.length)
+    }, 250)
     const s = navigator.mediaSession
     if (s) {
       s.setActionHandler('play', () => this.play())
@@ -217,6 +229,76 @@ class Player {
     const s = this.song, ms = Math.round(this.#heard)
     this.#heard = 0
     if (s && ms >= 5000 && !me.guest && me.user) post('/plays', { song: s.id, at: this.#began, ms }, { keepalive: true }).catch(() => {})
+  }
+
+  // ---------- Playing on a speaker
+  #key(s: Song) {
+    let k = this.#keys.get(s)
+    if (!k) this.#keys.set(s, (k = this.#mark + ++this.#made))
+    return k
+  }
+  #find = (key: string) => this.queue.findIndex((s) => this.#key(s) === key)
+  #told(): Told {
+    const a = Math.max(0, this.index - 50)
+    return { queue: this.queue.slice(a, a + 1000).map((s) => ({ key: this.#key(s), song: s.id })), key: this.song ? this.#key(this.song) : '', repeat: this.repeat }
+  }
+  #place(ms: number) {
+    this.time = this.#from = ms
+    this.#told_at = Date.now()
+  }
+  // This browser makes no sound of its own meanwhile.
+  #hush() {
+    this.#settle()
+    for (const a of [this.#a, this.#b]) { a.pause(); a.removeAttribute('src'); a.load() }
+    this.#ready = null
+  }
+  async castTo(to: Speaker) {
+    if (!this.song) return notes.say('Play a song first, then choose a speaker.')
+    if (this.cast.speaker?.id === to.id) return
+    const was = this.playing, here = !this.cast.on
+    if (here && was) this.#a.pause()
+    const sleep = this.sleep === 'song' || !this.#sleepAt ? 0 : Math.max(1, Math.round((this.#sleepAt - Date.now()) / 1000))
+    try {
+      await this.cast.start(to, { ms: Math.round(this.time), play: was, stopAfter: this.sleep === 'song', sleep })
+    } catch (e) {
+      if (here && was) this.#go()
+      return notes.say((e as Error).message)
+    }
+    this.#report() // what was heard here
+    this.#hush()
+    this.#place(this.time)
+    this.playing = was
+    this.waiting = true
+  }
+  stopCasting() { return this.cast.stop() }
+  #took(v: Remote) {
+    if (v.state !== 'on') { this.waiting = true; return }
+    const i = this.#find(v.key)
+    this.playing = v.playing
+    this.waiting = v.busy
+    if (i >= 0 && i !== this.index) { this.index = i; this.#describe(); this.save() }
+    this.#place(v.ms)
+    // The timers run on the server. This only shows them.
+    if (v.stopAfter) { if (this.sleep !== 'song') this.#timer('song') }
+    else if (v.sleep > 0) { if (typeof this.sleep !== 'number' || Math.abs(this.#sleepAt - Date.now() - v.sleep * 1000) > 5000) this.#timer(v.sleep / 60) }
+    else if (this.sleep !== null) this.#timer(null)
+  }
+  #adopt(v: Remote) {
+    this.#hush()
+    const l = v.queue!.map((q) => { const s = { ...q.song }; this.#keys.set(s, q.key); return s })
+    this.queue = this.#order = l
+    this.index = Math.max(0, this.#find(v.key))
+    this.repeat = v.repeat
+    this.#describe()
+  }
+  #back(key: string, ms: number, why: string) {
+    const i = this.#find(key)
+    if (i >= 0) this.index = i
+    this.playing = this.waiting = false
+    this.time = ms
+    this.#last = ms / 1000
+    this.save()
+    if (why) notes.say(why)
   }
 
   // ---------- One song after another
@@ -287,17 +369,27 @@ class Player {
     this.#b.pause()
     this.tune()
   }
+  #describe() {
+    const s = this.song
+    if (s && navigator.mediaSession) navigator.mediaSession.metadata = new MediaMetadata({ title: s.title, artist: s.artist, album: s.album, artwork: [{ src: picture(s.albumId, 320), sizes: '320x320', type: 'image/jpeg' }] })
+  }
   #begin(at = 0) {
-    const s = this.song!
     this.#last = at / 1000
     this.time = at
     this.#began = Date.now()
-    if (navigator.mediaSession) navigator.mediaSession.metadata = new MediaMetadata({ title: s.title, artist: s.artist, album: s.album, artwork: [{ src: picture(s.albumId, 320), sizes: '320x320', type: 'image/jpeg' }] })
+    this.#describe()
     this.save()
   }
   #load(start: boolean, at = 0) {
     const s = this.song
     if (!s) return
+    if (this.cast.on) {
+      this.#place(at)
+      this.playing = this.waiting = start
+      this.#describe()
+      this.cast.do('jump', { key: this.#key(s), ms: Math.round(at), play: start })
+      return this.save()
+    }
     this.#settle()
     const ready = start && !at && this.#ready === s && this.#b.readyState >= 2
     if (start && !at) at = this.#head(s) * 1000
@@ -368,10 +460,15 @@ class Player {
   shuffled(list: Song[], from: From | null = null) { this.start(list, Math.floor(Math.random() * list.length), from, true) }
   play() {
     if (!this.song) return
+    if (this.cast.on) { this.playing = true; this.#place(this.time); return this.cast.do('play') }
     if (!this.#a.getAttribute('src')) return this.#load(true, this.time)
     this.#go()
   }
-  pause() { this.#settle(); this.#a.pause() }
+  pause() {
+    if (this.cast.on) { this.playing = false; return this.cast.do('pause') }
+    this.#settle()
+    this.#a.pause()
+  }
   toggle() { this.playing ? this.pause() : this.play() }
   jump(i: number) { if (i >= 0 && i < this.queue.length) { this.#report(); this.index = i; this.#load(true) } }
   #ended() {
@@ -395,6 +492,7 @@ class Player {
   seek(ms: number) {
     this.#settle()
     this.time = Math.min(Math.max(ms, 0), this.length)
+    if (this.cast.on) { this.#place(this.time); return this.cast.do('seek', { ms: Math.round(this.time) }) }
     if (this.#a.getAttribute('src')) { this.#a.currentTime = this.time / 1000; this.#last = this.time / 1000 }
   }
   setShuffle(on: boolean) {
@@ -408,6 +506,10 @@ class Player {
 
   // ---------- Falling asleep
   setSleep(v: number | 'song' | null) {
+    this.#timer(v)
+    this.cast.timer({ stopAfter: v === 'song', sleep: typeof v === 'number' ? Math.round(v * 60) : 0 })
+  }
+  #timer(v: number | 'song' | null) {
     clearInterval(this.#sleeper)
     this.sleep = typeof v === 'number' ? Math.ceil(v) : v
     this.#sleepAt = typeof v === 'number' ? Date.now() + v * 60000 : 0
@@ -415,6 +517,7 @@ class Player {
     if (typeof v === 'number') this.#sleeper = window.setInterval(() => {
       const left = this.#sleepAt - Date.now()
       if (left > 0) { this.sleep = Math.ceil(left / 60000); if (left < 21000) this.tune(); return }
+      if (this.cast.on) return this.#timer(null) // the server pauses the speaker, and says so
       this.pause() // before the volume comes back
       this.setSleep(null)
       notes.say('The sleep timer stopped the music.')
@@ -458,6 +561,7 @@ class Player {
     notes.say('Nothing plays after this song', { label: 'Undo', run: () => { if (this.song === now) { this.queue = queue; this.#order = order; this.save() } } })
   }
   save() {
+    this.cast.sync()
     this.#saved = Date.now()
     if (!me.user) return
     try {
@@ -477,9 +581,10 @@ class Player {
       this.repeat = v.repeat
       this.from = v.from
       this.setVolume(v.volume ?? 1)
-    } catch { /* start empty */ }
+    } catch { /* start empty */ } finally { this.cast.adopt() }
   }
   clear() { // when someone signs out
+    this.cast.forget()
     this.#report()
     this.setSleep(null)
     this.#settle()

@@ -55,6 +55,15 @@ Keep `DATA` on a drive inside the computer. The database can break on a network 
 
 `docker compose down -v` also deletes the data. Download a backup first: Server, Safety, Backup.
 
+## Speakers and TVs
+
+Casting works in Docker, but the search for speakers usually does not cross Docker's own network. Either:
+
+- add each speaker by its address: the cast button, then Add by address (give the speaker a fixed address in your router), or
+- on Linux, run Grooly on the computer's network: replace the `ports:` part of `compose.yaml` with `network_mode: host`.
+
+The speaker fetches the songs from Grooly, so open Grooly by the computer's network address, or set `GROOLY_URL`.
+
 ## Versions
 
 | Tag | What |

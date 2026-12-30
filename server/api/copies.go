@@ -329,28 +329,37 @@ func newCopying(s *Server) *copying {
 // ---------- Sending a song
 
 func (s *Server) audio(a *ask) (any, error) {
-	// Addresses hold only an ID, so nobody can ask for any other file on the computer.
-	path, format, ms, err := s.db.File(a.user.ID, a.id("id"))
+	err := s.sendSong(a, a.id("id"), a.q("quality"), a.q("as"), a.q("for") != "keep")
 	if err != nil {
 		return nil, err
+	}
+	return done, nil
+}
+
+// sendSong sends a song the person may hear, or a smaller copy of it. play says somebody listens now.
+func (s *Server) sendSong(a *ask, id int64, want, as string, play bool) error {
+	// Addresses hold only an ID, so nobody can ask for any other file on the computer.
+	path, format, ms, err := s.db.File(a.user.ID, id)
+	if err != nil {
+		return err
 	}
 	gone := bad(404, "The file cannot be read. Is the music drive connected?")
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, gone
+		return gone
 	}
 	defer func() { f.Close() }()
 	st, err := f.Stat()
 	if err != nil {
-		return nil, gone
+		return gone
 	}
 	s.volume.last.Store(time.Now().UnixMilli())
 	head := a.w.Header()
 	kind, got := mime[format], "original"
-	if quality, ext := s.copies.pick(a.q("quality"), a.q("as"), format, st.Size(), ms); quality != "" {
-		at, err := s.copies.get(a.Context(), path, st, quality, ext, a.q("for") != "keep")
+	if quality, ext := s.copies.pick(want, as, format, st.Size(), ms); quality != "" {
+		at, err := s.copies.get(a.Context(), path, st, quality, ext, play)
 		if a.Context().Err() != nil {
-			return done, nil
+			return nil
 		}
 		if err == nil {
 			var small *os.File
@@ -366,7 +375,7 @@ func (s *Server) audio(a *ask) (any, error) {
 	head.Set("Cache-Control", "private, no-cache")
 	head.Set("Grooly-Quality", got)
 	http.ServeContent(a.w, a.Request, "", st.ModTime(), f)
-	return done, nil
+	return nil
 }
 
 func (s *Server) sizes(user, owner route) {

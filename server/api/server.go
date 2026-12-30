@@ -33,6 +33,7 @@ type Server struct {
 	faces     finder // pictures of artists
 	volume    measurer
 	copies    *copying
+	casting   *casting
 	photos    *http.Client
 	turn      turn
 	archive   *http.Client
@@ -50,6 +51,7 @@ func New(db *store.Store, data string, web fs.FS) *Server {
 	s := &Server{Data: data, SetupCode: rand.Text()[:8], db: db, web: web, urls: public, covers: make(chan struct{}, 3), draw: drawing{slots: make(chan struct{}, 3), patience: 4 * time.Second}, hashing: make(chan struct{}, 2)}
 	leftBackups(data)
 	s.copies = newCopying(s)
+	s.casting = newCasting(s)
 	s.scan.s, s.find.s, s.faces.s, s.volume.s, s.turn.gap = s, s, s, s, pause
 	s.find.what, s.find.look, s.faces.what, s.faces.look = "covers", s.lookForCovers, "artist pictures", s.lookForFaces
 	s.archive = &http.Client{Timeout: 25 * time.Second, CheckRedirect: archiveOnly}
@@ -191,6 +193,7 @@ func (s *Server) Handler() http.Handler {
 	s.aboutArtists(user, member, owner)
 	s.measuring(owner)
 	s.sizes(user, owner)
+	s.speaking(user, owner, mux)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		send(w, nil, bad(404, "There is nothing at this address."))
 	})

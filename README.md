@@ -19,8 +19,8 @@ program with the web player and the database inside.
 - **Requests**: people paste a link to a song or playlist, and the owner decides what to add
 - **Tidy up**: find missing covers and join albums or artists that messy tags split. Your files are never changed
 
-The Android app adds **downloads** for offline listening, the music already on your phone, and playing on
-**Google Cast** speakers.
+Both the web player and the Android app play on **Google Cast** speakers and TVs. The app adds **downloads**
+for offline listening and the music already on your phone.
 
 | Now playing | Album |
 |---|---|

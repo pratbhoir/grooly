@@ -2,6 +2,7 @@
   import { clock, long, many, post, type Song } from '../api'
   import { lyrics, type Line } from '../lyrics.svelte'
   import { likes, me, notes, over, player, prefs, router, songMenu } from '../state.svelte'
+  import CastButton from '../parts/CastButton.svelte'
   import CheckAgain from '../parts/CheckAgain.svelte'
   import Cover from '../parts/Cover.svelte'
   import Glow from '../parts/Glow.svelte'
@@ -76,13 +77,14 @@
 {#if s}
 <div class="app full">
   <Glow id={s.albumId} full />
-  <header><button type="button" class="i b" aria-label="Close the player" onclick={() => router.back()}><Icon name="down" size={28} /></button><div class="from">{#if player.from}<p>Playing from {player.from.kind}</p><a class="cut" href={player.from.href}>{player.from.title}</a>{/if}</div><div class="ends2"><Sleep wide size={24} box={48} /><button type="button" class="i b" aria-label="More" aria-haspopup="menu" onclick={(e) => over.open(e, songMenu(s))}><Icon name="more" /></button></div></header>
+  <header><button type="button" class="i b" aria-label="Close the player" onclick={() => router.back()}><Icon name="down" size={28} /></button><div class="from">{#if player.from}<p>Playing from {player.from.kind}</p><a class="cut" href={player.from.href}>{player.from.title}</a>{/if}</div><div class="ends2"><Sleep wide size={24} box={48} /><CastButton size={24} box={48} /><button type="button" class="i b" aria-label="More" aria-haspopup="menu" onclick={(e) => over.open(e, songMenu(s))}><Icon name="more" /></button></div></header>
   <main>
     <section class="left" aria-label="Player">
       <div class="art"><Cover id={s.albumId} size="100%" r={12} lazy={false} shadow /></div>
       <div class="row" style="flex-wrap:nowrap"><div style="flex:1;min-width:0"><h1 class="cut">{s.title}</h1><a class="cut by" href="/artist/{s.artistId}">{s.artist}</a></div>{#if !me.guest}<button type="button" class="i b" aria-label={likes.is(s) ? 'Remove from favourites' : 'Add to favourites'} onclick={() => likes.toggle(s)}><Icon name={likes.is(s) ? 'heartf' : 'heart'} size={28} /></button>{/if}</div>
       <div><Seek h={5} /><div class="ends"><span>{clock(player.time)}</span><span>{clock(player.length)}</span></div></div>
       <div class="keys"><button type="button" class="i b" class:on={player.shuffle} aria-label="Shuffle" aria-pressed={player.shuffle} onclick={() => player.setShuffle(!player.shuffle)}><Icon name="shuffle" /></button><button type="button" class="i b" aria-label="Previous song" onclick={() => player.prev()}><Icon name="prev" size={32} /></button><button type="button" class="i solid" style="width:76px;height:76px" aria-label={player.playing ? 'Pause' : 'Play'} onclick={() => player.toggle()}><Icon name={player.playing ? 'pause' : 'play'} size={38} /></button><button type="button" class="i b" aria-label="Next song" onclick={() => player.next()}><Icon name="next" size={32} /></button><button type="button" class="i b" class:on={player.repeat !== 'off'} aria-label="Repeat: {player.repeat === 'one' ? 'this song' : player.repeat}" onclick={() => { player.repeat = repeats[player.repeat]; player.save() }}><Icon name={player.repeat === 'one' ? 'repeat1' : 'repeat'} /></button></div>
+      {#if player.cast.speaker}<button type="button" class="p there" aria-haspopup="dialog" onclick={() => (over.cast = true)}><Icon name={player.cast.speaker.kind} size={20} /><span class="cut">{player.cast.state === 'connecting' ? 'Connecting to' : 'Playing on'} {player.cast.speaker.name}</span></button>{/if}
     </section>
     <section class="right2">
       <div class="head"><Tabs label="Show" tabs={[['Lyrics', 'Lyrics'], ['Next', 'Up next']]} bind:value={tab} />{#if tab === 'Lyrics' && lyrics.state === 'ready'}<a class="p" href="/sing"><Icon name="mic" size={22} />Sing</a>{:else if tab === 'Next'}<div class="row" style="gap:6px;flex-wrap:nowrap">{#if !me.guest}<button type="button" class="p" aria-label="Keep as a playlist" onclick={keep}><Icon name="save" size={22} />Keep<span class="hide" style="margin-left:-5px">as a playlist</span></button>{/if}<button type="button" class="i b" aria-label="More for the queue" aria-haspopup="menu" onclick={queueMenu}><Icon name="more" /></button></div>{/if}</div>
@@ -139,10 +141,13 @@
   .script { max-width: 420px }
   .was { display: block; font-size: .62em; font-weight: 500; line-height: 1.45; opacity: .92 }
   .ends2 { display: flex; align-items: center; justify-content: flex-end; gap: 4px }
+  .there { align-self: center; max-width: 100%; height: 44px; font-size: 14px }
   @media (max-width: 1180px) { main { padding: 8px 28px 28px; gap: 40px } }
   @media (max-width: 760px) {
     .full { height: auto; min-height: 100dvh; padding-bottom: 0 }
-    header { padding: 12px 12px 4px }
+    header { padding: 12px 12px 4px; grid-template-columns: 48px minmax(0, 1fr) auto; gap: 8px }
+    .from p, .from a { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+    .ends2 { gap: 0 }
     main { display: flex; flex-direction: column; padding: 8px 22px 28px; gap: 28px }
     .left { max-width: 440px; min-width: 0 }
     h1 { font-size: 26px !important; line-height: 34px !important }

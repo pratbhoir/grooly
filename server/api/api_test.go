@@ -117,7 +117,7 @@ func TestWhoMayDoWhat(t *testing.T) {
 	}
 	for _, x := range []row{
 		{"GET", "/songs", 401, true, true, true}, {"GET", "/albums", 401, true, true, true}, {"GET", "/search?q=a", 401, true, true, true}, {"GET", "/browse", 401, true, true, true},
-		{"GET", "/autos", 401, true, true, true}, {"GET", "/devices", 401, true, true, true},
+		{"GET", "/autos", 401, true, true, true}, {"GET", "/cast", 401, true, true, true}, {"POST", "/speakers", 401, false, false, false}, {"DELETE", "/speakers/x", 401, false, false, false}, {"GET", "/devices", 401, true, true, true},
 		{"GET", "/history", 401, false, true, true}, {"GET", "/stats?period=week", 401, false, true, true}, {"GET", "/playlists", 401, false, true, true}, {"GET", "/requests/mine", 401, false, true, true},
 		{"DELETE", "/history", 401, false, true, true},
 		{"GET", "/users", 401, false, false, false}, {"GET", "/server", 401, false, false, false}, {"GET", "/requests", 401, false, false, false}, {"GET", "/folders", 401, false, false, false},

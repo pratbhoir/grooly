@@ -26,6 +26,17 @@ On the server page, "Tidy up" finds missing covers, joins albums that messy tags
 
 What is found is kept in the database, never in the music files.
 
+## Speakers and TVs
+
+The cast button in the player lists the Google Cast speakers and TVs on the server's network. The server talks to
+the speaker and keeps the queue, so the page is only a remote control: it works in any browser, also over plain
+`http`, and the music goes on when the page is closed.
+
+- The speaker must be able to reach Grooly. Open it by its network address (`http://192.168.1.20:1971`) or set `GROOLY_URL` to one the speaker can use.
+- A speaker that is not found by itself can be added by its IP address (owner only). This is the usual case in Docker.
+- A speaker fetches songs from addresses nobody can guess, without signing in. They stop working when casting stops.
+- With HTTPS, the certificate must be one the speaker trusts. A self-made one does not work.
+
 ## ffmpeg
 
 Two things need [ffmpeg](https://ffmpeg.org), and only these: Grooly works without it. Put the program in an `ffmpeg` folder next to Grooly's own folder `bin`, or have it on the PATH.
