@@ -79,7 +79,14 @@ ok "plays the song, a part of it, and a smaller copy"
 ok "sends phones to an address they can reach"
 
 about=$(docker exec grooly yt-dlp --ignore-config -v --js-runtimes quickjs 2>&1 || true) # without a link it ends with an error
-grep -q 'JS runtimes: quickjs' <<<"$about" || fail "yt-dlp does not find its JavaScript engine: $(tail -n 12 <<<"$about")"
+grep -q 'JS runtimes: .*quickjs' <<<"$about" || fail "yt-dlp does not find its JavaScript engine: $(tail -n 12 <<<"$about")"
+# yt-dlp takes Deno first where Alpine has it, so both must run for an ordinary user in a read-only container.
+got=$(docker exec grooly qjs -e 'console.log(6*7)' 2>&1 || true)
+[ "$got" = 42 ] || fail "QuickJS does not run: $got"
+if docker exec grooly sh -c 'command -v deno' >/dev/null; then
+  got=$(docker exec -i -e DENO_DIR=/data/downloads/cache/deno -e NO_COLOR=1 grooly deno run --no-prompt - <<<'console.log(6*7)' 2>&1 || true)
+  [ "$got" = 42 ] || fail "Deno does not run: $got"
+fi
 got=$(call "$at/downloads")
 jq -e '.on == false and .ready and (.version | test("^20[0-9][0-9][.]"))' >/dev/null <<<"$got" || fail "downloads are not ready, or are on by themselves: $got"
 got=$(call -X PUT -d '{"on":true}' "$at/downloads")

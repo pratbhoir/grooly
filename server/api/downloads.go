@@ -614,7 +614,8 @@ func (c *fetcher) ytdlp(ctx context.Context, video, format, dir string, at func(
 	var said tail
 	k.Stdout, k.Stderr, k.WaitDelay = &progress{at: at}, &said, 5*time.Second
 	k.Dir = dir
-	k.Env = append(os.Environ(), "PYTHONUTF8=1", "PYTHONDONTWRITEBYTECODE=1")
+	k.Env = append(os.Environ(), "PYTHONUTF8=1", "PYTHONDONTWRITEBYTECODE=1",
+		"DENO_DIR="+filepath.Join(c.dir(), "cache", "deno"), "DENO_NO_UPDATE_CHECK=1") // a container has no home folder to write to
 	err := runQuietly(k)
 	if ctx.Err() != nil {
 		return "", ctx.Err()
