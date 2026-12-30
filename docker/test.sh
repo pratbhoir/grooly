@@ -81,7 +81,8 @@ dc stop --timeout 30
 dc up -d --force-recreate
 healthy
 [ "$(call "$at/songs?limit=5" | jq -r '.[0].id')" = "$song" ] || fail "the library was lost"
-docker exec grooly grooly -reset-password Test | grep -q 'New password for Test' || fail "no new password"
+password=$(docker exec grooly grooly -reset-password Test | sed -n 's/^New password for Test: //p')
+[ -n "$password" ] || fail "no new password"
 ok "stops cleanly, and a new container keeps accounts and library"
 
 # As the documentation says to: both files beside a .env that names them.
@@ -92,7 +93,11 @@ there=$((PORT + 1))
 healthy
 [ "$(docker inspect -f '{{.HostConfig.NetworkMode}}' grooly)" = host ] || fail "it is not on the computer's network"
 at=http://127.0.0.1:$there/api/v1
-[ "$(call "$at/songs?limit=5" | jq -r '.[0].id')" = "$song" ] || fail "it does not answer on the chosen port, or lost the library"
+# The new password ended the earlier sign-in.
+token=
+token=$(call -d "{\"name\":\"Test\",\"password\":\"$password\"}" "$at/signin" | jq -r .token)
+[ -n "$token" ] && [ "$token" != null ] || fail "it does not answer on the chosen port, or the new password does not work"
+[ "$(call "$at/songs?limit=5" | jq -r '.[0].id')" = "$song" ] || fail "the library was lost on the computer's network"
 call "$at/speakers" | jq -e '.speakers | type == "array"' >/dev/null || fail "no list of speakers"
 ok "runs on the computer's network, on the port that was chosen"
 echo "All good. $(docker image inspect -f '{{.Size}}' "$image" | awk '{printf "Image size: %.0f MB", $1 / 1e6}')"
