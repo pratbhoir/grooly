@@ -5,6 +5,8 @@
   import CastSheet from './CastSheet.svelte'
   import SongDetails from './SongDetails.svelte'
   import EditSongs from './EditSongs.svelte'
+  import FindSong from './FindSong.svelte'
+  import Update from './Update.svelte'
   import Join from './Join.svelte'
   import Quick from './Quick.svelte'
   import PickCover from './PickCover.svelte'
@@ -75,6 +77,8 @@
 {#if over.cast}<CastSheet />{/if}
 {#if over.details}<SongDetails />{/if}
 {#if over.edit}<EditSongs />{/if}
+{#if over.update}<Update />{/if}
+{#if over.find}<FindSong />{/if}
 
 {#if over.adding}
   <dialog use:shown onclose={() => (over.adding = null)} aria-label="Add to a playlist">

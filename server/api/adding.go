@@ -22,9 +22,9 @@ import (
 	"grooly/store"
 )
 
-type services struct{ youtube, google, spotify, lyrics, albums, pictures, facts, commons string }
+type services struct{ youtube, google, spotify, lyrics, albums, pictures, facts, commons, apple string }
 
-var public = services{"https://www.youtube.com", "https://www.googleapis.com", "https://open.spotify.com", "https://lrclib.net", "https://musicbrainz.org", "https://coverartarchive.org", "https://www.wikidata.org", "https://commons.wikimedia.org"}
+var public = services{"https://www.youtube.com", "https://www.googleapis.com", "https://open.spotify.com", "https://lrclib.net", "https://musicbrainz.org", "https://coverartarchive.org", "https://www.wikidata.org", "https://commons.wikimedia.org", "https://itunes.apple.com"}
 
 func (s *Server) get(ctx context.Context, u string, v any) error {
 	r, err := http.NewRequestWithContext(ctx, "GET", u, nil)

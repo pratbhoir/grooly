@@ -243,6 +243,9 @@ func writeSong(tx *sql.Tx, song int64, fresh bool, i info, album, added int64, e
 	gsrc := ""
 	if i.genre != "" {
 		gsrc = "tag"
+		if _, theirs := e["o:genre"]; theirs {
+			gsrc = "online"
+		}
 		if _, mine := e["genre"]; mine {
 			gsrc = "you"
 		}
@@ -685,7 +688,8 @@ func (p *putter) put(tx *sql.Tx, i info) (err error) {
 	}
 	if n.year > 0 {
 		q := "update album set year=? where id=? and year=0"
-		if _, mine := e["year"]; mine {
+		_, mine := e["year"]
+		if _, theirs := e["o:year"]; mine || theirs {
 			q = "update album set year=? where id=?"
 		}
 		if _, err = tx.Exec(q, n.year, own); err != nil {

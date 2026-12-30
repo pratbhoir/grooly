@@ -11,8 +11,8 @@
   $effect(() => { over.edited; load() })
 
   const rows = [['title', 'Title'], ['artist', 'Artists'], ['album', 'Album'], ['albumArtist', 'Album artist'], ['year', 'Year'], ['no', 'Track'], ['disc', 'Disc'], ['genre', 'Genre'], ['lang', 'Language']] as const
-  const from = { you: 'You', tidied: 'Tidied', file: 'File', name: 'File name', artist: 'Artist’s genre', folder: 'Folder', script: 'Letters', '': '' }
-  const was = (f: Field) => (f.from === 'you' || f.from === 'tidied') && f.file !== f.value ? f.file : ''
+  const from = { you: 'You', online: 'Online', tidied: 'Tidied', file: 'File', name: 'File name', artist: 'Artist’s genre', folder: 'Folder', script: 'Letters', '': '' }
+  const was = (f: Field) => (f.from === 'you' || f.from === 'online' || f.from === 'tidied') && f.file !== f.value ? f.file : ''
   const size = (n: number) => (n / 1048576).toFixed(1) + ' MB'
   const shown = (el: HTMLDialogElement) => { el.showModal() }
 

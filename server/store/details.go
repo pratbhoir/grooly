@@ -81,13 +81,21 @@ func effective(r raw, e edits, tidy bool) (i info) {
 			i.albumArtist = owner
 		}
 	}
-	text := func(k string, to *string) {
+	// What a person typed wins over what was found online.
+	typed := func(k string) (string, bool) {
 		if v, ok := e[k]; ok {
+			return v, true
+		}
+		v, ok := e["o:"+k]
+		return v, ok
+	}
+	text := func(k string, to *string) {
+		if v, ok := typed(k); ok {
 			*to = v
 		}
 	}
 	whole := func(k string, to *int) {
-		if v, ok := e[k]; ok {
+		if v, ok := typed(k); ok {
 			*to, _ = strconv.Atoi(v)
 		}
 	}
@@ -99,10 +107,10 @@ func effective(r raw, e edits, tidy bool) (i info) {
 	whole("year", &i.year)
 	whole("no", &i.no)
 	whole("disc", &i.disc)
-	if _, ok := e["lang"]; ok {
+	if _, ok := typed("lang"); ok {
 		i.langSrc = "you"
 	}
-	if v, ok := e["artist"]; ok {
+	if v, ok := typed("artist"); ok {
 		var l []string
 		for _, n := range strings.Split(v, ";") {
 			if n = strings.TrimSpace(n); n != "" {
@@ -231,6 +239,7 @@ func (s *Store) fillRaw(ids []int64) error {
 func (s *Store) resettle(tx *sql.Tx, ids []int64) error {
 	type now struct {
 		song, album, artist, folder, own int64
+		title, credit                    string
 		i                                info
 	}
 	tidy := tidying(tx)
@@ -249,7 +258,7 @@ func (s *Store) resettle(tx *sql.Tx, ids []int64) error {
 			return err
 		}
 		n := now{song: id, i: effective(r, e, tidy)}
-		if err := tx.QueryRow("select album_id,artist_id,ms,coalesce((select folder_id from file where song_id=?1 and missing=0 limit 1),0) from song where id=?1", id).Scan(&n.album, &n.artist, &n.i.ms, &n.folder); err == sql.ErrNoRows {
+		if err := tx.QueryRow("select album_id,artist_id,ms,title,artist,coalesce((select folder_id from file where song_id=?1 and missing=0 limit 1),0) from song where id=?1", id).Scan(&n.album, &n.artist, &n.i.ms, &n.title, &n.credit, &n.folder); err == sql.ErrNoRows {
 			continue
 		} else if err != nil {
 			return err
@@ -273,6 +282,10 @@ func (s *Store) resettle(tx *sql.Tx, ids []int64) error {
 			return err
 		}
 		if songs == len(members) && taken == 0 && !slices.ContainsFunc(members, func(n int) bool { return l[n].i.albumKey != key }) {
+			// A cover looked for under the old name is looked for again.
+			if _, err := tx.Exec("delete from art where album_id=?1 and source in ('none','online') and exists(select 1 from album where id=?1 and key<>?2)", album, key); err != nil {
+				return err
+			}
 			if _, err := tx.Exec("update album set key=?,name=? where id=?", key, name, album); err != nil {
 				return err
 			}
@@ -296,7 +309,9 @@ func (s *Store) resettle(tx *sql.Tx, ids []int64) error {
 		if _, err := tx.Exec("update album set name=? where id=?", n.i.album, own); err != nil {
 			return err
 		}
-		if _, ok := e["year"]; ok || n.i.year > 0 {
+		_, mine := e["year"]
+		_, theirs := e["o:year"]
+		if ok := mine || theirs; ok || n.i.year > 0 {
 			q := "update album set year=? where id=? and year=0"
 			if ok {
 				q = "update album set year=? where id=?"
@@ -317,6 +332,11 @@ func (s *Store) resettle(tx *sql.Tx, ids []int64) error {
 		}
 		if err := carry(tx, n.album, album, n.artist, artist); err != nil {
 			return err
+		}
+		if n.i.title != n.title || n.i.artist != n.credit { // words found for other names may be another song's
+			if _, err := tx.Exec("delete from lyric where song_id=? and source='LRCLIB'", n.song); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -360,7 +380,7 @@ type delta struct {
 type Change struct {
 	ID    int64  `json:"id,string"`
 	At    int64  `json:"at"`
-	Kind  string `json:"kind"` // "edit", "reset" or "tidy"
+	Kind  string `json:"kind"` // "edit", "reset", "tidy" or "found"
 	Label string `json:"label"`
 	Songs int    `json:"songs"`
 }
@@ -559,7 +579,11 @@ func (s *Store) Undo(id int64) (int, error) {
 			if err != nil {
 				return err
 			}
-			for _, k := range append([]string{"keep"}, fields...) {
+			keys := []string{"keep"}
+			for _, k := range fields {
+				keys = append(keys, k, "o:"+k)
+			}
+			for _, k := range keys {
 				was, had := d.Before[k]
 				made, has := d.After[k]
 				now, is := e[k]
@@ -815,6 +839,8 @@ func (s *Store) Details(uid, id int64) (d Details, err error) {
 		}
 		if _, mine := e[k]; mine {
 			f.From = "you"
+		} else if _, theirs := e["o:"+k]; theirs {
+			f.From = "online"
 		} else if k != "genre" && k != "lang" && k != "year" && !same {
 			f.From = "tidied"
 		} else if k == "genre" && genreSrc == "artist" {
@@ -828,9 +854,9 @@ func (s *Store) Details(uid, id int64) (d Details, err error) {
 		d.Fields[k] = f
 	}
 	for _, k := range fields {
-		if _, ok := e[k]; ok {
-			d.Edited = true
-		}
+		_, mine := e[k]
+		_, theirs := e["o:"+k]
+		d.Edited = d.Edited || mine || theirs
 	}
 	d.Kept = e["keep"] != ""
 	err = s.r.QueryRow("select f.path,f.kbps,f.format,f.size,s.ms from file f join song s on s.id=f.song_id where s.id=? and f.missing=0 and "+open_(uid)+" order by "+finest+" limit 1", id).Scan(&d.Path, &d.Kbps, &d.Format, &d.Size, &d.Ms)

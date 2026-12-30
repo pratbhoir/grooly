@@ -8,7 +8,7 @@
   import { changed, over, router, trying } from '../state.svelte'
   import Cover from './Cover.svelte'
   import Face from './Face.svelte'
-  import Names from './Names.svelte'
+  import Found from './Found.svelte'
   import Switch from './Switch.svelte'
   let { on, look, facesOn, faces, reload }: { on: boolean; look: Look; facesOn: boolean; faces: Look; reload: () => Promise<void> } = $props()
   type Sub = 'songs' | 'covers' | 'albums' | 'artists'
@@ -48,7 +48,7 @@
 <div class="subs" role="group" aria-label="Tidy up">{#each [['songs', 'Songs'], ['covers', 'Covers'], ['albums', 'Albums'], ['artists', 'Artists']] as const as [k, t]}<button type="button" aria-pressed={sub === k} onclick={() => go(k)}>{t}</button>{/each}</div>
 {#if error}<p class="err" role="alert">{error}</p>{/if}
 {#if sub === 'songs'}
-  <Names />
+  <Found />
 {:else if sub === 'covers'}
   <section class="sec"><h2>Missing covers</h2>
     <div><Switch title="Look for missing covers online" sub="Sends the name and artist of albums without a cover to musicbrainz.org, and fetches pictures from the Cover Art Archive. They are kept on this server; your music files are not changed." {on} set={(x) => act(() => put('/server', { onlineCovers: x }))} />

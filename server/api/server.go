@@ -31,6 +31,8 @@ type Server struct {
 	scan      scanner
 	find      finder
 	faces     finder // pictures of artists
+	lookups   finder // missing details of songs
+	shop      turn   // Apple allows about twenty questions a minute
 	volume    measurer
 	copies    *copying
 	casting   *casting
@@ -53,6 +55,7 @@ func New(db *store.Store, data string, web fs.FS) *Server {
 	s.copies = newCopying(s)
 	s.casting = newCasting(s)
 	s.scan.s, s.find.s, s.faces.s, s.volume.s, s.turn.gap = s, s, s, s, pause
+	s.lookups.s, s.lookups.what, s.lookups.look, s.shop.gap = s, "details", s.lookForDetails, 3*time.Second
 	s.find.what, s.find.look, s.faces.what, s.faces.look = "covers", s.lookForCovers, "artist pictures", s.lookForFaces
 	s.archive = &http.Client{Timeout: 25 * time.Second, CheckRedirect: archiveOnly}
 	s.photos = &http.Client{Timeout: 25 * time.Second, CheckRedirect: commonsOnly}
@@ -191,6 +194,7 @@ func (s *Server) Handler() http.Handler {
 	s.running(owner)
 	s.tidying(owner)
 	s.details(user, owner)
+	s.lookingUp(owner)
 	s.aboutArtists(user, member, owner)
 	s.measuring(owner)
 	s.sizes(user, owner)

@@ -1,0 +1,522 @@
+package api
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"log"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"grooly/found"
+	"grooly/links"
+	"grooly/lyric"
+	"grooly/store"
+)
+
+// Missing details come from MusicBrainz and the lyrics database, and from Apple if the owner adds it.
+// Only a song's name, artist and what the owner types are sent.
+
+var errQuiet = errors.New("no music database answers")
+
+// question is what the services are asked: either a song's names, or words a person typed.
+type question struct {
+	title, artist, typed string
+	ms                   int
+}
+
+func (s *Server) services(ctx context.Context, q question, album string) (all []store.Found, err error) {
+	answered := false
+	add := func(l []store.Found, e error) {
+		if e != nil {
+			err = e
+			return
+		}
+		all, answered = append(all, l...), true
+	}
+	mb := func(query string, loose bool) ([]store.Found, error) {
+		v := url.Values{"query": {query}, "fmt": {"json"}, "limit": {"30"}}
+		if loose {
+			v.Set("dismax", "true")
+		}
+		b, err := s.ask(ctx, s.urls.albums+"/ws/2/recording?"+v.Encode())
+		if err != nil {
+			return nil, err
+		}
+		return found.MusicBrainz(b, album)
+	}
+	lr := func(v url.Values) ([]store.Found, error) {
+		b, code, err := s.fetch(ctx, s.http, s.urls.lyrics+"/api/search?"+v.Encode(), 4<<20)
+		if err == nil && code != 200 {
+			err = errors.New("the lyrics database did not answer")
+		}
+		if err != nil {
+			return nil, err
+		}
+		return found.LRCLIB(b)
+	}
+
+	switch {
+	case q.typed != "":
+		if w := words(q.typed); w != "" {
+			// Every word must be in the song's name, its singer or its album. If that finds nothing, any may.
+			var each []string
+			for _, x := range strings.Fields(w)[:min(len(strings.Fields(w)), 10)] {
+				each = append(each, "(recording:"+x+" OR artist:"+x+" OR release:"+x+")")
+			}
+			all, dur := strings.Join(each, " AND "), ""
+			if q.ms > 10000 {
+				dur = " AND dur:[" + strconv.Itoa(q.ms-4000) + " TO " + strconv.Itoa(q.ms+4000) + "]"
+			}
+			l, e := []store.Found(nil), error(nil)
+			if dur != "" {
+				l, e = mb(all+dur, false)
+			}
+			if len(l) == 0 {
+				l, e = mb(all, false)
+			}
+			if len(l) == 0 {
+				l, e = mb(w, true)
+			}
+			add(l, e)
+			add(lr(url.Values{"q": {q.typed}}))
+		}
+	case words(q.title) != "":
+		ask := "recording:(" + words(q.title) + ")"
+		if w := words(q.artist); w != "" {
+			ask += " AND artist:(" + w + ")"
+		}
+		var l []store.Found
+		var e error
+		// Recordings as long as the file come first: they are the ones least likely to be live or edited.
+		if q.ms > 10000 {
+			l, e = mb(ask+" AND dur:["+strconv.Itoa(q.ms-4000)+" TO "+strconv.Itoa(q.ms+4000)+"]", false)
+		}
+		if len(l) == 0 {
+			l, e = mb(ask, false)
+		}
+		if len(l) == 0 && q.artist != "" {
+			l, e = mb("recording:("+words(q.title)+")", false)
+		}
+		add(l, e)
+		v := url.Values{"track_name": {q.title}}
+		if q.artist != "" {
+			v.Set("artist_name", q.artist)
+		}
+		add(lr(v))
+	default:
+		return nil, nil
+	}
+	if s.db.Setting("askApple") == "1" {
+		term := cmp.Or(q.typed, strings.TrimSpace(q.title+" "+q.artist))
+		if e := s.shop.wait(ctx); e != nil {
+			return nil, e
+		}
+		b, code, e := s.fetch(ctx, s.http, s.urls.apple+"/search?"+url.Values{"term": {term}, "entity": {"song"}, "limit": {"10"}}.Encode(), 4<<20)
+		if e == nil && code != 200 {
+			e = errors.New("Apple did not answer")
+		}
+		if e != nil {
+			err = e
+		} else {
+			add(found.Apple(b))
+		}
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if !answered {
+		return nil, errors.Join(errQuiet, err)
+	}
+	if err != nil { // one of them did not answer; what the others said still counts
+		log.Print("details: ", err)
+	}
+	return all, nil
+}
+
+// lookUp finds one song's details and says where the song stands now.
+func (s *Server) lookUp(ctx context.Context, id int64, replace bool) (string, error) {
+	x, err := s.db.Song(0, id)
+	if err != nil {
+		return "", err
+	}
+	noTitle, noArtist, noAlbum, err := s.db.Guesses(id)
+	if err != nil {
+		return "", err
+	}
+	song := found.Song{Title: x.Title, Artist: x.Artist, Album: x.Album, Ms: int(x.Ms)}
+	// A folder's name is no singer and no album, so it is neither asked about nor compared with.
+	if noArtist {
+		song.Artist = ""
+	}
+	if noAlbum {
+		song.Album = ""
+	}
+	var all []store.Found
+	if !noTitle || !found.Nameless(x.Title) {
+		q := question{title: lyric.Title(x.Title, x.Artist), ms: int(x.Ms)}
+		if !found.Unknown(song.Artist) {
+			q.artist = lyric.Artist(song.Artist)
+		}
+		if all, err = s.services(ctx, q, song.Album); err != nil {
+			return "", err
+		}
+	}
+	m := store.Match{Song: id, State: store.None, Replace: replace, Found: found.Rank(song, all, 6)}
+	if len(m.Found) > 0 {
+		m.State = store.Check
+		if found.Sure(song, m.Found) {
+			m.State = store.Sure
+		}
+	}
+	if err := s.db.SaveMatch(m); err != nil || m.State == store.None {
+		return m.State, err
+	}
+	r, err := s.db.Review(0, id)
+	if err != nil {
+		return "", err
+	}
+	gaps, differs := false, len(r.Found[0].Changes) > 0
+	for _, d := range r.Found[0].Changes {
+		gaps = gaps || d.Missing
+	}
+	switch {
+	case replace && differs:
+		return m.State, nil
+	case replace || !gaps: // nothing to fill in, and what is there is not questioned unasked
+		return store.Done, s.db.SetState([]int64{id}, store.Done, false)
+	}
+	since, _ := strconv.ParseInt(s.db.Setting("detailsSince"), 10, 64)
+	if m.State == store.Sure && s.db.Setting("fillSure") != "0" && since > 0 && x.Added > since {
+		if _, err := s.db.Apply([]store.Take{{Song: id}}, x.Title); err != nil {
+			return "", err
+		}
+		return store.Done, nil
+	}
+	return m.State, nil
+}
+
+func (s *Server) lookForDetails(f *finder, ctx context.Context, _ bool) string {
+	h, err := s.db.Health()
+	if err != nil {
+		log.Print("details: ", err)
+		return "Something went wrong on the server."
+	}
+	f.mu.Lock()
+	f.State.All, f.State.Checked = h.Waiting, true
+	f.mu.Unlock()
+	failed := 0
+	for ctx.Err() == nil {
+		if s.scan.state().Running { // it may rename what is about to be looked up
+			select {
+			case <-time.After(s.turn.gap):
+			case <-ctx.Done():
+			}
+			continue
+		}
+		id, replace, more, err := s.db.Wanting()
+		if err != nil {
+			log.Print("details: ", err)
+			return "Something went wrong on the server."
+		}
+		if !more {
+			s.renamedAlbums()
+			return ""
+		}
+		if x, err := s.db.Song(0, id); err == nil {
+			f.mu.Lock()
+			f.State.Album = x.Title
+			f.mu.Unlock()
+		}
+		state, err := s.lookUp(ctx, id, replace)
+		if ctx.Err() != nil {
+			return ""
+		}
+		if errors.Is(err, errQuiet) {
+			if failed++; failed == 3 {
+				log.Print("details: ", err)
+				return "The music databases do not answer. Grooly tries again later."
+			}
+			select {
+			case <-time.After(5 * s.turn.gap):
+			case <-ctx.Done():
+			}
+			continue
+		}
+		if err != nil { // one song that cannot be looked up must not hold up the rest
+			log.Print("details: ", err)
+			if err := s.db.SetState([]int64{id}, store.None, false); err != nil {
+				return "Something went wrong on the server."
+			}
+		}
+		failed = 0
+		f.mu.Lock()
+		f.State.Done++
+		f.State.All = max(f.State.All, f.State.Done)
+		if state == store.Sure || state == store.Check {
+			f.State.Found++
+		}
+		f.mu.Unlock()
+	}
+	return ""
+}
+
+// search looks for the words a person typed, or for what a pasted link names.
+func (s *Server) search(a *ask, id int64, text string) error {
+	x, err := s.db.Song(a.user.ID, id)
+	if err != nil {
+		return err
+	}
+	if strings.HasPrefix(text, "http://") || strings.HasPrefix(text, "https://") || strings.HasPrefix(text, "spotify:") {
+		l, err := links.Read(text)
+		if err != nil || l.Kind != "song" && l.Kind != "track" {
+			return bad(400, "Paste a link to one song on YouTube, YouTube Music or Spotify, or type its name.")
+		}
+		_, want, note := s.follow(a, l)
+		if len(want) == 0 {
+			return bad(502, cmp.Or(note, "That link could not be opened."))
+		}
+		text = strings.TrimSpace(want[0].Title + " " + want[0].Artist)
+	}
+	ctx, stop := context.WithTimeout(a.Context(), 40*time.Second)
+	defer stop()
+	all, err := s.services(ctx, question{typed: text, ms: int(x.Ms)}, x.Album)
+	if err != nil {
+		log.Print("details: ", err)
+		return bad(502, "The music databases do not answer right now. Try again in a minute.")
+	}
+	m, err := s.db.Lookup(id)
+	if err != nil {
+		return err
+	}
+	m.Found, m.State = found.Searched(text, int(x.Ms), all, 8), store.Check
+	if len(m.Found) == 0 {
+		m.State = store.None
+	}
+	return s.db.SaveMatch(m)
+}
+
+// review adds what to start a search with: only names that say something.
+func (s *Server) review(r *store.Review) error {
+	noTitle, noArtist, _, err := s.db.Guesses(r.Song)
+	if err != nil {
+		return err
+	}
+	l := []string{}
+	if !noTitle || !found.Nameless(r.Title) {
+		l = append(l, r.Title)
+	}
+	if !noArtist && !found.Unknown(r.Artist) {
+		l = append(l, r.Artist)
+	}
+	r.Query = strings.Join(l, " ")
+	return nil
+}
+
+func (s *Server) reviewOf(uid, id int64) (any, error) {
+	r, err := s.db.Review(uid, id)
+	if err == nil {
+		err = s.review(&r)
+	}
+	return r, err
+}
+
+// renamedAlbums looks for covers again, since an album with a new name may now be found.
+func (s *Server) renamedAlbums() {
+	if s.db.Setting("onlineCovers") == "1" {
+		s.find.start(false)
+	}
+}
+
+// ---------- What the owner can do
+
+func (s *Server) lookingUp(owner route) {
+	on := func() error {
+		if s.db.Setting("onlineDetails") != "1" {
+			return bad(409, "Switch on finding details first, on the server page under Tidy up.")
+		}
+		return nil
+	}
+	// A scan reads names file by file, so they must not change halfway through one.
+	still := func() error {
+		if s.scan.state().Running {
+			return bad(409, "Grooly is reading your music. Try again when it has finished.")
+		}
+		return nil
+	}
+	// songs checks that every song named is one that is there.
+	songs := func(a *ask, l []string) ([]int64, error) {
+		out := ids(l)
+		if len(out) == 0 || len(out) != len(l) || len(out) > 2000 {
+			return nil, bad(400, "Choose the songs.")
+		}
+		for _, id := range out {
+			if _, err := s.db.Song(a.user.ID, id); err != nil {
+				return nil, err
+			}
+		}
+		return out, nil
+	}
+	owner("GET /api/v1/found", func(a *ask) (any, error) {
+		state := cmp.Or(a.q("state"), store.Check)
+		l, err := s.db.Reviews(state, a.limit(200, 500))
+		if err != nil {
+			return nil, err
+		}
+		for i := range l {
+			if err := s.review(&l[i]); err != nil {
+				return nil, err
+			}
+		}
+		h, err := s.db.Health()
+		return m{"on": s.db.Setting("onlineDetails") == "1", "apple": s.db.Setting("askApple") == "1", "fill": s.db.Setting("fillSure") != "0",
+			"run": s.lookups.state(), "health": h, "songs": l}, err
+	})
+	owner("POST /api/v1/found/run", func(a *ask) (any, error) {
+		if err := on(); err != nil {
+			return nil, err
+		}
+		s.lookups.start(true)
+		return s.lookups.state(), nil
+	})
+	owner("DELETE /api/v1/found/run", func(a *ask) (any, error) { s.lookups.end(); return s.lookups.state(), nil })
+	owner("POST /api/v1/found/take", func(a *ask) (any, error) {
+		var b struct{ Takes []store.Take }
+		if err := a.body(&b); err != nil {
+			return nil, err
+		}
+		if err := still(); err != nil {
+			return nil, err
+		}
+		var l []string
+		for _, t := range b.Takes {
+			l = append(l, strconv.FormatInt(t.Song, 10))
+		}
+		if _, err := songs(a, l); err != nil {
+			return nil, err
+		}
+		c, err := s.db.Apply(b.Takes, "")
+		if err == nil {
+			s.renamedAlbums()
+		}
+		return c, err
+	})
+	owner("POST /api/v1/found/sure", func(a *ask) (any, error) {
+		if err := still(); err != nil {
+			return nil, err
+		}
+		l, err := s.db.Reviews(store.Sure, 2000)
+		if err != nil {
+			return nil, err
+		}
+		takes := []store.Take{}
+		for _, r := range l {
+			takes = append(takes, store.Take{Song: r.Song})
+		}
+		c, err := s.db.Apply(takes, "")
+		if err == nil {
+			s.renamedAlbums()
+		}
+		return c, err
+	})
+	owner("POST /api/v1/found/pass", func(a *ask) (any, error) {
+		var b struct {
+			IDs   []string
+			Never bool
+		}
+		if err := a.body(&b); err != nil {
+			return nil, err
+		}
+		l, err := songs(a, b.IDs)
+		if err != nil {
+			return nil, err
+		}
+		state := store.Done
+		if b.Never {
+			state = store.Never
+		}
+		return m{}, s.db.SetState(l, state, false)
+	})
+	owner("POST /api/v1/found/ask", func(a *ask) (any, error) {
+		var b struct {
+			IDs     []string
+			Replace bool
+		}
+		if err := a.body(&b); err != nil {
+			return nil, err
+		}
+		if err := on(); err != nil {
+			return nil, err
+		}
+		l, err := songs(a, b.IDs)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.db.SetState(l, store.Waiting, b.Replace); err != nil {
+			return nil, err
+		}
+		s.lookups.start(true)
+		return m{"songs": len(l)}, nil
+	})
+	owner("GET /api/v1/found/{id}", func(a *ask) (any, error) { return s.reviewOf(a.user.ID, a.id("id")) })
+	owner("POST /api/v1/found/{id}/search", func(a *ask) (any, error) {
+		var b struct{ Q string }
+		if err := a.body(&b); err != nil {
+			return nil, err
+		}
+		if b.Q = strings.TrimSpace(b.Q); b.Q == "" || len(b.Q) > 500 {
+			return nil, bad(400, "Type the song's name, with its singer, film or album.")
+		}
+		if err := on(); err != nil {
+			return nil, err
+		}
+		if err := s.search(a, a.id("id"), b.Q); err != nil {
+			return nil, err
+		}
+		return s.reviewOf(a.user.ID, a.id("id"))
+	})
+	// The words of a suggested song, to follow while the file plays. Nothing is kept.
+	owner("GET /api/v1/found/{id}/words", func(a *ask) (any, error) {
+		if err := on(); err != nil {
+			return nil, err
+		}
+		x, err := s.db.Song(a.user.ID, a.id("id"))
+		if err != nil {
+			return nil, err
+		}
+		mt, err := s.db.Lookup(x.ID)
+		if err != nil {
+			return nil, err
+		}
+		n, _ := strconv.Atoi(a.q("pick"))
+		if n < 0 || n >= len(mt.Found) {
+			return m{"text": ""}, nil
+		}
+		c := mt.Found[n]
+		x.Title, x.Artist, x.Album = c.Title, strings.Join(c.Artists, ", "), c.Album
+		ctx, stop := context.WithTimeout(a.Context(), 12*time.Second)
+		defer stop()
+		w, err := s.lookup(ctx, x, "")
+		if err != nil || !lyric.Timed(w.Text) || !lyric.Fits(w.Text, int(x.Ms)) {
+			return m{"text": ""}, nil
+		}
+		return m{"text": w.Text}, nil
+	})
+	owner("POST /api/v1/songs/reread", func(a *ask) (any, error) {
+		var b struct{ IDs []string }
+		if err := a.body(&b); err != nil {
+			return nil, err
+		}
+		if err := still(); err != nil {
+			return nil, err
+		}
+		l, err := songs(a, b.IDs)
+		if err != nil {
+			return nil, err
+		}
+		n, err := s.db.Reread(l)
+		return m{"songs": n}, err
+	})
+}

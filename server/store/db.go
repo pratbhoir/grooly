@@ -128,7 +128,10 @@ create table song_file(song_id int primary key references song(id) on delete cas
 create table song_edit(song_id int primary key references song(id) on delete cascade, data text not null);
 create table change(id integer primary key, at int not null, kind text not null, label text not null, songs int not null, data text not null);
 insert or ignore into setting(key,value) select 'tidy', case when exists(select 1 from song) then 'ask' else 'on' end;
-`}
+`,
+	// What outside services say about songs, until it is taken or passed over.
+	`create table match(song_id int primary key references song(id) on delete cascade, state text not null, replace int not null default 0, at int not null, data text not null);
+create index match_state on match(state);`}
 
 func Open(path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {

@@ -65,10 +65,12 @@ class Overlay {
   cast = $state(false) // choosing where to play
   details = $state.raw<Song | null>(null) // whose details are open
   edit = $state.raw<Song[] | null>(null) // whose details are being changed
+  update = $state.raw<{ songs: Song[]; name: string } | null>(null) // what is to be looked at again
+  find = $state.raw<Song | null>(null) // whose details are being looked up
   edited = $state(0) // counts up after names change, so pages look again
   joined = $state(0) // counts up, so pages know to look again
   pictured = $state(0)
-  get busy() { return !!(this.menu || this.adding || this.ask || this.art || this.face || this.join || this.quick || this.cast || this.details || this.edit) }
+  get busy() { return !!(this.menu || this.adding || this.ask || this.art || this.face || this.join || this.quick || this.cast || this.details || this.edit || this.update || this.find) }
   open(e: MouseEvent, items: Choice[]) {
     const el = e.currentTarget as HTMLElement, r = el.getBoundingClientRect()
     e.stopPropagation()
@@ -631,7 +633,7 @@ export const songMenu = (s: Song, more: Choice[] = []): Choice[] => [
   { icon: 'plus', label: 'Add to the queue', run: () => player.add([s], false) },
   ...(me.guest ? [] : [{ icon: 'save', label: 'Add to a playlist', run: () => (over.adding = [s.id]) } as Choice]),
   { icon: 'file', label: 'Song details', run: () => (over.details = s), line: true },
-  ...(me.owner ? [{ icon: 'edit', label: 'Edit details', run: () => (over.edit = [s]) } as Choice] : []),
+  ...(me.owner ? [{ icon: 'edit', label: 'Edit details', run: () => (over.edit = [s]) }, { icon: 'search', label: 'Update details', run: () => (over.update = { songs: [s], name: s.title }) }] as Choice[] : []),
   { icon: 'disc', label: 'Go to the album', run: () => router.go('/album/' + s.albumId), line: true },
   { icon: 'user', label: 'Go to the artist', run: () => router.go('/artist/' + s.artistId) },
   ...(s.path ? [{ icon: 'folder', label: 'Open its folder', run: () => router.go(folderHref(folderOf(s))) } as Choice] : []),

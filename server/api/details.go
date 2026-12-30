@@ -48,7 +48,11 @@ func (s *Server) details(user, owner route) {
 		if err != nil {
 			return nil, err
 		}
-		return s.db.Edit(l, set)
+		c, err := s.db.Edit(l, set)
+		if err == nil {
+			s.renamedAlbums()
+		}
+		return c, err
 	})
 	owner("POST /api/v1/details/reset", func(a *ask) (any, error) {
 		l, _, err := songs(a)

@@ -10,9 +10,12 @@ export type Want = { title: string; artist: string; ms: number; song: string }
 export type Request = { id: string; by: string; name: string; source: string; state: 'asked' | 'approved' | 'declined' | 'ready'; reason: string; playlist: string; auto: boolean; created: number; total: number; here: number; covers: string[]; missing: Want[] }
 export type Folder = { id: string; path: string; lang: string; scanned: number; songs: number; missing: number }
 
-export type Field = { value: string; from: '' | 'you' | 'tidied' | 'file' | 'name' | 'artist' | 'folder' | 'script'; file: string }
+export type Field = { value: string; from: '' | 'you' | 'online' | 'tidied' | 'file' | 'name' | 'artist' | 'folder' | 'script'; file: string }
 export type Details = { fields: Record<string, Field>; edited: boolean; kept: boolean; path?: string; kbps: number; format: string; size: number; ms: number }
-export type Change = { id: string; at: number; kind: 'edit' | 'reset' | 'tidy'; label: string; songs: number }
+export type Change = { id: string; at: number; kind: 'edit' | 'reset' | 'tidy' | 'found'; label: string; songs: number }
+export type Candidate = { title: string; artists: string[]; album: string; year: number; ms: number; off: number; sources: string[]; changes: { field: string; now: string; to: string; missing: boolean; yours: boolean }[] }
+export type Review = { id: string; state: 'waiting' | 'check' | 'sure' | 'none' | 'done' | 'never' | ''; replace: boolean; title: string; artist: string; album: string; albumId: string; path: string; ms: number; found: Candidate[]; query: string }
+export type Health = { songs: number; unknown: number; noYear: number; guessed: number; waiting: number; check: number; sure: number; none: number }
 
 export class Problem extends Error { constructor(public code: number, text: string) { super(text) } }
 

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -127,6 +128,9 @@ func (c *scanner) run(ctx context.Context) {
 		if c.s.db.Setting("onlineFaces") == "1" {
 			c.s.faces.start(false)
 		}
+		if c.s.db.Setting("onlineDetails") == "1" {
+			c.s.lookups.start(false)
+		}
 	}
 }
 
@@ -157,6 +161,7 @@ func (s *Server) Stop() {
 	s.scan.wg.Wait()
 	s.find.end()
 	s.faces.end()
+	s.lookups.end()
 	s.volume.end()
 	s.casting.end()
 	s.copies.end()
@@ -168,23 +173,35 @@ func (s *Server) running(owner route) {
 		return m{"version": Version, "totals": t, "scan": s.scan.state(), "autoApprove": s.db.Setting("autoApprove") == "1",
 			"onlineLyrics": s.db.Setting("onlineLyrics") == "1", "onlineCovers": s.db.Setting("onlineCovers") == "1", "covers": s.find.state(),
 			"onlineFaces": s.db.Setting("onlineFaces") == "1", "faces": s.faces.state(), "volume": s.volume.state(), "copies": s.copies.state(),
-			"speakersAway": s.db.Setting("speakersAway") == "1", "googleKey": s.db.Setting("googleKey") != "", "tidy": s.db.Tidying()}, err
+			"speakersAway": s.db.Setting("speakersAway") == "1", "googleKey": s.db.Setting("googleKey") != "", "tidy": s.db.Tidying(),
+			"onlineDetails": s.db.Setting("onlineDetails") == "1", "fillSure": s.db.Setting("fillSure") != "0", "askApple": s.db.Setting("askApple") == "1", "details": s.lookups.state()}, err
 	})
 	owner("PUT /api/v1/server", func(a *ask) (any, error) {
 		var b struct {
 			AutoApprove, OnlineLyrics, OnlineCovers, OnlineFaces, Measure *bool
-			SpeakersAway                                                  *bool
+			SpeakersAway, OnlineDetails, FillSure, AskApple               *bool
 			GoogleKey                                                     *string
 			Copies                                                        *copyChoice
 		}
 		if err := a.body(&b); err != nil {
 			return nil, err
 		}
-		for k, v := range map[string]*bool{"autoApprove": b.AutoApprove, "onlineLyrics": b.OnlineLyrics, "onlineCovers": b.OnlineCovers, "onlineFaces": b.OnlineFaces, "measure": b.Measure, "speakersAway": b.SpeakersAway} {
+		for k, v := range map[string]*bool{"autoApprove": b.AutoApprove, "onlineLyrics": b.OnlineLyrics, "onlineCovers": b.OnlineCovers, "onlineFaces": b.OnlineFaces, "measure": b.Measure, "speakersAway": b.SpeakersAway, "onlineDetails": b.OnlineDetails, "fillSure": b.FillSure, "askApple": b.AskApple} {
 			if v != nil {
 				if err := s.db.Set(k, map[bool]string{true: "1", false: "0"}[*v]); err != nil {
 					return nil, err
 				}
+			}
+		}
+		if b.OnlineDetails != nil {
+			if *b.OnlineDetails {
+				// Songs added from now on may be filled in by themselves; those already here are shown first.
+				if err := s.db.Set("detailsSince", strconv.FormatInt(time.Now().UnixMilli(), 10)); err != nil {
+					return nil, err
+				}
+				s.lookups.start(false)
+			} else {
+				s.lookups.end()
 			}
 		}
 		if b.Copies != nil {

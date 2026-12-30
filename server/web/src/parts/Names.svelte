@@ -2,7 +2,9 @@
   // Tidying song names: what would change in a library that was already here, and what was changed.
   import { day, get, many, post, type Change } from '../api'
   import { notes, over, player, renamed, trying, undo } from '../state.svelte'
+  import type { Snippet } from 'svelte'
   import Switch from './Switch.svelte'
+  let { children }: { children?: Snippet } = $props() // stands above the history, which can grow long
 
   type Proposal = { id: string; path: string; changes: { field: string; was: string; now: string }[]; kinds: string[]; unsure: boolean }
   type V = { state: 'on' | 'off' | 'ask'; changes: Proposal[]; history: Change[]; scanning: boolean }
@@ -41,7 +43,7 @@
     busy = false
   }
   const which = (c: Change) => (c.songs === 1 ? c.label : c.label ? `songs in ${c.label}` : many(c.songs, 'song'))
-  const what = (c: Change) => (c.kind === 'tidy' ? 'Tidied names' : c.kind === 'reset' ? `Back to the file’s details: ${which(c)}` : `You edited ${which(c)}`)
+  const what = (c: Change) => (c.kind === 'tidy' ? 'Tidied names' : c.kind === 'found' ? `Found details for ${which(c)}` : c.kind === 'reset' ? `Back to the file’s details: ${which(c)}` : `You edited ${which(c)}`)
   const when = (at: number) => day(at, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 </script>
 
@@ -75,6 +77,7 @@
         <button type="button" class="p solid" style="padding:0 22px" disabled={busy || v.scanning || (!!v.changes.length && !count)} onclick={() => set(true, v!.changes.filter((p) => !on(p)).map((p) => p.id))}>{busy ? 'Working…' : v.changes.length ? `Tidy ${many(count, 'song')}` : 'Turn on tidying'}</button></div>
     </section>
   {/if}
+  {@render children?.()}
   {#if v.history.length}
     <section class="sec"><h2>Changes</h2><p class="soft">Undo puts back what a change did. Anything you changed again afterwards stays.</p>
       <div>{#each v.history as c (c.id)}<div class="set"><span style="flex:1;min-width:0"><b class="cut">{what(c)}</b><span class="small soft" style="display:block">{when(c.at)} · {many(c.songs, 'song')}</span></span><button type="button" class="f" disabled={busy} onclick={() => take(c)} aria-label="Undo: {what(c)}">Undo</button></div>{/each}</div></section>

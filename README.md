@@ -18,7 +18,8 @@ program with the web player and the database inside.
 - **Several people**, each with their own playlists and history, and an owner who runs the server
 - **Requests**: people paste a link to a song or playlist, and the owner decides what to add
 - **Tidy up**: take website names and other junk out of song names, find missing covers, and join albums or artists that
-  messy tags split. The owner can see and correct any song's details, and undo it. Your files are never changed
+  messy tags split. The owner can see and correct any song's details, and undo it. Missing artists, albums and
+  years can be looked up online, off until you switch it on, and checked while your file plays. Your files are never changed
 
 Both the web player and the Android app play on **Google Cast** speakers and TVs. The app adds **downloads**
 for offline listening and the music already on your phone.
