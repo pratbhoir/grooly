@@ -12,6 +12,9 @@ From another device use the computer's address, such as `http://192.168.1.20:197
 | `-data` | `GROOLY_DATA` | Where accounts, playlists and history are kept (default `data`) |
 | `-addr` | `GROOLY_ADDR` | Address and port (default `:1971`) |
 | `-reset-password NAME` | | Gives someone a new password |
+| `-health` | | Asks the running server if it is well. Used by Docker |
+| | `GROOLY_MUSIC` | A music folder to add at the first start |
+| | `GROOLY_URL` | The address phones should use when you open Grooly as `localhost` |
 | | `GROOLY_FFMPEG` | Where ffmpeg is, when it is not in the `ffmpeg` folder or on the PATH |
 
 To connect the phone app, open Settings, Devices, Show code, and scan it with Grooly on the phone. Each code works once, for five minutes.
@@ -34,6 +37,10 @@ Settings, Playback decides how songs follow each other (as they are, without a g
 
 Grooly only reads the music folders. The one exception is a file the owner adds on the Requests page; it never replaces a file.
 Outside your home, put it behind HTTPS (a reverse proxy) or use a VPN.
+
+## Docker
+
+`docker build -t grooly .` makes an image with everything in it. See [Grooly with Docker](../docs/docker.md).
 
 ## Build
 

@@ -1,0 +1,43 @@
+# Grooly with Docker. Put a file called .env next to this one that says where your music is:
+#
+#   MUSIC=/home/me/Music
+#
+# then run:  docker compose up -d
+# and open:  http://localhost:1971   (the setup code is in:  docker compose logs)
+
+name: grooly
+
+services:
+  grooly:
+    image: ${IMAGE:-ghcr.io/pratbhoir/grooly:latest}
+    container_name: grooly
+    restart: unless-stopped
+    ports:
+      - "${PORT:-1971}:1971"
+    # The user Grooly runs as. It must be allowed to read your music. See "id -u" and "id -g".
+    user: "${PUID:-1000}:${PGID:-1000}"
+    environment:
+      TZ: ${TZ:-Etc/UTC}
+      # The address phones should use. Only needed when you open Grooly as "localhost".
+      GROOLY_URL: ${GROOLY_URL:-}
+    volumes:
+      # Accounts, playlists, history and covers.
+      - ${DATA:-data}:/data
+      # Your music. Grooly only reads it; set MUSIC_READ_ONLY=false to add files on the Requests page.
+      - type: bind
+        source: ${MUSIC:?Say where your music is, for example MUSIC=/home/me/Music in a file called .env}
+        target: /music
+        read_only: ${MUSIC_READ_ONLY:-true}
+        bind:
+          create_host_path: false
+    # Grooly needs no special rights, so it gets none.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  data:

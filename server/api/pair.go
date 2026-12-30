@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -67,9 +68,13 @@ func (s *Server) pairing(open, user route) {
 		if err != nil || u.Host == "" || u.Scheme != "http" && u.Scheme != "https" || len(b.Address) > 300 {
 			return nil, bad(400, "Grooly did not understand this request.")
 		}
+		ways := reach(u, os.Getenv("GROOLY_URL"), os.Getenv("GROOLY_CONTAINER") != "")
+		if len(ways) == 0 {
+			return nil, bad(409, "Open Grooly at this computer's network address, such as http://192.168.1.20:1971, and show the code there. The phone cannot use “localhost”.")
+		}
 		code := s.pairs.add(a.token)
 		l := []spot{}
-		for _, at := range reach(u) {
+		for _, at := range ways {
 			c, err := qr.Encode(at+" "+code, qr.M)
 			if err != nil {
 				return nil, err
@@ -111,11 +116,18 @@ func (s *Server) pairing(open, user route) {
 }
 
 // reach lists the addresses a phone may use. "localhost" only means something on this computer,
-// so it is replaced by the computer's addresses on the home network, the likeliest first.
-func reach(u *url.URL) []string {
+// so it is replaced by the address the owner set, or else by the computer's addresses on the home
+// network, the likeliest first. In a container those lead nowhere, so there are none.
+func reach(u *url.URL, set string, container bool) []string {
 	h := u.Hostname()
 	if ip := net.ParseIP(h); h != "localhost" && !strings.HasSuffix(h, ".localhost") && (ip == nil || !ip.IsLoopback()) {
 		return []string{u.Scheme + "://" + u.Host}
+	}
+	if set != "" {
+		return []string{strings.TrimRight(set, "/")}
+	}
+	if container {
+		return nil
 	}
 	main := ""
 	if c, err := net.Dial("udp4", "192.0.2.1:9"); err == nil { // sends nothing, only asks which way out is used

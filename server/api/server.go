@@ -21,7 +21,8 @@ import (
 	"grooly/store"
 )
 
-const Version = "0.1.0"
+// Version may be set when building: -ldflags "-X grooly/api.Version=1.2.3".
+var Version = "0.1.0"
 
 type Server struct {
 	Data      string

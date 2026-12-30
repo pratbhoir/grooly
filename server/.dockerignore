@@ -1,0 +1,14 @@
+*
+!api
+!links
+!store
+!tone
+!web
+!main.go
+!go.mod
+!go.sum
+!LICENSE
+web/node_modules
+web/dist
+**/*_test.go
+**/*.log

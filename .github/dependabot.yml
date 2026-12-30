@@ -1,0 +1,11 @@
+# Once a month, one pull request with newer versions of what the pipeline and the image are built from.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+    groups: { actions: { patterns: ["*"] } }
+  - package-ecosystem: docker
+    directory: /server
+    schedule: { interval: monthly }
+    groups: { images: { patterns: ["*"] } }

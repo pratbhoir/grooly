@@ -89,6 +89,36 @@ func TestSongKeepsItsID(t *testing.T) {
 	}
 }
 
+// From Windows to Docker, or to another drive: the same files are somewhere else, and nothing is lost.
+func TestLibraryMovesToAnotherPlace(t *testing.T) {
+	l := newLib(t)
+	next := filepath.Join(t.TempDir(), "music")
+	for n, s := range []string{"One", "Two", "Three"} {
+		tone.Write(t, l.p("A/"+s+".mp3"), byte(n+1), s, "Adele", "25")
+		tone.Write(t, filepath.Join(next, "A", s+".mp3"), byte(n+1), s, "Adele", "25")
+	}
+	l.scan()
+	ids := map[string]int64{}
+	for _, s := range []string{"One", "Two", "Three"} {
+		ids[s] = l.find(s).ID
+	}
+	f, _ := l.Folders()
+	if err := l.RemoveFolder(f[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.AddFolder(next, ""); err != nil {
+		t.Fatal(err)
+	}
+	if r := l.scan(); r.New != 0 || r.Moved != 3 {
+		t.Fatalf("%+v", r)
+	}
+	for s, id := range ids {
+		if x := l.find(s); x.ID != id || !x.Playable {
+			t.Fatal(s, x)
+		}
+	}
+}
+
 func TestMissingComesBack(t *testing.T) {
 	l := newLib(t)
 	tone.Write(t, l.p("a.mp3"), 1, "Alpha", "X", "Y")

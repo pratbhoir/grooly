@@ -34,13 +34,79 @@ func main() {
 	data := flag.String("data", env("GROOLY_DATA", "data"), "where Grooly keeps its library, covers and accounts")
 	addr := flag.String("addr", env("GROOLY_ADDR", ":1971"), "address to answer on; 127.0.0.1:1971 is this computer only")
 	reset := flag.String("reset-password", "", "give this person a new password, show it, and stop")
+	health := flag.Bool("health", false, "ask the running server if it is well, and stop")
 	flag.Parse()
+	if *health {
+		if err := well(*addr); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if err := run(*data, *addr, *reset); err != nil {
 		log.Fatal(err)
 	}
 }
 
+// well asks the server on this computer to say hello.
+func well(addr string) error {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return err
+	}
+	if ip := net.ParseIP(host); host == "" || ip != nil && ip.IsUnspecified() {
+		host = "127.0.0.1"
+	}
+	c := http.Client{Timeout: 4 * time.Second}
+	r, err := c.Get("http://" + net.JoinHostPort(host, port) + "/api/v1/hello")
+	if err != nil {
+		return err
+	}
+	r.Body.Close()
+	if r.StatusCode != 200 {
+		return errors.New(r.Status)
+	}
+	return nil
+}
+
+// writable finds out early, and says plainly, when Grooly may not keep anything in its folder.
+func writable(data string) error {
+	err := os.MkdirAll(data, 0o700)
+	if err == nil {
+		var f *os.File
+		if f, err = os.CreateTemp(data, ".try-*"); err == nil {
+			f.Close()
+			return os.Remove(f.Name())
+		}
+	}
+	who := ""
+	if id := os.Getuid(); id >= 0 {
+		who = fmt.Sprintf(" It runs as user %d, group %d: give that user the folder, or run Grooly as the folder's owner.", id, os.Getgid())
+	}
+	return fmt.Errorf("Grooly cannot write to its data folder %s (%w).%s", data, err, who)
+}
+
+// firstFolder adds the folder that GROOLY_MUSIC names, once. An owner who removes it later is not overruled.
+func firstFolder(db *store.Store, path string) {
+	if path == "" || db.Setting("firstFolder") != "" {
+		return
+	}
+	if l, err := db.Folders(); err != nil || len(l) > 0 {
+		return
+	}
+	if err := db.AddFolder(path, ""); err != nil {
+		log.Printf("Music folder %s: %v", path, err)
+		return
+	}
+	if err := db.Set("firstFolder", path); err != nil {
+		log.Print(err)
+	}
+	log.Printf("Reading the music in %s", path)
+}
+
 func run(data, addr, reset string) error {
+	if err := writable(data); err != nil {
+		return err
+	}
 	db, err := store.Open(filepath.Join(data, "grooly.db"))
 	if err != nil {
 		return err
@@ -63,6 +129,7 @@ func run(data, addr, reset string) error {
 		}
 		return fmt.Errorf("nobody is called %q", reset)
 	}
+	firstFolder(db, os.Getenv("GROOLY_MUSIC"))
 	s := api.New(db, data, web.Files())
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {

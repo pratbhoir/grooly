@@ -10,6 +10,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -520,5 +521,30 @@ func TestPairing(t *testing.T) {
 		if strings.Contains(a.Address, "127.") || !strings.HasSuffix(a.Address, ":1971") {
 			t.Fatal(a.Address)
 		}
+	}
+}
+
+func TestAddressForPhones(t *testing.T) {
+	for _, x := range []struct {
+		seen, set string
+		container bool
+		want      string
+	}{
+		{"http://192.168.1.20:1971", "", true, "http://192.168.1.20:1971"},
+		{"http://192.168.1.20:1971", "https://music.example", true, "http://192.168.1.20:1971"},
+		{"http://localhost:1971", "https://music.example/", true, "https://music.example"},
+		{"http://127.0.0.1:1971", "http://192.168.1.20:8080", false, "http://192.168.1.20:8080"},
+		{"http://localhost:1971", "", true, ""}, // the container's own address would lead nowhere
+	} {
+		u, _ := url.Parse(x.seen)
+		if got := strings.Join(reach(u, x.set, x.container), " "); got != x.want {
+			t.Errorf("%+v: %q", x, got)
+		}
+	}
+	r := newRig(t)
+	o := r.signin("Owner", "owner", "")
+	t.Setenv("GROOLY_CONTAINER", "1")
+	if c, b, _ := r.do(o, "POST", "/api/v1/pair", m{"address": "http://localhost:1971"}); c != 409 || !strings.Contains(string(b), "network address") {
+		t.Fatal(c, string(b))
 	}
 }

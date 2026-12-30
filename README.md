@@ -7,7 +7,7 @@
 Grooly plays the music files you already own, from your own computer, on all your devices. The server is a single
 program with the web player and the database inside.
 
-> **Early version.** It works and is tested, but there are no ready-made downloads yet: you build it yourself.
+> **Early version.** It works and is tested, but you still build the Android app yourself.
 
 ## What it does
 
@@ -29,6 +29,18 @@ The Android app adds **downloads** for offline listening, the music already on y
 ![The Android app: home, now playing, an album and an artist](docs/phone.png)
 
 ## Start
+
+With [Docker](https://docs.docker.com/get-docker/), put [`compose.yaml`](compose.yaml) in a folder and run this there, with
+your own music folder:
+
+    echo "MUSIC=/home/me/Music" > .env
+    docker compose up -d
+    docker compose logs
+
+Open http://localhost:1971 and create the owner account with the setup code from the log. Grooly finds your music by
+itself. The [Docker page](docs/docker.md) has the settings, updates and moving an existing library.
+
+### Without Docker
 
 You need [Go](https://go.dev) 1.27 and [Node](https://nodejs.org) 24.
 
@@ -58,6 +70,7 @@ owner can switch each of them on or off. A link pasted on the Requests page is r
 | Folder | What | Licence |
 |---|---|---|
 | [`server`](server) | Server (Go) and web player (Svelte) | [AGPL-3.0](LICENSE) |
+| [`docs/docker.md`](docs/docker.md) | Running it with Docker | |
 | [`app`](app) | Android app (Flutter) | [GPL-3.0](app/LICENSE) |
 
 The pictures show invented artists, songs and covers.

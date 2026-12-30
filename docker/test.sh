@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Tries a Grooly image the way a new user would: with compose.yaml, from the first start to a song.
+#   docker/test.sh IMAGE
+set -euo pipefail
+cd "$(dirname "$0")/.."
+image=${1:?Usage: docker/test.sh IMAGE}
+work=$(mktemp -d)
+mkdir "$work/music" && chmod 755 "$work" "$work/music"
+
+export IMAGE=$image MUSIC=$work/music PORT=${PORT:-19710} COMPOSE_PROJECT_NAME=grooly-test
+at=http://127.0.0.1:$PORT/api/v1
+dc() { docker compose -f compose.yaml "$@"; }
+
+ok() { echo "  ok  $*"; }
+fail() { echo "  NOT OK  $*" >&2; exit 1; }
+end() {
+  code=$?
+  [ $code = 0 ] || { echo "--- log"; dc logs --no-color || true; }
+  dc down -v --timeout 10 >/dev/null 2>&1 || true
+  rm -rf "$work"
+  exit $code
+}
+trap end EXIT
+
+healthy() {
+  for _ in $(seq 90); do
+    case $(docker inspect -f '{{.State.Health.Status}}' grooly 2>/dev/null) in healthy) return ;; esac
+    sleep 1
+  done
+  fail "it did not become healthy"
+}
+call() { curl -fsS --max-time 60 -H 'Content-Type: application/json' ${token:+-H "Authorization: Bearer $token"} "$@"; }
+
+echo "Trying $image"
+# The image's own ffmpeg makes the song, so this also proves that ffmpeg works.
+docker run --rm -u 0 --entrypoint ffmpeg -v "$work/music:/out" "$image" -v error \
+  -f lavfi -i sine=frequency=330:duration=20 -ac 2 -metadata title="Small Tide" -metadata artist="Mira Vale" -metadata album="Paper Boats" /out/song.flac
+docker run --rm -u 0 --entrypoint chmod -v "$work/music:/out" "$image" 644 /out/song.flac
+ok "ffmpeg made a song"
+
+dc up -d --quiet-pull
+healthy
+ok "started, and says it is healthy"
+[ "$(docker exec grooly id -u)" = 1000 ] || fail "it does not run as an ordinary user"
+docker exec grooly sh -c 'touch /music/x 2>/dev/null || touch /usr/x 2>/dev/null' && fail "it can write where it should not"
+ok "runs as an ordinary user and can only write to its data"
+
+password=$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')
+curl -fsS "http://127.0.0.1:$PORT/" | grep -q '<title>Grooly' || fail "no web player"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d "{\"name\":\"Test\",\"password\":\"$password\",\"code\":\"wrong\"}" "$at/setup")" = 403 ] || fail "a wrong setup code was taken"
+code=$(dc logs --no-color --no-log-prefix | sed -n 's/.*Setup code.*: \([A-Z0-9-]*\).*/\1/p' | tail -1)
+[ -n "$code" ] || fail "no setup code in the log"
+token=$(call -d "{\"name\":\"Test\",\"password\":\"$password\",\"code\":\"$code\"}" "$at/setup" | jq -r .token)
+[ -n "$token" ] && [ "$token" != null ] || fail "no account"
+ok "the setup code from the log makes the owner"
+
+song=
+for _ in $(seq 60); do
+  song=$(call "$at/songs?limit=5" | jq -r '.[0].id // empty')
+  [ -n "$song" ] && break
+  sleep 1
+done
+[ -n "$song" ] || fail "the music in /music was not found"
+ok "found the music by itself"
+
+call "$at/songs/$song/audio" -o "$work/whole"
+cmp -s "$work/whole" "$work/music/song.flac" || fail "the song arrived changed"
+[ "$(call -r 0-99 -o /dev/null -w '%{http_code}' "$at/songs/$song/audio")" = 206 ] || fail "no part of a song"
+got=$(call -D - -o "$work/small" "$at/songs/$song/audio?quality=saving&as=opus" | tr -d '\r' | sed -n 's/^grooly-quality: //Ip')
+[ "$got" = saving ] && [ "$(wc -c < "$work/small")" -lt "$(wc -c < "$work/whole")" ] || fail "no smaller file ($got)"
+ok "plays the song, a part of it, and a smaller copy"
+
+[ "$(call -X POST -o /dev/null -w '%{http_code}' -d '{"address":"http://192.168.1.20:1971"}' "$at/pair")" = 200 ] || fail "no code for phones"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"address":"http://localhost:1971"}' "$at/pair")" = 409 ] || fail "phones were sent to the container's own address"
+ok "sends phones to an address they can reach"
+
+begin=$(date +%s)
+dc stop --timeout 30
+[ $(($(date +%s) - begin)) -lt 25 ] && [ "$(docker inspect -f '{{.State.ExitCode}}' grooly)" = 0 ] || fail "it did not stop properly"
+dc up -d --force-recreate
+healthy
+[ "$(call "$at/songs?limit=5" | jq -r '.[0].id')" = "$song" ] || fail "the library was lost"
+docker exec grooly grooly -reset-password Test | grep -q 'New password for Test' || fail "no new password"
+ok "stops cleanly, and a new container keeps accounts and library"
+echo "All good. $(docker image inspect -f '{{.Size}}' "$image" | awk '{printf "Image size: %.0f MB", $1 / 1e6}')"
