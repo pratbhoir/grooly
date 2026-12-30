@@ -1,29 +1,33 @@
 <script lang="ts">
-  // Looking up what songs lack, and reviewing what was found.
-  import { del, get, many, post, put, type Change, type Health, type Review } from '../api'
-  import { notes, over, renamed, trying, undo } from '../state.svelte'
+  // The songs of the library: what they lack, what waits for the owner, and going through it.
+  import { del, get, many, post, put, type Health, type Review as Song } from '../api'
+  import { over, router, trying } from '../state.svelte'
   import type { Look } from './Tidy.svelte'
-  import Match from './Match.svelte'
-  import AlbumMatch from './AlbumMatch.svelte'
-  import Problems from './Problems.svelte'
-  import { grouped } from '../albums'
-  let { on: covers }: { on: boolean } = $props() // covers are looked for online
-  import Switch from './Switch.svelte'
+  import Icon from './Icon.svelte'
   import Names from './Names.svelte'
+  import Problems from './Problems.svelte'
+  import Review, { type State } from './Review.svelte'
+  import Switch from './Switch.svelte'
+  let { on: covers }: { on: boolean } = $props() // covers are looked for online
 
-  type State = 'check' | 'sure' | 'none'
-  type V = { on: boolean; apple: boolean; fill: boolean; run: Look; health: Health; songs: Review[] }
-  let v = $state.raw<V | null>(null), tab = $state<State | ''>(''), error = $state(''), busy = $state(false), shown = $state(8)
+  type V = { on: boolean; apple: boolean; fill: boolean; run: Look; health: Health; songs: Song[] }
+  let v = $state.raw<V | null>(null), tab = $state<State | ''>(''), error = $state(''), busy = $state(false)
+  const reviewing = $derived(new URLSearchParams(router.path.split('?')[1] ?? '').get('view') === 'review')
   let asked = 0
   async function load() {
     const n = ++asked
     try {
       let x = await get<V>('/found?state=' + (tab || 'check'))
-      if (!tab && !x.health.check && x.health.sure) { tab = 'sure'; x = await get<V>('/found?state=sure') }
+      // Open on the list that has something in it.
+      if (!tab) {
+        const first = x.health.check ? 'check' : x.health.sure ? 'sure' : x.health.none ? 'none' : 'check'
+        if (first !== 'check') x = await get<V>('/found?state=' + first)
+        if (n === asked) tab = first
+      }
       if (n === asked) { v = x; error = '' }
     } catch (e) { error = (e as Error).message }
   }
-  $effect(() => { tab; over.edited; load() })
+  $effect(() => { tab; over.edited; reviewing; load() })
   // While songs are being looked up the lists grow.
   $effect(() => { if (!v?.run.running) return; const t = setTimeout(load, 3000); return () => clearTimeout(t) })
 
@@ -38,74 +42,88 @@
     const minutes = Math.ceil(((r.all - r.done) * (Date.now() - from.at)) / did / 60000)
     left = minutes <= 1 ? 'About a minute left.' : `About ${minutes.toLocaleString('en')} minutes left.`
   })
-  const items = $derived(grouped(v?.songs ?? []))
+
   let kind = $state('')
+  const waiting = $derived(v ? v.health.check + v.health.sure : 0)
   const show = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  const open = (s: State | '' = '') => { tab = s; router.go('/server?tab=Tidy&of=songs&view=review') }
   const set = async (body: Record<string, boolean>) => { await trying(() => put('/server', body)); await load() }
   const run = async (f: () => Promise<unknown>) => { busy = true; await trying(f); await load(); busy = false }
-  async function all() {
-    busy = true
-    const r = await trying(() => post<Change>('/found/sure'))
-    if (r) {
-      await renamed()
-      if (r.id !== '0') notes.say(`Filled in ${many(r.songs, 'song')}`, { label: 'Undo', run: () => undo(r.id) })
-    }
-    await load()
-    busy = false
-  }
-  const lacks = $derived(v ? ([['artist', 'No artist', v.health.unknown], ['year', 'No year', v.health.noYear], ['cover', 'No cover', v.health.noCover], ['guessed', 'Guessed names', v.health.guessed]] as const) : [])
-  const tabs = $derived(v ? ([['check', 'To check', v.health.check], ['sure', 'Sure', v.health.sure], ['none', 'Not found', v.health.none]] as const) : [])
-  const status = $derived(!v ? '' : v.run.running ? `Looking: ${v.run.done.toLocaleString('en')} of ${v.run.all.toLocaleString('en')}, ${v.run.found.toLocaleString('en')} to see` : v.run.problem ? 'Stopped early' : v.health.waiting ? `${many(v.health.waiting, 'song')} still to look up` : 'Everything has been looked up')
+  const tiles = $derived(v ? ([['', 'All songs', v.health.songs], ['artist', 'Unknown artist', v.health.unknown], ['year', 'No year', v.health.noYear], ['cover', 'No cover', v.health.noCover], ['guessed', 'Guessed names', v.health.guessed]] as const) : [])
 </script>
 
-{#if v && v.health.songs}
-  <ul class="health" aria-label="Library health">
-    <li><button type="button" onclick={() => { kind = ''; show('problems') }}><b>{v.health.songs.toLocaleString('en')}</b><span class="small soft">Songs</span></button></li>
-    {#each lacks as [k, t, n]}<li><button type="button" onclick={() => { kind = k; show('problems') }}><b>{n.toLocaleString('en')}</b><span class="small soft">{t}</span></button></li>{/each}
-    <li><button type="button" onclick={() => show('missing')}><b>{(v.health.check + v.health.sure).toLocaleString('en')}</b><span class="small soft">Waiting for review</span></button></li>
-  </ul>
-  {#if v.health.check + v.health.sure}
-    <div class="panel row" style="justify-content:space-between"><span role="status"><b>{many(v.health.check + v.health.sure, 'match', 'matches')} {v.health.check + v.health.sure === 1 ? 'needs' : 'need'} your eye</b>{#if v.run.filled}<span class="small soft" style="display:block">{many(v.run.filled, 'song was', 'songs were')} filled in by Grooly. Undo is under Changes.</span>{/if}</span>
-      <button type="button" class="f solid" onclick={() => show('missing')}>Review</button></div>
-  {/if}
-{/if}
+{#if error}<p class="err" role="alert">{error}</p><div><button type="button" class="f" onclick={load}>Try again</button></div>
+{:else if !v}<p class="soft" role="status">Loading…</p>
+{:else if reviewing}
+  <div class="row" style="justify-content:space-between">
+    <a class="f back" href="/server?tab=Tidy&of=songs"><Icon name="back" size={20} />Songs overview</a>
+    {#if v.run.running}<span class="small soft" role="status">Looking: {v.run.done.toLocaleString('en')} of {v.run.all.toLocaleString('en')}. {left}</span>{/if}
+  </div>
+  <Review songs={v.songs} health={v.health} bind:tab={() => tab || 'check', (x) => (tab = x)} {covers} changed={load} />
+{:else}
+  <Names>
+    {#if v.health.songs}
+      <ul class="health" aria-label="Library health">
+        {#each tiles as [k, t, n]}<li><button type="button" aria-pressed={kind === k && !!k} onclick={() => { kind = k; show('problems') }}><b>{n.toLocaleString('en')}</b><span class="small">{t}</span></button></li>{/each}
+        <li><button type="button" class:loud={waiting > 0} onclick={() => open()}><b>{waiting.toLocaleString('en')}</b><span class="small">Waiting for review</span></button></li>
+      </ul>
 
-<Names>
-<section class="sec" id="missing"><h2>Missing details</h2>
-  {#if error}<p class="err" role="alert">{error}</p><div><button type="button" class="f" onclick={load}>Try again</button></div>
-  {:else if !v}<p class="soft" role="status">Loading…</p>
-  {:else}
-    <div>
-      <Switch title="Find missing details online" sub="Sends the names of songs that lack details to musicbrainz.org and lrclib.net, and what you type when you search. Your files are not changed." on={v.on} set={(x) => set({ onlineDetails: x })} />
-      {#if v.on}
-        <Switch title="Fill in sure matches for new music" sub="Songs that were already here always wait for you." on={v.fill} set={(x) => set({ fillSure: x })} />
-        <Switch title="Also ask Apple’s music search" sub="It finds more, also misspelt or Hindi titles. Apple’s terms keep its results for promoting its store, so decide whether your use fits." on={v.apple} set={(x) => set({ askApple: x })} />
-        <div class="set"><span style="flex:1;min-width:0" role="status"><b>{status}</b><span class="small soft cut" style="display:block">{v.run.running ? [v.run.album && 'Now: ' + v.run.album + '.', left, 'You can leave this page.'].filter(Boolean).join(' ') : v.run.problem || (v.run.at && v.run.all ? `Last time: ${(v.run.filled ?? 0).toLocaleString('en')} filled in, ${v.run.found.toLocaleString('en')} for you to check.` : 'About one song a second, so a large library takes a while.')}</span>{#if v.run.running && v.run.all}<span class="track"><span style="width:{(100 * v.run.done) / v.run.all}%"></span></span>{/if}</span>
-          {#if v.run.running}<button type="button" class="f" disabled={busy} onclick={() => run(() => del('/found/run'))}>Pause</button>{:else}<button type="button" class="f" disabled={busy || !v.health.waiting} onclick={() => run(() => post('/found/run'))}>Carry on</button>{/if}</div>
-      {/if}
-    </div>
-    {#if v.health.check || v.health.sure || v.health.none}
-      <div class="tabs" role="group" aria-label="What was found">{#each tabs as [k, t, n]}<button type="button" class="f" aria-pressed={(tab || 'check') === k} onclick={() => { tab = k; shown = 8 }}>{t} {n}</button>{/each}</div>
-      {#if (tab || 'check') === 'sure' && v.songs.length}
-        <div class="row" style="justify-content:space-between"><p class="soft">Two services agree, or the album matches your file. Only empty details are filled.</p><button type="button" class="p solid" style="padding:0 22px" disabled={busy} onclick={all}>Fill in all {v.health.sure.toLocaleString('en')}</button></div>
-      {/if}
-      {#if v.songs.length}<p class="small soft keys">With a card selected: Space plays, ↑ ↓ move, Enter applies, S skips. Listening here does not count as a play.</p>{/if}
-      {#each items.slice(0, shown) as s (s.id)}{#if 'options' in s}<AlbumMatch v={s} changed={load} {covers} />{:else}<Match v={s} changed={load} {covers} />{/if}{:else}<p class="soft">Nothing here.</p>{/each}
-      {#if items.length > shown}<div><button type="button" class="p" style="padding:0 22px" onclick={() => (shown += 20)}>Show more ({items.length - shown} left)</button></div>{/if}
+      <section class="panel banner" aria-label="Finding details">
+        <span class="text" role="status">
+          {#if v.run.running}
+            <b>Finding details: {v.run.done.toLocaleString('en')} of {v.run.all.toLocaleString('en')}</b>
+            <span class="small soft cut">{[v.run.album && 'Now: ' + v.run.album + '.', left, 'You can leave this page.'].filter(Boolean).join(' ')}</span>
+            {#if v.run.all}<span class="track"><span style="width:{(100 * v.run.done) / v.run.all}%"></span></span>{/if}
+            {#if waiting}<span class="small soft">{many(waiting, 'match', 'matches')} to check so far. You can start now.</span>{/if}
+          {:else if v.run.problem}<b>Stopped early</b><span class="small soft">{v.run.problem} What is done is kept.</span>
+          {:else if waiting}
+            <b>{many(waiting, 'match', 'matches')} {waiting === 1 ? 'needs' : 'need'} your eye</b>
+            <span class="small soft">{v.run.filled ? `${many(v.run.filled, 'sure match was', 'sure matches were')} filled in by themselves.` : 'Nothing is changed until you apply it.'}</span>
+          {:else if !v.on}<b>Finding details is switched off</b><span class="small soft">Turning it on sends song names, artists, albums and lengths. Your files are never sent.</span>
+          {:else if v.health.waiting}<b>{many(v.health.waiting, 'song')} still to look up</b><span class="small soft">About one song a second.</span>
+          {:else}<b>Everything has been looked up</b><span class="small soft">{v.health.none ? `${many(v.health.none, 'song was', 'songs were')} not found. You can search for them yourself.` : 'New songs are looked up as they arrive.'}</span>{/if}
+        </span>
+        <span class="buttons">
+          {#if v.run.running}<button type="button" class="f" disabled={busy} onclick={() => run(() => del('/found/run'))}>Pause</button>
+          {:else if v.on && v.health.waiting}<button type="button" class="f" disabled={busy} onclick={() => run(() => post('/found/run'))}>Carry on</button>{/if}
+          {#if !v.on && !waiting}<button type="button" class="f solid" onclick={() => set({ onlineDetails: true })}>Turn on</button>{/if}
+          {#if v.run.filled}<button type="button" class="f" onclick={() => show('changes')}>See what was filled</button>{/if}
+          {#if waiting}<button type="button" class="f solid" onclick={() => open()}>Review {waiting.toLocaleString('en')}</button>
+          {:else if v.health.none}<button type="button" class="f" onclick={() => open('none')}>See the {v.health.none.toLocaleString('en')} not found</button>{/if}
+        </span>
+      </section>
     {/if}
-  {/if}
-</section>
-{#if v}<Problems bind:kind online={v.on} changed={load} />{/if}
-</Names>
+
+    <Problems bind:kind online={v.on} changed={load} />
+
+    {#if v.health.songs}
+      <section class="sec"><h2>Finding details online</h2>
+        <div>
+          <Switch title="Find missing details online" sub="Sends the names of songs that lack details to musicbrainz.org and lrclib.net, and what you type when you search. Your files are not changed." on={v.on} set={(x) => set({ onlineDetails: x })} />
+          {#if v.on}
+            <Switch title="Fill in sure matches for new music" sub="Songs that were already here always wait for you." on={v.fill} set={(x) => set({ fillSure: x })} />
+            <Switch title="Also ask Apple’s music search" sub="It finds more, also misspelt or Hindi titles. Apple’s terms keep its results for promoting its store, so decide whether your use fits." on={v.apple} set={(x) => set({ askApple: x })} />
+          {/if}
+        </div>
+      </section>
+    {/if}
+  </Names>
+{/if}
 
 <style>
   .health { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 12px }
   .health li { display: flex; min-width: 0 }
-  .health button { flex: 1; display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 16px 18px; border: 0; border-radius: 16px; background: rgba(255,255,255,.07); color: #fff; font: inherit; cursor: pointer }
-  .health button:hover { background: rgba(255,255,255,.12) }
-  @media (max-width: 760px) { .keys { display: none } .health { grid-template-columns: repeat(2, minmax(0, 1fr)) } }
+  .health button { flex: 1; display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 16px; border: 0; border-radius: 12px; background: #1d1d1d; color: #fff; font: inherit; cursor: pointer }
+  .health button:hover { background: #2a2a2a }
+  .health button[aria-pressed=true] { box-shadow: inset 0 0 0 2px #fff }
+  .health button.loud { background: #fff; color: #0f0f0f }
   .health b { font-size: 28px; line-height: 34px; font-weight: 700 }
-  .set b { display: block; font-size: 16px; line-height: 22px; font-weight: 500 }
-  .track { display: block; height: 6px; border-radius: 3px; background: rgba(255,255,255,.16); overflow: hidden; margin-top: 10px }
+  .banner { display: flex; align-items: center; gap: 16px; flex-wrap: wrap }
+  .text { flex: 1; min-width: 240px; display: flex; flex-direction: column; gap: 2px }
+  .text b { font-weight: 500; font-size: 16px; line-height: 22px }
+  .buttons { display: flex; gap: 10px; flex-wrap: wrap }
+  .track { display: block; height: 6px; border-radius: 3px; background: rgba(255,255,255,.16); overflow: hidden; margin: 8px 0 }
   .track span { display: block; height: 100%; background: #fff; transition: width .4s }
+  .back { display: inline-flex; align-items: center; gap: 8px; text-decoration: none }
+  @media (max-width: 760px) { .health { grid-template-columns: repeat(2, minmax(0, 1fr)) } }
 </style>

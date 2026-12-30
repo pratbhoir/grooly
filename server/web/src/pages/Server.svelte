@@ -5,9 +5,10 @@
   import Mosaic from '../parts/Mosaic.svelte'
   import Switch from '../parts/Switch.svelte'
   import Tabs from '../parts/Tabs.svelte'
+  import Reading from '../parts/Reading.svelte'
   import Tidy, { type Look } from '../parts/Tidy.svelte'
   type Scan = { running: boolean; folder: string; done: number; all: number; at: number; new: number; changed: number; missing: number; problems: string[] | null }
-  type S = { version: string; totals: { songs: number; albums: number; artists: number; ms: number; bytes: number; missing: number }; scan: Scan; autoApprove: boolean; onlineLyrics: boolean; onlineCovers: boolean; covers: Look; onlineFaces: boolean; faces: Look; volume: Volume; copies: Copies; speakersAway: boolean; googleKey: boolean }
+  type S = { version: string; totals: { songs: number; albums: number; artists: number; ms: number; bytes: number; missing: number }; scan: Scan; autoApprove: boolean; onlineLyrics: boolean; onlineCovers: boolean; covers: Look; onlineFaces: boolean; faces: Look; volume: Volume; copies: Copies; speakersAway: boolean; googleKey: boolean; onlineDetails: boolean; tidy: string }
   type Volume = { ready: boolean; on: boolean; running: boolean; paused: boolean; waiting: boolean; done: number; all: number; problem: string }
   type Copies = { ready: boolean; offer: boolean; highest: Quality; most: number; limit: number; used: number; count: number; making: number }
   type Quality = 'original' | 'high' | 'normal' | 'saving'
@@ -74,7 +75,7 @@
 <header class="head" style="flex-wrap:wrap"><div><h1>This server</h1><p style="color:#d0d0d0">Only the owner sees this page. Grooly does not show the owner what other people play.</p></div><a class="p" href="/settings"><Icon name="back" size={22} />Back to settings</a></header>
 <Tabs label="Server" tabs={[['People', 'People'], ['Requests', waiting.length ? `Requests (${waiting.length})` : 'Requests'], ['Folders', 'Music folders'], ['Tidy', 'Tidy up'], ['Server', 'Server']]} value={tab} pick={(k) => router.go('/server?tab=' + k, true)} />
 {#if error}<p class="err" role="alert">{error}</p>{/if}
-{#if s?.scan.running}<section class="panel" role="status"><div class="head"><b>{s.scan.all ? `Reading music: ${s.scan.done.toLocaleString('en')} of ${s.scan.all.toLocaleString('en')}` : 'Looking for changes'}</b></div><p class="small soft cut">{s.scan.folder}</p><div class="track"><span style="width:{s.scan.all ? (100 * s.scan.done) / s.scan.all : 0}%"></span></div></section>{/if}
+{#if s?.scan.running}<Reading done={s.scan.done} all={s.scan.all} online={s.onlineDetails} tidy={s.tidy === 'on'} />{#if tab === 'Folders' && s.scan.folder}<p class="small soft cut">Now reading {s.scan.folder}</p>{/if}{/if}
 
 {#if tab === 'People'}
   <ul class="cards many">{#each users as u (u.id)}

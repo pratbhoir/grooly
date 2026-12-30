@@ -1,6 +1,10 @@
 package store
 
-import "testing"
+import (
+	"testing"
+
+	"grooly/tone"
+)
 
 func TestANewTagReplacesWhatWasFoundOnline(t *testing.T) {
 	was := raw{Title: "Old", Album: "Downloads", Year: 0, Guess: guessAlbum}
@@ -27,5 +31,25 @@ func TestTrackNumbersAtTheStartOfNames(t *testing.T) {
 		if got != want {
 			t.Errorf("%q: %q", name, got)
 		}
+	}
+}
+
+func TestProblemsInOneFolder(t *testing.T) {
+	l := newLib(t)
+	for i, p := range []string{"one/a.mp3", "one/sub/b.mp3", "onetwo/c.mp3"} {
+		tone.Write(t, l.p(p), byte(i+1), "Song "+p, "Sam Lee", "Album "+p)
+	}
+	l.scan()
+	all, n, err := l.Problems(l.me, "year", "", 100)
+	if err != nil || n != 3 || len(all) != 3 {
+		t.Fatal(n, err)
+	}
+	folders, err := l.ProblemFolders()
+	if err != nil || len(folders) != 3 || folders[0] != l.p("one") {
+		t.Fatal(folders, err)
+	}
+	// "onetwo" only starts the same, so it is another folder.
+	if _, n, err = l.Problems(l.me, "year", l.p("one"), 100); err != nil || n != 2 {
+		t.Fatal(n, err)
 	}
 }

@@ -1,5 +1,6 @@
 // Drawn for Grooly on a 24 by 24 grid.
 export const icons = {
+  "alert": "<path d=\"M12 4 21 19.500H3z\"/><path d=\"M12 10v4.500M12 17.200v.100\"/>",
   "home": "<path d=\"M4 11 12 4l8 7v8.500h-5.500V14h-5v5.500H4z\"/>",
   "search": "<circle cx=\"11\" cy=\"11\" r=\"6.500\"/><path d=\"m16 16 4.500 4.500\"/>",
   "lib": "<path d=\"M5 5v14M10 5v14M15 5.500l4 13.500\"/>",

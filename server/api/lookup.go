@@ -481,8 +481,12 @@ func (s *Server) lookingUp(owner route) {
 		return m{"songs": len(l)}, nil
 	})
 	owner("GET /api/v1/problems", func(a *ask) (any, error) {
-		l, all, err := s.db.Problems(a.user.ID, a.q("kind"), a.limit(100, 2000))
-		return m{"songs": l, "all": all}, err
+		l, all, err := s.db.Problems(a.user.ID, a.q("kind"), a.q("in"), a.limit(100, 2000))
+		if err != nil {
+			return nil, err
+		}
+		folders, err := s.db.ProblemFolders()
+		return m{"songs": l, "all": all, "folders": folders}, err
 	})
 	owner("POST /api/v1/found/all", func(a *ask) (any, error) {
 		if err := on(); err != nil {

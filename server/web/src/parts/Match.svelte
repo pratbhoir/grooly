@@ -1,20 +1,33 @@
 <script lang="ts">
   // One song and what was found for it: listen, compare, tick what to use, or search again.
+  import { untrack } from 'svelte'
   import { clock, post, type Change, type Review, type Song } from '../api'
   import { notes, over, renamed, trying, undo } from '../state.svelte'
   import { keys } from '../keys'
   import Cover from './Cover.svelte'
+  import Compare from './Compare.svelte'
+  import Icon from './Icon.svelte'
+  import Tag from './Tag.svelte'
+  import { giveCover, hasCover } from '../covers'
   import Listen from './Listen.svelte'
-  let { v, changed, covers = false }: { v: Review; changed: (next?: Review) => unknown; covers?: boolean } = $props()
+  let { v, changed, covers = false, move }: { v: Review; changed: (next?: Review) => unknown; covers?: boolean; move?: (by: number) => void } = $props()
   let listen = $state<ReturnType<typeof Listen>>()
 
   const names: Record<string, string> = { title: 'Title', artist: 'Artists', album: 'Album', albumArtist: 'Album artist', year: 'Year', genre: 'Genre' }
   let pick = $state(0), busy = $state(false), error = $state(''), searching = $state(false), q = $state(''), every = $state(false)
   let ticked = $state<Record<string, boolean>>({})
   const c = $derived(v.found[pick] ?? v.found[0])
-  $effect(() => { v; pick = 0; ticked = {}; error = ''; searching = false; every = false; q = v.query })
+  // Only another answer starts the card again: the list is read anew while Grooly is still looking.
+  const sig = $derived(v.id + v.state + JSON.stringify(v.found))
+  $effect(() => { sig; untrack(() => { pick = 0; ticked = {}; error = ''; searching = false; every = false; q = v.query }) })
+  // A cover is offered with the album it belongs to, and ticked only where the song has none.
+  let has = $state<boolean | null>(null), coverOn = $state<boolean | null>(null)
+  $effect(() => { sig; pick; untrack(() => { coverOn = null }) })
+  $effect(() => { const id = v.id; hasCover(id).then((x) => (has = x)) })
   const on = (f: string) => ticked[f] ?? !!c?.changes.some((d) => d.field === f && (d.missing || (v.replace && !d.yours)))
   const chosen = $derived(c?.changes.filter((d) => on(d.field)).map((d) => d.field) ?? [])
+  const withCover = $derived(covers && !!c?.group && has !== null && (!c.changes.some((d) => d.field === 'album') || on('album')))
+  const takeCover = $derived(withCover && (coverOn ?? !has))
   const file = $derived(v.path.split(/[\\/]/).slice(-2).join('/'))
   const length = (off: number, ms: number) => !ms ? 'length not given' : Math.abs(off) <= 3000 ? `${clock(ms)}, same length` : `${clock(ms)}, ${Math.round(Math.abs(off) / 1000)} s ${off > 0 ? 'longer' : 'shorter'}`
   const about = (x: (typeof v.found)[number]) => [x.album, x.year || ''].filter(Boolean).join(' · ')
@@ -32,13 +45,22 @@
     const l = await trying(() => post<Song[]>('/songs/these', { ids: [v.id] }))
     if (l?.length) over.edit = l
   }
+  const rows = $derived([
+    ...(c?.changes.map((d) => ({ key: d.field, label: names[d.field], now: d.now, to: d.to, on: on(d.field), note: d.yours ? 'you typed this' : undefined })) ?? []),
+    ...(withCover ? [{ key: 'cover', label: 'Cover', now: has ? 'from the file (kept)' : 'none', to: 'from Cover Art Archive', on: takeCover, src: `/api/v1/found/${v.id}/cover?pick=${pick}` }] : []),
+  ])
+  const count = $derived(chosen.length + (takeCover ? 1 : 0))
   async function use() {
-    if (busy || !chosen.length) return
+    if (busy || !count) return
     busy = true
-    const r = await trying(() => post<Change>('/found/take', { takes: [{ id: v.id, pick, fields: chosen }] }))
-    if (r) {
+    const group = c.group!, cover = takeCover
+    const r = chosen.length ? await trying(() => post<Change>('/found/take', { takes: [{ id: v.id, pick, fields: chosen }] })) : null
+    if (r || !chosen.length) {
+      if (cover) await giveCover(v.id, group)
+      if (!chosen.length) await trying(() => post('/found/pass', { ids: [v.id], never: false }))
       await renamed()
-      if (r.id !== '0') notes.say('Details saved', { label: 'Undo', run: () => undo(r.id) })
+      if (r && r.id !== '0') notes.say(cover ? 'Details and cover saved' : 'Details saved', { label: 'Undo', run: () => undo(r.id) })
+      else if (cover) notes.say('Cover saved')
       await changed()
     }
     busy = false
@@ -58,21 +80,23 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-<article class="panel" tabindex="0" aria-label="{v.title}, {v.artist}" onkeydown={(e) => keys(e, { play: () => listen?.toggle(), apply: use, skip: () => pass(false) })}>
+<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+<article class="panel" tabindex="0" aria-label="{v.title}, {v.artist}" onkeydown={(e) => keys(e, { play: () => listen?.toggle(), apply: use, skip: () => pass(false), move })}>
   <div class="who">
-    <div class="pic"><Cover id={v.albumId} size={56} /></div>
+    <div class="pic"><Cover id={v.albumId} size="100%" /></div>
     <div style="min-width:0">
-      <b>{v.title}</b>
+      <b class="name">{v.title}</b>
       <span class="small soft">{v.artist} · {v.album}</span>
       <span class="small soft">{file} · {clock(v.ms)}</span>
+      <Tag state={v.state} />
     </div>
   </div>
-  <Listen bind:this={listen} id={v.id} ms={v.ms} pick={c ? pick : null} />
+  {#key v.id}<Listen bind:this={listen} id={v.id} ms={v.ms} pick={c ? pick : null} match={c?.ms ?? 0} />{/key}
 
   {#if !c}
-    <p class="soft">Nothing was found. Type the name below, with a singer, film or album, or paste a YouTube or Spotify link.</p>
+    <p class="soft">Which song is this? Type it with its singer, film or album, or paste a YouTube or Spotify link.</p>
   {:else}
-    {#if why}<p class="small soft">{why}</p>{/if}
+    {#if why}<p class="why small"><Icon name="alert" size={18} />{why}</p>{/if}
     <fieldset>
       <legend class="small soft">{v.found.length > 1 ? 'Which one is it?' : 'Suggestion'}</legend>
       {#each v.found.slice(0, every || pick > 2 ? v.found.length : 3) as x, i (i)}
@@ -83,20 +107,11 @@
             <span class="small soft">{about(x) || 'No album given'} · {length(x.off, x.ms)} · {x.sources.join(' and ')}</span>
             <span class="marks">{#if x.ms && Math.abs(x.off) <= 3000}<i class="good">Same length</i>{/if}{#if x.sources.length > 1}<i class="good">Sources agree</i>{/if}{#if x.kind === 'compilation'}<i>Compilation</i>{/if}{#if x.ms && Math.abs(x.off) > 20000}<i class="bad">Likely not yours</i>{/if}</span>
           </span>
-          {#if covers && x.group && pick === i}<img class="art" alt="Suggested cover" src="/api/v1/found/{v.id}/cover?pick={i}" onload={(e) => (e.currentTarget as HTMLElement).classList.add('here')} onerror={(e) => (e.currentTarget as HTMLElement).remove()}>{/if}
         </label>
       {/each}
       {#if v.found.length > 3 && !every && pick <= 2}<div><button type="button" class="f" onclick={() => (every = true)}>Show {v.found.length - 3} more</button></div>{/if}
     </fieldset>
-    {#if c.changes.length}
-      <ul>
-        {#each c.changes as d (d.field)}
-          <li><label>
-            <input type="checkbox" checked={on(d.field)} onchange={(e) => (ticked[d.field] = e.currentTarget.checked)}>
-            <span class="line"><span class="small soft">{names[d.field]}</span><span class="was">{d.now || 'Not set'}{#if d.yours}<span class="small"> (you typed this)</span>{/if}</span><span aria-hidden="true" class="soft">→</span><span class="hid">becomes</span><span class="new">{d.to}</span></span>
-          </label></li>
-        {/each}
-      </ul>
+    {#if rows.length}<Compare {rows} set={(k, x) => (k === 'cover' ? (coverOn = x) : (ticked[k] = x))} />
     {:else}<p class="soft">This says the same as what you have.</p>{/if}
   {/if}
 
@@ -108,19 +123,27 @@
   {/if}
   {#if error}<p class="err" role="alert">{error}</p>{/if}
 
-  <div class="row" style="gap:10px">
-    {#if c?.changes.length}<button type="button" class="f solid" disabled={busy || !chosen.length} onclick={use}>Use {chosen.length === 1 ? '1 detail' : `${chosen.length} details`}</button>{/if}
-    {#if c}<button type="button" class="f" aria-expanded={searching} onclick={() => (searching = !searching)}>Not it? Search</button>{/if}
-    <button type="button" class="f" disabled={busy} onclick={byHand}>Type it myself</button>
-    <button type="button" class="f" disabled={busy} onclick={() => pass(false)}>Leave as it is</button>
-    <button type="button" class="f" disabled={busy} onclick={() => pass(true)}>Don’t ask again</button>
+  <div class="actions">
+    <div>
+      <button type="button" class="f" disabled={busy} onclick={() => pass(false)}>{c ? 'Skip' : 'Leave it as it is'}</button>
+      <button type="button" class="f" disabled={busy} onclick={() => pass(true)}>Never suggest this</button>
+      <button type="button" class="f" disabled={busy} onclick={byHand}>Edit by hand</button>
+    </div>
+    <div>
+      {#if c}<button type="button" class="f" aria-expanded={searching} onclick={() => (searching = !searching)}>Search again</button>{/if}
+      {#if rows.length}<button type="button" class="f solid" disabled={busy || !count} onclick={use}>Apply {count === 1 ? '1 detail' : `${count} details`}</button>{/if}
+    </div>
   </div>
 </article>
 
 <style>
   article { display: flex; flex-direction: column; gap: 14px; min-width: 0 }
   .who { display: flex; gap: 14px; align-items: center }
-  .pic { width: 56px; flex: none }
+  .pic { width: 96px; flex: none }
+  .name { font-size: 22px; line-height: 28px; font-weight: 700 }
+  .why { display: flex; gap: 10px; align-items: center; padding: 10px 14px; border-radius: 10px; background: rgba(255,190,80,.13); color: #ffe2b0 }
+  .actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between }
+  .actions > div { display: flex; flex-wrap: wrap; gap: 10px }
   .who b, .who span, .option b, .option span span { display: block; overflow-wrap: anywhere }
   b { font-weight: 500; font-size: 16px; line-height: 22px }
   b .soft { display: inline; font-weight: 400 }
@@ -129,22 +152,13 @@
   legend { padding: 0 0 6px }
   .option { display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(255,255,255,.14); cursor: pointer }
   .option.picked { border-color: #fff }
-  ul { list-style: none; margin: 0; padding: 0 }
-  li + li { border-top: 1px solid rgba(255,255,255,.12) }
-  li label { display: flex; gap: 12px; align-items: flex-start; padding: 10px 0; cursor: pointer }
-  input[type=radio], input[type=checkbox] { width: 20px; height: 20px; accent-color: #fff; flex: none; margin: 1px 0 0 }
-  .line { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto minmax(0, 1fr); gap: 10px; align-items: baseline; overflow-wrap: anywhere; flex: 1; min-width: 0 }
-  .was { color: #b3b3b3 }
-  .new { color: #8fe3a5; font-weight: 500 }
-  input:not(:checked) + .line .new { color: #b3b3b3; font-weight: 400 }
+  input[type=radio] { width: 20px; height: 20px; accent-color: #fff; flex: none; margin: 1px 0 0 }
   .search { gap: 10px; flex-wrap: nowrap }
   .marks { display: flex !important; flex-wrap: wrap; gap: 6px; margin-top: 4px }
   .marks:empty { display: none !important }
   i { font-style: normal; font-size: 12px; font-weight: 500; line-height: 16px; padding: 2px 8px; border-radius: 9px; background: rgba(255,255,255,.1); color: #c4c4c4 }
   i.good { color: #8fe3a5 }
   i.bad { color: #ffb4a9 }
-  .art { width: 56px; height: 56px; border-radius: 8px; object-fit: cover; flex: none; margin-left: auto; display: none }
-  .art:global(.here) { display: block }
   .search .in { flex: 1; min-width: 0 }
-  @media (max-width: 760px) { .line { grid-template-columns: minmax(0, 1fr); gap: 2px } .line > [aria-hidden] { display: none } }
+  @media (max-width: 760px) { .pic { width: 64px } .name { font-size: 18px; line-height: 24px } }
 </style>

@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -89,8 +91,30 @@ var problemKinds = map[string]string{
 	"guessed": guessed,
 }
 
-// Problems lists songs that lack something, and says what.
-func (s *Store) Problems(uid int64, kind string, limit int) ([]Problem, int, error) {
+// ProblemFolders lists the folders that hold a song with something lacking.
+func (s *Store) ProblemFolders() ([]string, error) {
+	var all []string
+	for _, k := range []string{"artist", "year", "cover", "guessed"} {
+		all = append(all, problemKinds[k])
+	}
+	paths, err := list(s.r, one[string], `select f.path from song s join album al on al.id=s.album_id left join song_file x on x.song_id=s.id join file f on f.song_id=s.id and f.missing=0 where `+strings.Join(all, " or "))
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	out := []string{}
+	for _, p := range paths {
+		if d := filepath.Dir(p); !seen[d] {
+			seen[d] = true
+			out = append(out, d)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+// Problems lists songs that lack something, and says what. in narrows it to one folder and those below it.
+func (s *Store) Problems(uid int64, kind, in string, limit int) ([]Problem, int, error) {
 	where := problemKinds[kind]
 	if where == "" {
 		var all []string
@@ -99,9 +123,16 @@ func (s *Store) Problems(uid int64, kind string, limit int) ([]Problem, int, err
 		}
 		where = strings.Join(all, " or ")
 	}
-	from := ` from song s join album al on al.id=s.album_id left join song_file x on x.song_id=s.id where (` + where + `) and exists(select 1 from file f where f.song_id=s.id and f.missing=0)`
+	from := ` from song s join album al on al.id=s.album_id left join song_file x on x.song_id=s.id where (` + where + `) and exists(select 1 from file f where f.song_id=s.id and f.missing=0`
+	var args []any
+	if in != "" {
+		under := strings.TrimRight(in, `/\`) + string(filepath.Separator)
+		from += ` and substr(f.path,1,length(?1))=?1`
+		args = append(args, under)
+	}
+	from += `)`
 	var all int
-	if err := s.r.QueryRow("select count(*)" + from).Scan(&all); err != nil {
+	if err := s.r.QueryRow("select count(*)"+from, args...).Scan(&all); err != nil {
 		return nil, 0, err
 	}
 	type row struct {
@@ -110,7 +141,7 @@ func (s *Store) Problems(uid int64, kind string, limit int) ([]Problem, int, err
 		title, artist, album, guessedNames int
 	}
 	l, err := list(s.r, func(r *sql.Rows, x *row) error { return r.Scan(&x.id, &x.year, &x.gone, &x.guessedNames) },
-		"select s.id,al.year=0,"+coverless+",coalesce(json_extract(x.data,'$.Guess'),0)"+from+" order by al.name collate nocase,al.id,s.disc,s.no,s.id limit ?", limit)
+		"select s.id,al.year=0,"+coverless+",coalesce(json_extract(x.data,'$.Guess'),0)"+from+" order by al.name collate nocase,al.id,s.disc,s.no,s.id limit "+strconv.Itoa(limit), args...)
 	if err != nil {
 		return nil, 0, err
 	}

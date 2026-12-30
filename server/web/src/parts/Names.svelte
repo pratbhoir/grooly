@@ -50,11 +50,7 @@
 {#if error}<div class="empty"><p class="err" role="alert">{error}</p><button type="button" class="f" onclick={load}>Try again</button></div>
 {:else if !v}<p class="soft" role="status">Looking through your songs…</p>
 {:else}
-  {#if v.state === 'on'}
-    <section class="sec"><h2>Tidy names</h2>
-      <div><Switch title="Take junk out of song names" sub="Website names, quality labels and track numbers are left out as music is read. Your files are not changed." on={true} set={off} /></div>
-      <p class="soft">To correct a single song, choose “Edit details” from its menu. For an album, use the album’s menu.</p></section>
-  {:else}
+  {#if v.state !== 'on'}
     <section class="sec"><h2>{v.changes.length ? `${many(v.changes.length, 'song')} can be tidied` : v.state === 'off' ? 'Tidying names is off' : 'Your song names look tidy'}</h2>
       <p class="soft">{v.changes.length ? 'Look through the changes. A song you leave unticked keeps its name as it is, also later. Your music files are not changed, and you can undo this.' : 'Grooly can take website names, quality labels and track numbers out of new music as it is read.'}</p>
       {#if v.scanning}<p class="soft" role="status">Grooly is still reading your music. This list grows until it has finished.</p>{/if}
@@ -79,8 +75,12 @@
     </section>
   {/if}
   {@render children?.()}
+  {#if v.state === 'on'}
+    <section class="sec"><h2>Tidy names</h2>
+      <div><Switch title="Take junk out of song names" sub="Website names, quality labels and track numbers are left out as music is read. Your files are not changed." on={true} set={off} /></div></section>
+  {/if}
   {#if v.history.length}
-    <section class="sec"><h2>Changes</h2><p class="soft">Undo puts back what a change did. Anything you changed again afterwards stays.</p>
+    <section class="sec" id="changes"><h2>Changes</h2><p class="soft">Undo puts back what a change did. Anything you changed again afterwards stays.</p>
       <div>{#each v.history as c (c.id)}<div class="set"><span style="flex:1;min-width:0"><b class="cut">{what(c)}</b><span class="small soft" style="display:block">{when(c.at)} · {many(c.songs, 'song')}</span></span><button type="button" class="f" disabled={busy} onclick={() => take(c)} aria-label="Undo: {what(c)}">Undo</button></div>{/each}</div></section>
   {/if}
 {/if}
