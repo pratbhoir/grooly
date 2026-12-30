@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -133,6 +134,9 @@ func (s *Server) look(a *ask, text string) (looked, error) {
 		}
 		out.Link = ls[0].Clean
 		out.Source = map[string]string{"youtube": "YouTube", "spotify": "Spotify"}[ls[0].Service] + map[bool]string{true: " playlist", false: " song"}[out.Many]
+		if ls[0].Kind == "album" {
+			out.Source = "Spotify album"
+		}
 		if len(ls) > 1 {
 			out.Source = fmt.Sprintf("%d links", len(ls))
 		}
@@ -163,6 +167,17 @@ func (s *Server) follow(a *ask, l links.Link) (name string, want []store.Want, n
 		Title  string
 		Author string `json:"author_name"`
 	}
+	lists := l.Service == "spotify" && s.db.Setting("spotifyLists") == "1"
+	if lists {
+		name, want, err := s.spotifyList(a.Context(), l)
+		if err == nil {
+			if l.Kind == "playlist" && len(want) >= spotifyMost {
+				note = fmt.Sprintf("Spotify shows only the first %d songs of a playlist. If “%s” is longer, paste the others as a list.", spotifyMost, name)
+			}
+			return name, want, note
+		}
+		log.Print("spotify: ", err)
+	}
 	base := s.urls.youtube
 	if l.Service == "spotify" {
 		base = s.urls.spotify
@@ -187,7 +202,10 @@ func (s *Server) follow(a *ask, l links.Link) (name string, want []store.Want, n
 	case "spotify track":
 		return o.Title, []store.Want{{Title: o.Title}}, "Spotify does not say who sings “" + o.Title + "”. Please check the artist."
 	}
-	return o.Title, nil, "Found “" + o.Title + "”, but Spotify does not let other apps list its songs. Paste them as a list instead."
+	if lists {
+		return o.Title, nil, "Found “" + o.Title + "”, but Spotify did not give its songs. Try again later, or paste them as a list."
+	}
+	return o.Title, nil, "Found “" + o.Title + "”. To list its songs, the owner switches on Spotify song lists on the server page. Until then, paste the songs as a list."
 }
 
 func (s *Server) tubeList(a *ask, id, key string) (l []store.Want, err error) {

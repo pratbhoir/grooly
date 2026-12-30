@@ -281,6 +281,10 @@ func (r *rig) send(token string, files map[string][]byte) (out []added) {
 	return
 }
 
+func spotifyPage(entity string) string {
+	return `<html><script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"state":{"data":{"entity":` + entity + `}}}}}</script></html>`
+}
+
 func TestLinksToSongs(t *testing.T) {
 	r := newRig(t)
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
@@ -294,6 +298,15 @@ func TestLinksToSongs(t *testing.T) {
 			} else {
 				io.WriteString(w, `{"items":[{"snippet":{"title":"New One (Official Video)","videoOwnerChannelTitle":"Someone"}}]}`)
 			}
+		case q.URL.Path == "/embed/track/06zJUeKU5KFy50Cho6pDcr":
+			io.WriteString(w, spotifyPage(`{"type":"track","name":"In The End","duration":2000,"artists":[{"name":"Linkin Park"},{"name":"Guest"}]}`))
+		case q.URL.Path == "/embed/album/4aawyAB9vmqN3uQ7FjRGTy":
+			io.WriteString(w, spotifyPage(`{"type":"album","name":"Two","trackList":[{"title":"In The End","subtitle":"Linkin Park,\u00a0Guest","duration":1000,"entityType":"track"},{"title":"Talk","subtitle":"Someone","entityType":"episode"},{"title":"Other","subtitle":"Someone","duration":3000,"entityType":"track"}]}`))
+		case q.URL.Path == "/embed/playlist/1111111111111111111111":
+			one := `{"title":"Other","subtitle":"Someone","entityType":"track"}`
+			io.WriteString(w, spotifyPage(`{"type":"playlist","name":"Long","trackList":[`+strings.Repeat(one+",", 99)+one+`]}`))
+		case strings.HasPrefix(q.URL.Path, "/embed/"): // the page has changed
+			io.WriteString(w, spotifyPage(`{}`))
 		case strings.Contains(u, "watch"):
 			io.WriteString(w, `{"title":"In The End [Official HD Music Video] - Linkin Park","author_name":"Linkin Park"}`)
 		case strings.Contains(u, "playlist?list"):
@@ -327,6 +340,20 @@ func TestLinksToSongs(t *testing.T) {
 	}
 	if l := look("https://open.spotify.com/playlist/37i9dQZF1E4y0CRDTWps4P"); l.Name != "Radio" || len(l.Songs) != 0 || len(l.Notes) != 1 {
 		t.Errorf("%+v", l)
+	}
+	r.get(o, "PUT", "/api/v1/server", m{"spotifyLists": true}, nil)
+	if l := look("https://open.spotify.com/track/06zJUeKU5KFy50Cho6pDcr"); len(l.Songs) != 1 || l.Songs[0].State != "have" || l.Songs[0].Artist != "Linkin Park, Guest" || len(l.Notes) != 0 || l.Source != "Spotify song" {
+		t.Errorf("%+v", l)
+	}
+	if l := look("https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy"); l.Name != "Two" || l.Source != "Spotify album" || len(l.Notes) != 0 || len(l.Songs) != 2 ||
+		l.Songs[0].State != "have" || l.Songs[0].Artist != "Linkin Park, Guest" || l.Songs[1].State != "need" || l.Songs[1].Ms != 3000 {
+		t.Errorf("%+v", l)
+	}
+	if l := look("https://open.spotify.com/playlist/1111111111111111111111"); l.Source != "Spotify playlist" || len(l.Songs) != 100 || len(l.Notes) != 1 {
+		t.Errorf("%+v", l)
+	}
+	if l := look("https://open.spotify.com/playlist/37i9dQZF1E4y0CRDTWps4P"); l.Name != "Radio" || len(l.Songs) != 0 || len(l.Notes) != 1 {
+		t.Errorf("%+v", l) // as before when Spotify's page cannot be read
 	}
 	if l := look(list); l.Name != "Party Songs" || len(l.Songs) != 0 || len(l.Notes) != 1 {
 		t.Errorf("%+v", l)
