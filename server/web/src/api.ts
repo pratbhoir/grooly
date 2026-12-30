@@ -11,11 +11,12 @@ export type Request = { id: string; by: string; name: string; source: string; st
 export type Folder = { id: string; path: string; lang: string; scanned: number; songs: number; missing: number }
 
 export type Field = { value: string; from: '' | 'you' | 'online' | 'tidied' | 'file' | 'name' | 'artist' | 'folder' | 'script'; file: string }
-export type Details = { fields: Record<string, Field>; edited: boolean; kept: boolean; path?: string; kbps: number; format: string; size: number; ms: number }
+export type Details = { fields: Record<string, Field>; edited: boolean; kept: boolean; path?: string; kbps: number; format: string; size: number; ms: number; cover?: 'chosen' | 'online' | 'file' | ''; words?: string; lines?: number }
 export type Change = { id: string; at: number; kind: 'edit' | 'reset' | 'tidy' | 'found'; label: string; songs: number }
-export type Candidate = { title: string; artists: string[]; album: string; year: number; ms: number; off: number; sources: string[]; changes: { field: string; now: string; to: string; missing: boolean; yours: boolean }[] }
+export type Candidate = { title: string; artists: string[]; album: string; year: number; ms: number; off: number; albumArtist: string; genre: string; kind: string; group?: string; sources: string[]; changes: { field: string; now: string; to: string; missing: boolean; yours: boolean }[] }
 export type Review = { id: string; state: 'waiting' | 'check' | 'sure' | 'none' | 'done' | 'never' | ''; replace: boolean; title: string; artist: string; album: string; albumId: string; path: string; ms: number; found: Candidate[]; query: string }
-export type Health = { songs: number; unknown: number; noYear: number; guessed: number; waiting: number; check: number; sure: number; none: number }
+export type Lacking = Song & { reasons: string[] }
+export type Health = { songs: number; unknown: number; noYear: number; guessed: number; noCover: number; waiting: number; check: number; sure: number; none: number }
 
 export class Problem extends Error { constructor(public code: number, text: string) { super(text) } }
 
@@ -36,6 +37,8 @@ async function call<T>(method: string, path: string, body?: unknown, more: Reque
   }
   return v as T
 }
+
+export type Disk = { path: string; up: string; folders: { name: string; path: string }[] }
 
 export const get = <T>(p: string) => call<T>('GET', p)
 export const post = <T = unknown>(p: string, body: unknown = {}, more?: RequestInit) => call<T>('POST', p, body, more)

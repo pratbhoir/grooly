@@ -1,10 +1,12 @@
 <script lang="ts">
   // One song and what was found for it: listen, compare, tick what to use, or search again.
-  import { clock, post, type Change, type Review } from '../api'
-  import { notes, renamed, trying, undo } from '../state.svelte'
+  import { clock, post, type Change, type Review, type Song } from '../api'
+  import { notes, over, renamed, trying, undo } from '../state.svelte'
+  import { keys } from '../keys'
   import Cover from './Cover.svelte'
   import Listen from './Listen.svelte'
-  let { v, changed }: { v: Review; changed: (next?: Review) => unknown } = $props()
+  let { v, changed, covers = false }: { v: Review; changed: (next?: Review) => unknown; covers?: boolean } = $props()
+  let listen = $state<ReturnType<typeof Listen>>()
 
   const names: Record<string, string> = { title: 'Title', artist: 'Artists', album: 'Album', albumArtist: 'Album artist', year: 'Year', genre: 'Genre' }
   let pick = $state(0), busy = $state(false), error = $state(''), searching = $state(false), q = $state(''), every = $state(false)
@@ -17,7 +19,21 @@
   const length = (off: number, ms: number) => !ms ? 'length not given' : Math.abs(off) <= 3000 ? `${clock(ms)}, same length` : `${clock(ms)}, ${Math.round(Math.abs(off) / 1000)} s ${off > 0 ? 'longer' : 'shorter'}`
   const about = (x: (typeof v.found)[number]) => [x.album, x.year || ''].filter(Boolean).join(' · ')
 
+  // Why a person is asked, in one sentence.
+  const why = $derived.by(() => {
+    if (!c) return ''
+    if (v.artist === 'Unknown artist') return 'Your file does not name a singer, so check by ear.'
+    if (v.found.every((x) => !x.ms || Math.abs(x.off) > 3000)) return 'None is the same length as your file.'
+    if (new Set(v.found.slice(0, 3).map((x) => x.album.toLowerCase())).size > 1) return 'More than one album has this song.'
+    if (c.sources.length < 2) return 'Only one service knows this one.'
+    return ''
+  })
+  async function byHand() {
+    const l = await trying(() => post<Song[]>('/songs/these', { ids: [v.id] }))
+    if (l?.length) over.edit = l
+  }
   async function use() {
+    if (busy || !chosen.length) return
     busy = true
     const r = await trying(() => post<Change>('/found/take', { takes: [{ id: v.id, pick, fields: chosen }] }))
     if (r) {
@@ -41,7 +57,8 @@
   }
 </script>
 
-<article class="panel">
+<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+<article class="panel" tabindex="0" aria-label="{v.title}, {v.artist}" onkeydown={(e) => keys(e, { play: () => listen?.toggle(), apply: use, skip: () => pass(false) })}>
   <div class="who">
     <div class="pic"><Cover id={v.albumId} size={56} /></div>
     <div style="min-width:0">
@@ -50,11 +67,12 @@
       <span class="small soft">{file} · {clock(v.ms)}</span>
     </div>
   </div>
-  <Listen id={v.id} ms={v.ms} pick={c ? pick : null} />
+  <Listen bind:this={listen} id={v.id} ms={v.ms} pick={c ? pick : null} />
 
   {#if !c}
     <p class="soft">Nothing was found. Type the name below, with a singer, film or album, or paste a YouTube or Spotify link.</p>
   {:else}
+    {#if why}<p class="small soft">{why}</p>{/if}
     <fieldset>
       <legend class="small soft">{v.found.length > 1 ? 'Which one is it?' : 'Suggestion'}</legend>
       {#each v.found.slice(0, every || pick > 2 ? v.found.length : 3) as x, i (i)}
@@ -63,7 +81,9 @@
           <span style="min-width:0">
             <b>{x.title} <span class="soft">· {x.artists.join(', ')}</span></b>
             <span class="small soft">{about(x) || 'No album given'} · {length(x.off, x.ms)} · {x.sources.join(' and ')}</span>
+            <span class="marks">{#if x.ms && Math.abs(x.off) <= 3000}<i class="good">Same length</i>{/if}{#if x.sources.length > 1}<i class="good">Sources agree</i>{/if}{#if x.kind === 'compilation'}<i>Compilation</i>{/if}{#if x.ms && Math.abs(x.off) > 20000}<i class="bad">Likely not yours</i>{/if}</span>
           </span>
+          {#if covers && x.group && pick === i}<img class="art" alt="Suggested cover" src="/api/v1/found/{v.id}/cover?pick={i}" onload={(e) => (e.currentTarget as HTMLElement).classList.add('here')} onerror={(e) => (e.currentTarget as HTMLElement).remove()}>{/if}
         </label>
       {/each}
       {#if v.found.length > 3 && !every && pick <= 2}<div><button type="button" class="f" onclick={() => (every = true)}>Show {v.found.length - 3} more</button></div>{/if}
@@ -91,6 +111,7 @@
   <div class="row" style="gap:10px">
     {#if c?.changes.length}<button type="button" class="f solid" disabled={busy || !chosen.length} onclick={use}>Use {chosen.length === 1 ? '1 detail' : `${chosen.length} details`}</button>{/if}
     {#if c}<button type="button" class="f" aria-expanded={searching} onclick={() => (searching = !searching)}>Not it? Search</button>{/if}
+    <button type="button" class="f" disabled={busy} onclick={byHand}>Type it myself</button>
     <button type="button" class="f" disabled={busy} onclick={() => pass(false)}>Leave as it is</button>
     <button type="button" class="f" disabled={busy} onclick={() => pass(true)}>Don’t ask again</button>
   </div>
@@ -117,6 +138,13 @@
   .new { color: #8fe3a5; font-weight: 500 }
   input:not(:checked) + .line .new { color: #b3b3b3; font-weight: 400 }
   .search { gap: 10px; flex-wrap: nowrap }
+  .marks { display: flex !important; flex-wrap: wrap; gap: 6px; margin-top: 4px }
+  .marks:empty { display: none !important }
+  i { font-style: normal; font-size: 12px; font-weight: 500; line-height: 16px; padding: 2px 8px; border-radius: 9px; background: rgba(255,255,255,.1); color: #c4c4c4 }
+  i.good { color: #8fe3a5 }
+  i.bad { color: #ffb4a9 }
+  .art { width: 56px; height: 56px; border-radius: 8px; object-fit: cover; flex: none; margin-left: auto; display: none }
+  .art:global(.here) { display: block }
   .search .in { flex: 1; min-width: 0 }
   @media (max-width: 760px) { .line { grid-template-columns: minmax(0, 1fr); gap: 2px } .line > [aria-hidden] { display: none } }
 </style>

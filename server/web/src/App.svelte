@@ -7,6 +7,7 @@
   import Mosaic from './parts/Mosaic.svelte'
   import Overlays from './parts/Overlays.svelte'
   import Welcome from './pages/Welcome.svelte'
+  import Setup from './pages/Setup.svelte'
   import Home from './pages/Home.svelte'
   import Search from './pages/Search.svelte'
   import Library from './pages/Library.svelte'
@@ -23,14 +24,15 @@
   import Playing from './pages/Playing.svelte'
   import Sing from './pages/Sing.svelte'
 
-  type Hello = { setup: boolean; code: boolean; user: User | null }
+  type Hello = { setup: boolean; code: boolean; user: User | null; first?: boolean }
   let hello = $state<Hello | null>(null), error = $state('')
+  let first = $state(false) // a new server's second step is still to be answered
   const enter = (u: User) => { me.user = u; me.refresh(); player.restore() }
   async function start() {
     error = ''
-    try { const h = await get<Hello>('/hello'); if (h.user) enter(h.user); hello = h } catch (e) { error = (e as Error).message }
+    try { const h = await get<Hello>('/hello'); if (h.user) enter(h.user); first = !!h.first; hello = h } catch (e) { error = (e as Error).message }
   }
-  onSignedOut(() => { if (me.user) { player.clear(); me.user = null; me.playlists = []; hello = { setup: false, code: false, user: null } } })
+  onSignedOut(() => { if (me.user) { player.clear(); me.user = null; me.playlists = []; first = false; hello = { setup: false, code: false, user: null } } })
   start()
 
   const at = $derived(router.parts[0] ?? '')
@@ -39,7 +41,7 @@
   const Page = $derived(pages[at as keyof typeof pages])
   const names: Record<string, string> = { '': 'Home', search: 'Search', library: 'Library', foryou: 'Made for you', stats: 'Your listening', history: 'History', add: 'Add music', settings: 'Settings', server: 'This server' }
   function keys(e: KeyboardEvent) {
-    if (!me.user) return
+    if (!me.user || first) return
     const typing = (e.target as Element).closest?.('input:not([type=range]):not([type=checkbox]),textarea,select')
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') { e.preventDefault(); if (over.quick) over.quick = false; else if (!over.busy) over.quick = true }
     if (typing || over.busy || e.ctrlKey || e.metaKey || e.altKey) return
@@ -53,7 +55,9 @@
 {#if error}
   <div class="app"><div class="empty" style="margin:auto"><Logo size={64} /><p role="alert">{error}</p><button type="button" class="p solid" onclick={start}>Try again</button></div></div>
 {:else if hello && !me.user}
-  <Welcome setup={hello.setup} code={hello.code} {enter} />
+  <Welcome setup={hello.setup} code={hello.code} enter={(u) => { first = !!hello?.setup; enter(u) }} />
+{:else if me.user && first}
+  <Setup done={() => { first = false; router.go('/', true) }} />
 {:else if me.user}
   {#if at === 'playing'}<Playing />{:else if at === 'sing'}<Sing />{:else}
     <div class="app">

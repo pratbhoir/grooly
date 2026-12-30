@@ -39,12 +39,16 @@
         {@const f = d.fields[k]}
         <div><dt>{label}</dt><dd class:soft={!f.value}>{f.value || 'Not set'}{#if was(f)}<span class="small soft">In the file: {was(f)}</span>{/if}</dd><dd class="tag">{#if f.from}<span class:mine={f.from === 'you'}>{from[f.from]}</span>{/if}</dd></div>
       {/each}
+      <div><dt>Cover</dt><dd class:soft={!d.cover}>{d.cover === 'file' ? 'From the file or its folder' : d.cover === 'online' ? 'Found online' : d.cover === 'chosen' ? 'Chosen by you' : 'No cover'}</dd><dd class="tag"></dd></div>
+      <div><dt>Lyrics</dt><dd class:soft={!d.lines}>{d.words === 'music' ? 'This song has no words' : d.words === 'unasked' ? 'Not looked up yet. Open the lyrics to look.' : !d.words ? 'None found' : `${d.words.startsWith('timed') ? 'Follow the song' : 'Without times'}, ${d.lines} ${d.lines === 1 ? 'line' : 'lines'}`}</dd><dd class="tag">{#if d.lines}<span>{d.words?.endsWith('file') ? 'File' : 'LRCLIB'}</span>{/if}</dd></div>
       <div><dt>Length</dt><dd>{clock(d.ms)}</dd><dd class="tag"></dd></div>
       <div><dt>File</dt><dd>{d.format.toUpperCase()} · {d.kbps} kbps · {size(d.size)}{#if d.path}<span class="small soft path">{d.path}</span>{/if}</dd><dd class="tag"></dd></div>
     </dl>
+    <p class="small soft">You: typed by you. Online: found online. Tidied: junk taken out. File: as the file says.</p>
     {#if me.owner}
       <div class="row" style="gap:10px;justify-content:flex-end">
         {#if d.edited || tidied}<button type="button" class="p" disabled={busy} onclick={useFile}>Use the file’s details</button>{/if}
+        <button type="button" class="p" onclick={() => { over.update = { songs: [song], name: song.title }; over.details = null }}><Icon name="search" size={20} />Find details</button>
         <button type="button" class="p solid" onclick={() => { over.edit = [song]; over.details = null }}><Icon name="edit" size={20} />Edit</button>
       </div>
       <p class="small soft">Your music files are not changed.</p>

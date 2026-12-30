@@ -21,7 +21,8 @@ type Found struct {
 	Year        int      `json:"year"`
 	Genre       string   `json:"genre"`
 	Ms          int      `json:"ms"`
-	Kind        string   `json:"kind"` // album, soundtrack, compilation, single or ""
+	Group       string   `json:"group,omitempty"` // the album at MusicBrainz, for its cover
+	Kind        string   `json:"kind"`            // album, soundtrack, compilation, single or ""
 	Sources     []string `json:"sources"`
 	Points      int      `json:"points"`
 	Off         int      `json:"off"` // how much longer than the file, in ms
@@ -125,6 +126,7 @@ type Health struct {
 	Unknown int `json:"unknown"` // no artist
 	NoYear  int `json:"noYear"`
 	Guessed int `json:"guessed"` // named after their files
+	NoCover int `json:"noCover"` // looked for and not found
 	Waiting int `json:"waiting"` // still to be looked up
 	Check   int `json:"check"`
 	Sure    int `json:"sure"`
@@ -133,9 +135,10 @@ type Health struct {
 
 func (s *Store) Health() (h Health, err error) {
 	err = s.r.QueryRow(`select count(*), coalesce(sum(s.artist='`+unknown+`'),0), coalesce(sum(al.year=0),0), coalesce(sum(coalesce(json_extract(x.data,'$.Guess'),0)>0),0),
-		coalesce(sum(m.state='waiting' or m.song_id is null and `+lacking+`),0), coalesce(sum(m.state='check'),0), coalesce(sum(m.state='sure'),0), coalesce(sum(m.state='none'),0)
+		coalesce(sum(m.state='waiting' or m.song_id is null and `+lacking+`),0), coalesce(sum(m.state='check'),0), coalesce(sum(m.state='sure'),0), coalesce(sum(m.state='none'),0),
+		coalesce(sum(`+coverless+`),0)
 		from song s join album al on al.id=s.album_id left join match m on m.song_id=s.id left join song_file x on x.song_id=s.id
-		where exists(select 1 from file f where f.song_id=s.id and f.missing=0)`).Scan(&h.Songs, &h.Unknown, &h.NoYear, &h.Guessed, &h.Waiting, &h.Check, &h.Sure, &h.None)
+		where exists(select 1 from file f where f.song_id=s.id and f.missing=0)`).Scan(&h.Songs, &h.Unknown, &h.NoYear, &h.Guessed, &h.Waiting, &h.Check, &h.Sure, &h.None, &h.NoCover)
 	return
 }
 
@@ -347,13 +350,38 @@ func (s *Store) Apply(takes []Take, label string) (Change, error) {
 // Reread takes the files' details again, for songs whose tags were changed without their date.
 func (s *Store) Reread(ids []int64) (int, error) {
 	b, _ := json.Marshal(ids)
+	was := map[int64]raw{}
+	for _, id := range ids {
+		if r, ok, err := loadRaw(s.r, id); err != nil {
+			return 0, err
+		} else if ok {
+			was[id] = r
+		}
+	}
 	if _, err := s.w.Exec("delete from song_file where song_id in (select value from json_each(?))", string(b)); err != nil {
 		return 0, err
 	}
 	if err := s.fillRaw(ids); err != nil {
 		return 0, err
 	}
-	if err := s.tx(func(tx *sql.Tx) error { return s.resettle(tx, ids) }); err != nil {
+	if err := s.tx(func(tx *sql.Tx) error {
+		for id, old := range was {
+			now, ok, err := loadRaw(tx, id)
+			if err != nil {
+				return err
+			}
+			e, err := loadEdit(tx, id)
+			if err != nil {
+				return err
+			}
+			if ok && outdated(e, old, now) {
+				if err := saveEdit(tx, id, e); err != nil {
+					return err
+				}
+			}
+		}
+		return s.resettle(tx, ids)
+	}); err != nil {
 		return 0, err
 	}
 	return len(ids), s.refresh()

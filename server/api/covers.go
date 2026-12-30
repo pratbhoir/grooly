@@ -240,6 +240,7 @@ type findState struct {
 	All     int    `json:"all"`
 	Found   int    `json:"found"`
 	Album   string `json:"album"`
+	Filled  int    `json:"filled"` // songs whose sure answer was taken by itself
 	At      int64  `json:"at"`
 	Problem string `json:"problem"`
 }

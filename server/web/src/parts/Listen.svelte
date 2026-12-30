@@ -33,7 +33,7 @@
     error = ''
     a.play().catch(() => (error = 'This song could not be played.'))
   }
-  const toggle = () => (on ? audio?.pause() : go())
+  export const toggle = () => (on ? audio?.pause() : go())
   async function follow() {
     asking = true
     error = ''

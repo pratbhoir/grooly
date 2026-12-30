@@ -42,6 +42,13 @@ class _TrackMenu extends ConsumerWidget {
     final fav = ref.watch(favoritesProvider)[track.id] ?? track.favorite;
     final saved = ref.watch(downloadsProvider.select((d) => d.songs[track.id]));
 
+    final about = [
+      if (track.type.isNotEmpty) track.type.toUpperCase(),
+      if (track.bitrate > 0) '${track.bitrate} kbps',
+      clock(track.duration),
+      if (track.onPhone) 'on this phone',
+    ].join(', ');
+
     void close([VoidCallback? then]) {
       Navigator.of(context).pop();
       then?.call();
@@ -99,6 +106,8 @@ class _TrackMenu extends ConsumerWidget {
           ),
           if (onRemove != null)
             MenuItem(Icons.playlist_remove_rounded, removeText, () => close(onRemove)),
+          if (!track.onPhone)
+            MenuItem(Icons.info_outline_rounded, 'Song details', () => close(() => openSongDetails(page, track.id, fromPlayer: inPlayer)), note: about),
           MenuItem(Icons.album_outlined, 'Go to album', () => close(() => openAlbum(page, track.albumId, fromPlayer: inPlayer)), note: track.album),
           for (final a in track.artists.take(4))
             MenuItem(Icons.person_outline_rounded, 'Go to artist', () => close(() => openArtist(page, a.id, fromPlayer: inPlayer)), note: a.name),
@@ -110,21 +119,12 @@ class _TrackMenu extends ConsumerWidget {
                 ? openPhoneFolder(page, folder, fromPlayer: inPlayer)
                 : openFolder(page, folder, fromPlayer: inPlayer));
           }),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                [
-                  if (track.type.isNotEmpty) track.type.toUpperCase(),
-                  if (track.bitrate > 0) '${track.bitrate} kbps',
-                  clock(track.duration),
-                  if (track.onPhone) 'on this phone',
-                ].join(', '),
-                style: Type.second.copyWith(fontSize: 13),
-              ),
+          // A file that only the phone has is described here; the others have a page of their own.
+          if (track.onPhone)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+              child: Align(alignment: Alignment.centerLeft, child: Text(about, style: Type.second.copyWith(fontSize: 13))),
             ),
-          ),
         ]),
       ),
     );

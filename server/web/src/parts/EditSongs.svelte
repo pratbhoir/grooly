@@ -8,7 +8,7 @@
     ...(one ? [['no', 'Track', 'w1'], ['disc', 'Disc', 'w1']] : [['year', 'Year', 'w3']]), ['genre', 'Genre', 'w3'], ['lang', 'Language', one ? 'w3' : 'w6']] as [string, string, string][]
 
   let now = $state<Record<string, string>>({}), was: Record<string, string> = {}
-  let mixed = $state<Record<string, boolean>>({}), ready = $state(false), error = $state(''), busy = $state(false)
+  let mixed = $state<Record<string, boolean>>({}), ready = $state(false), error = $state(''), busy = $state(false), numbers = $state(false)
 
   async function load() {
     error = ''
@@ -33,7 +33,7 @@
   load()
 
   const set = $derived(Object.fromEntries(rows.map(([k]) => [k, (now[k] ?? '').trim()]).filter(([k, v]) => ready && v !== was[k])))
-  const changes = $derived(Object.keys(set).length)
+  const changes = $derived(Object.keys(set).length + (numbers ? 1 : 0))
 
   async function save(e: SubmitEvent) {
     e.preventDefault()
@@ -41,7 +41,7 @@
     busy = true
     error = ''
     try {
-      const c = await post<{ id: string; songs: number }>('/details', { ids: songs.map((s) => s.id), set })
+      const c = await post<{ id: string; songs: number }>('/details', { ids: songs.map((s) => s.id), set, numbers })
       over.edit = null
       await renamed()
       // An album whose name changed may now be another one: follow the songs there.
@@ -67,6 +67,7 @@
             {#if k === 'artist'}<span class="small soft" style="font-weight:400">Separate several artists with a semicolon</span>{/if}</label>
         {/each}
       </div>
+      {#if !one}<label class="tick"><input type="checkbox" bind:checked={numbers}>Number the tracks from their file names</label>{/if}
       {#if !one && 'album' in set}<p class="warn small">These songs move to the album “{set.album}”. Favourites and playlists keep them.</p>{/if}
       <p class="small soft">What you save here stays, also after a rescan. Your music files are not changed.</p>
     {/if}
@@ -89,4 +90,6 @@
   .w1 { grid-column: span 1 } .w2 { grid-column: span 2 } .w3 { grid-column: span 3 } .w4 { grid-column: span 4 } .w6 { grid-column: span 6 }
   .warn { background: #3a3020; border-radius: 12px; padding: 12px 14px }
   @media (max-width: 560px) { .w2, .w3, .w4 { grid-column: span 6 } .w1 { grid-column: span 3 } }
+  .tick { display: flex; flex-direction: row !important; gap: 12px; align-items: center; min-height: 44px; cursor: pointer }
+  .tick input { width: 20px; height: 20px; accent-color: #fff; margin: 0; flex: none }
 </style>

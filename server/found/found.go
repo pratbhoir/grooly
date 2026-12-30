@@ -151,6 +151,7 @@ func merge(all []store.Found) (out []store.Found) {
 			x.Year = c.Year
 		}
 		x.Ms, x.Genre, x.AlbumArtist = cmp.Or(x.Ms, c.Ms), cmp.Or(x.Genre, c.Genre), cmp.Or(x.AlbumArtist, c.AlbumArtist)
+		x.Group = cmp.Or(x.Group, c.Group)
 		if x.Kind == "" || x.Kind == "compilation" && (c.Kind == "album" || c.Kind == "soundtrack") {
 			x.Kind = cmp.Or(c.Kind, x.Kind)
 		}

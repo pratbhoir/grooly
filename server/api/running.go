@@ -173,7 +173,7 @@ func (s *Server) running(owner route) {
 		return m{"version": Version, "totals": t, "scan": s.scan.state(), "autoApprove": s.db.Setting("autoApprove") == "1",
 			"onlineLyrics": s.db.Setting("onlineLyrics") == "1", "onlineCovers": s.db.Setting("onlineCovers") == "1", "covers": s.find.state(),
 			"onlineFaces": s.db.Setting("onlineFaces") == "1", "faces": s.faces.state(), "volume": s.volume.state(), "copies": s.copies.state(),
-			"speakersAway": s.db.Setting("speakersAway") == "1", "googleKey": s.db.Setting("googleKey") != "", "tidy": s.db.Tidying(),
+			"speakersAway": s.db.Setting("speakersAway") == "1", "googleKey": s.db.Setting("googleKey") != "", "tidy": s.db.Tidying(), "review": s.waitingForYou(),
 			"onlineDetails": s.db.Setting("onlineDetails") == "1", "fillSure": s.db.Setting("fillSure") != "0", "askApple": s.db.Setting("askApple") == "1", "details": s.lookups.state()}, err
 	})
 	owner("PUT /api/v1/server", func(a *ask) (any, error) {

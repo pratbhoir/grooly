@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  export type Look = { running: boolean; checked: boolean; done: number; all: number; found: number; album: string; at: number; problem: string }
+  export type Look = { running: boolean; checked: boolean; done: number; all: number; found: number; filled?: number; album: string; at: number; problem: string }
 </script>
 
 <script lang="ts">
@@ -48,7 +48,7 @@
 <div class="subs" role="group" aria-label="Tidy up">{#each [['songs', 'Songs'], ['covers', 'Covers'], ['albums', 'Albums'], ['artists', 'Artists']] as const as [k, t]}<button type="button" aria-pressed={sub === k} onclick={() => go(k)}>{t}</button>{/each}</div>
 {#if error}<p class="err" role="alert">{error}</p>{/if}
 {#if sub === 'songs'}
-  <Found />
+  <Found {on} />
 {:else if sub === 'covers'}
   <section class="sec"><h2>Missing covers</h2>
     <div><Switch title="Look for missing covers online" sub="Sends the name and artist of albums without a cover to musicbrainz.org, and fetches pictures from the Cover Art Archive. They are kept on this server; your music files are not changed." {on} set={(x) => act(() => put('/server', { onlineCovers: x }))} />

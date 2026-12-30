@@ -50,6 +50,7 @@ func (s *Server) people(open, user, member, owner route) {
 		v := m{"app": "Grooly", "version": Version, "setup": !s.db.HasOwner(), "code": !here(a.Request), "user": nil, "id": s.db.Setting("id")}
 		if u, _, err := s.db.Who(a.token); err == nil {
 			v["user"] = u
+			v["first"] = u.Role == "owner" && s.firstRun()
 		}
 		return v, nil
 	})
@@ -72,6 +73,9 @@ func (s *Server) people(open, user, member, owner route) {
 		}
 		id, err := s.db.AddUser(b.Name, b.Password, "owner", true)
 		if err != nil {
+			return nil, err
+		}
+		if err := s.db.Set("firstRun", "1"); err != nil {
 			return nil, err
 		}
 		return s.enter(a, store.User{ID: id, Name: strings.TrimSpace(b.Name), Role: "owner", Created: time.Now().UnixMilli()})

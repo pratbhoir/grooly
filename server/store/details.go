@@ -531,15 +531,33 @@ func checked(set map[string]string, songs int) (map[string]string, error) {
 }
 
 // Edit sets the given fields on songs. A value equal to what Grooly would show anyway is not kept.
-func (s *Store) Edit(ids []int64, set map[string]string) (Change, error) {
+// Edit can also number the tracks from the start of their file names.
+func (s *Store) Edit(ids []int64, set map[string]string, numbered ...bool) (Change, error) {
 	if len(ids) == 0 || len(ids) > 2000 {
 		return Change{}, say(400, "Choose the songs to change.")
 	}
-	set, err := checked(set, len(ids))
-	if err != nil {
-		return Change{}, err
+	no := map[int64]int{}
+	if len(numbered) > 0 && numbered[0] {
+		var err error
+		if no, err = s.numbers(ids); err != nil {
+			return Change{}, err
+		}
+		if len(no) == 0 && len(set) == 0 {
+			return Change{}, say(400, "None of these file names starts with a number.")
+		}
 	}
+	if len(set) > 0 || len(no) == 0 {
+		var err error
+		if set, err = checked(set, len(ids)); err != nil {
+			return Change{}, err
+		}
+	}
+	at := 0
 	return s.change("edit", "", ids, func(e edits, now info) {
+		if n := no[ids[at]]; n > 0 && strconv.Itoa(n) != shown(now, "no") {
+			e["no"] = strconv.Itoa(n)
+		}
+		at++
 		for k, v := range set {
 			if v != shown(now, k) {
 				e[k] = v

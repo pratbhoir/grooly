@@ -25,6 +25,7 @@ import 'screens/queue.dart';
 import 'screens/requests.dart';
 import 'screens/search.dart';
 import 'screens/settings.dart';
+import 'screens/song_details.dart';
 import 'screens/sound.dart';
 import 'widgets/common.dart';
 import 'widgets/mini.dart';
@@ -54,6 +55,9 @@ void openArtist(BuildContext context, String id, {bool fromPlayer = false}) =>
 void openFolder(BuildContext context, String path, {bool fromPlayer = false}) =>
     openPage(context, 'folder', query: {'path': path}, fromPlayer: fromPlayer);
 
+void openSongDetails(BuildContext context, String id, {bool fromPlayer = false}) =>
+    openPage(context, 'details/$id', fromPlayer: fromPlayer);
+
 void _openPhone(BuildContext context, String kind, String id, bool fromPlayer) =>
     openPage(context, 'phone', query: {'kind': kind, 'id': id}, fromPlayer: fromPlayer);
 void openPhoneFolder(BuildContext context, String path, {bool fromPlayer = false}) =>
@@ -67,6 +71,7 @@ GoRouter buildRouter(App app) {
   List<RouteBase> pages() => [
         GoRoute(path: 'album/:id', builder: (_, s) => AlbumScreen(s.pathParameters['id']!)),
         GoRoute(path: 'artist/:id', builder: (_, s) => ArtistScreen(s.pathParameters['id']!)),
+        GoRoute(path: 'details/:id', builder: (_, s) => SongDetailsScreen(s.pathParameters['id']!)),
         GoRoute(path: 'folder', builder: (_, s) => FolderScreen(s.uri.queryParameters['path'] ?? '')),
         GoRoute(path: 'playlist/:id', builder: (_, s) => PlaylistScreen(s.pathParameters['id']!)),
         GoRoute(

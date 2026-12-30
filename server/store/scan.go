@@ -592,6 +592,15 @@ func (p *putter) put(tx *sql.Tx, i info) (err error) {
 			if e, err = loadEdit(tx, song); err != nil {
 				return i, nil, err
 			}
+			was, had, err := loadRaw(tx, song)
+			if err != nil {
+				return i, nil, err
+			}
+			if had && outdated(e, was, i.raw) {
+				if err := saveEdit(tx, song, e); err != nil {
+					return i, nil, err
+				}
+			}
 		}
 		x := effective(i.raw, e, tidying(tx))
 		x.found, x.ms, x.kbps, x.level, x.audio, x.format = i.found, i.ms, i.kbps, i.level, i.audio, i.format

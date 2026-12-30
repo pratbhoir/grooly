@@ -39,8 +39,9 @@ your own music folder:
     docker compose up -d
     docker compose logs
 
-Open http://localhost:1971 and create the owner account with the setup code from the log. Grooly finds your music by
-itself. For another port, add `PORT=8080` to `.env`. The [Docker page](docs/docker.md) has the settings, updates,
+Open http://localhost:1971 and create the owner account with the setup code from the log. A second step, “Set up your
+music”, lets you choose the music folder, whether to tidy song names, and whether to look up missing details online.
+For another port, add `PORT=8080` to `.env`. The [Docker page](docs/docker.md) has the settings, updates,
 moving an existing library, and how to let Grooly [find speakers and TVs](docs/docker.md#speakers-and-tvs).
 
 ### Without Docker

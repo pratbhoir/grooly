@@ -136,6 +136,8 @@ func (s *Server) services(ctx context.Context, q question, album string) (all []
 	return all, nil
 }
 
+const filled = "filled" // a sure answer was taken by itself
+
 // lookUp finds one song's details and says where the song stands now.
 func (s *Server) lookUp(ctx context.Context, id int64, replace bool) (string, error) {
 	x, err := s.db.Song(0, id)
@@ -193,7 +195,7 @@ func (s *Server) lookUp(ctx context.Context, id int64, replace bool) (string, er
 		if _, err := s.db.Apply([]store.Take{{Song: id}}, x.Title); err != nil {
 			return "", err
 		}
-		return store.Done, nil
+		return filled, nil
 	}
 	return m.State, nil
 }
@@ -222,6 +224,12 @@ func (s *Server) lookForDetails(f *finder, ctx context.Context, _ bool) string {
 			return "Something went wrong on the server."
 		}
 		if !more {
+			// Those found during setup are done. From now on only new music fills itself in.
+			if s.db.Setting("detailsSince") == "1" {
+				if err := s.db.Set("detailsSince", strconv.FormatInt(time.Now().UnixMilli(), 10)); err != nil {
+					log.Print("details: ", err)
+				}
+			}
 			s.renamedAlbums()
 			return ""
 		}
@@ -257,6 +265,9 @@ func (s *Server) lookForDetails(f *finder, ctx context.Context, _ bool) string {
 		f.State.All = max(f.State.All, f.State.Done)
 		if state == store.Sure || state == store.Check {
 			f.State.Found++
+		}
+		if state == filled {
+			f.State.Filled++
 		}
 		f.mu.Unlock()
 	}
@@ -321,6 +332,15 @@ func (s *Server) reviewOf(uid, id int64) (any, error) {
 		err = s.review(&r)
 	}
 	return r, err
+}
+
+// waitingForYou is how many matches wait for the owner.
+func (s *Server) waitingForYou() int {
+	h, err := s.db.Health()
+	if err != nil {
+		log.Print("details: ", err)
+	}
+	return h.Check + h.Sure
 }
 
 // renamedAlbums looks for covers again, since an album with a new name may now be found.
@@ -459,6 +479,46 @@ func (s *Server) lookingUp(owner route) {
 		}
 		s.lookups.start(true)
 		return m{"songs": len(l)}, nil
+	})
+	owner("GET /api/v1/problems", func(a *ask) (any, error) {
+		l, all, err := s.db.Problems(a.user.ID, a.q("kind"), a.limit(100, 2000))
+		return m{"songs": l, "all": all}, err
+	})
+	owner("POST /api/v1/found/all", func(a *ask) (any, error) {
+		if err := on(); err != nil {
+			return nil, err
+		}
+		n, err := s.db.AskAll()
+		if err != nil {
+			return nil, err
+		}
+		s.lookups.start(true)
+		return m{"songs": n}, nil
+	})
+	// The cover of a suggested album, to look at beside the song. Nothing is kept.
+	owner("GET /api/v1/found/{id}/cover", func(a *ask) (any, error) {
+		if err := on(); err != nil {
+			return nil, err
+		}
+		if s.db.Setting("onlineCovers") != "1" {
+			return nil, bad(404, "Looking for covers online is off.")
+		}
+		mt, err := s.db.Lookup(a.id("id"))
+		if err != nil {
+			return nil, err
+		}
+		n, _ := strconv.Atoi(a.q("pick"))
+		if n < 0 || n >= len(mt.Found) || !mbid.MatchString(mt.Found[n].Group) {
+			return nil, bad(404, "No cover is known for this.")
+		}
+		b, err := s.front(a.Context(), mt.Found[n].Group, 250)
+		if err != nil {
+			return nil, bad(404, "No cover is known for this.")
+		}
+		a.w.Header().Set("Content-Type", "image/jpeg")
+		a.w.Header().Set("Cache-Control", "private, max-age=86400")
+		a.w.Write(b)
+		return done, nil
 	})
 	owner("GET /api/v1/found/{id}", func(a *ask) (any, error) { return s.reviewOf(a.user.ID, a.id("id")) })
 	owner("POST /api/v1/found/{id}/search", func(a *ask) (any, error) {

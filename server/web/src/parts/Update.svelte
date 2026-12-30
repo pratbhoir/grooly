@@ -25,6 +25,12 @@
     }
     busy = false
   }
+  // Several songs at once: what was typed for all of them would go, so it asks first.
+  function ask() {
+    if (one) return back()
+    close()
+    over.ask = { title: `Use the files’ own details for ${many(ids.length, 'song')}?`, text: 'What you typed and what was found online is taken away. You can undo this.', button: 'Use the files’ details', run: back }
+  }
   async function back() {
     busy = true
     const c = await trying(() => post<Change>('/details/reset', { ids }))
@@ -48,7 +54,7 @@
   {@render way('file', one ? 'Read the file again' : 'Read the files again', 'Takes in tags you changed with another program. Works without the internet.', reread, false)}
   {@render way('search', 'Find missing details', 'Looks online and fills only what is empty.', () => find(false), !online)}
   {@render way('edit', 'Find and replace', 'Shows old and new. Only what you tick is changed.', () => find(true), !online)}
-  {@render way('back', one ? 'Back to the file’s details' : 'Back to the files’ details', 'Takes away what you typed and what was found online.', back, false)}
+  {@render way('back', one ? 'Back to the file’s details' : 'Back to the files’ details', 'Takes away what you typed and what was found online.', ask, false)}
   {#if online === false}<p class="small soft">Finding details online is off. <a href="/server?tab=Tidy&of=songs" onclick={close}>Switch it on under Tidy up</a>.</p>{/if}
   <p class="small soft">Your music files are not changed.</p>
 </dialog>

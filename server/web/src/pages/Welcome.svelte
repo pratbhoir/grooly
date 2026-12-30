@@ -15,6 +15,7 @@
   <div class="shade" aria-hidden="true"></div>
   <form onsubmit={go}>
     <Logo size={64} />
+    {#if setup}<p class="small soft">Step 1 of 2</p>{/if}
     <h1>{setup ? 'Welcome to Grooly' : 'Sign in'}</h1>
     <p class="soft" style="line-height:24px;text-align:center">{setup ? 'Your music, on your own server. Create the owner account to begin. The owner looks after the server and the people on it.' : 'Your music is waiting.'}</p>
     <label>Name<input class="in" autocomplete="username" autocapitalize="off" required maxlength="40" bind:value={name}></label>

@@ -501,6 +501,16 @@ class Api {
   Future<Listening> listening(String period) async =>
       Listening.of(_map(await _saved('stats_$period', '/stats', query: {'period': period, ..._zone})));
 
+  /// What the server knows about one song, and where each value came from.
+  Future<Map<String, dynamic>> songDetails(String id) async {
+    try {
+      return _map(await _saved('details_$id', '/songs/$id/details'));
+    } on ServerSaid catch (e) {
+      if (e.status == 404) throw const ServerSaid(404, 'Update your Grooly server to see song details');
+      rethrow;
+    }
+  }
+
   // --- Addresses ----------------------------------------------------------
 
   /// Without [quality] this is the file itself. [keep] says it is a download, so listeners go first.

@@ -1,13 +1,84 @@
 package api
 
+import (
+	"regexp"
+	"strings"
+
+	"grooly/lyric"
+	"grooly/store"
+)
+
+// having says where a song's cover and words come from, without asking anyone outside.
+func (s *Server) having(uid, id int64) (cover, words string, lines int, err error) {
+	x, err := s.db.Song(uid, id)
+	if err != nil {
+		return
+	}
+	art, err := s.db.Art(x.AlbumID)
+	if err != nil {
+		return
+	}
+	switch art.Source {
+	case "owner":
+		cover = "chosen"
+	case "online":
+		cover = "online"
+	default:
+		if b, _, err := s.picOf(uid, x.AlbumID, 320); err == nil && len(b) > 0 {
+			cover = "file"
+		}
+	}
+	path, _, _, err := s.db.File(uid, id)
+	if err != nil {
+		return
+	}
+	own := ownWords(path, int(x.Ms))
+	kept := s.db.Lyric(id)
+	kept.Body = lyric.Tidy(kept.Body)
+	text, source, _ := best(own, kept, int(x.Ms))
+	switch {
+	case text != "":
+		words = "plain"
+		if lyric.Timed(text) {
+			words = "timed"
+		}
+		if source == "file" {
+			words += " file"
+		} else {
+			words += " online"
+		}
+		for _, l := range strings.Split(text, "\n") {
+			if strings.TrimSpace(timeTags.ReplaceAllString(l, "")) != "" {
+				lines++
+			}
+		}
+	case kept.Music:
+		words = "music"
+	case kept.At == 0:
+		words = "unasked"
+	}
+	return
+}
+
+var timeTags = regexp.MustCompile(`\[[^\]]*\]`)
+
 // Song details: what a song is called, correcting it, tidying names and undoing.
 func (s *Server) details(user, owner route) {
 	user("GET /api/v1/songs/{id}/details", func(a *ask) (any, error) {
 		d, err := s.db.Details(a.user.ID, a.id("id"))
+		if err != nil {
+			return nil, err
+		}
+		cover, words, lines, err := s.having(a.user.ID, a.id("id"))
 		if a.user.Role != "owner" {
 			d.Path = ""
 		}
-		return d, err
+		return struct {
+			store.Details
+			Cover string `json:"cover"`
+			Words string `json:"words"`
+			Lines int    `json:"lines"`
+		}{d, cover, words, lines}, err
 	})
 
 	// For a player that holds songs whose names have just changed.
@@ -23,39 +94,43 @@ func (s *Server) details(user, owner route) {
 	})
 
 	type chosen struct {
-		IDs []string
-		Set map[string]string
+		IDs     []string
+		Set     map[string]string
+		Numbers bool // number the tracks from their file names
 	}
 	// songs reads which songs are meant. Every one must be a song the person can see.
-	songs := func(a *ask) ([]int64, map[string]string, error) {
+	songs := func(a *ask) ([]int64, map[string]string, bool, error) {
 		var b chosen
 		if err := a.body(&b); err != nil {
-			return nil, nil, err
+			return nil, nil, false, err
 		}
 		l := ids(b.IDs)
 		if len(l) == 0 || len(l) != len(b.IDs) || len(l) > 2000 {
-			return nil, nil, bad(400, "Choose the songs to change.")
+			return nil, nil, false, bad(400, "Choose the songs to change.")
 		}
 		for _, id := range l {
 			if _, err := s.db.Song(a.user.ID, id); err != nil {
-				return nil, nil, err
+				return nil, nil, false, err
 			}
 		}
-		return l, b.Set, nil
+		return l, b.Set, b.Numbers, nil
 	}
 	owner("POST /api/v1/details", func(a *ask) (any, error) {
-		l, set, err := songs(a)
+		l, set, numbers, err := songs(a)
 		if err != nil {
 			return nil, err
 		}
-		c, err := s.db.Edit(l, set)
+		c, err := s.db.Edit(l, set, numbers)
 		if err == nil {
+			if err := s.db.Settle(l); err != nil { // written by a person: nothing left to review
+				return nil, err
+			}
 			s.renamedAlbums()
 		}
 		return c, err
 	})
 	owner("POST /api/v1/details/reset", func(a *ask) (any, error) {
-		l, _, err := songs(a)
+		l, _, _, err := songs(a)
 		if err != nil {
 			return nil, err
 		}

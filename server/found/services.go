@@ -2,6 +2,7 @@ package found
 
 import (
 	"encoding/json"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -76,6 +77,9 @@ func MusicBrainz(b []byte, album string) ([]store.Found, error) {
 			}
 			one := c
 			one.Album, one.Kind = x.Title, kind(x)
+			if group.MatchString(x.Group.ID) {
+				one.Group = x.Group.ID
+			}
 			if y := Year(x.Date); y != 0 {
 				one.Year = y
 			}
@@ -93,6 +97,8 @@ func MusicBrainz(b []byte, album string) ([]store.Found, error) {
 	}
 	return out, nil
 }
+
+var group = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 
 func orLast(d string) string {
 	if d == "" {

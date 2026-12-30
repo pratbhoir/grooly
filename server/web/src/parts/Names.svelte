@@ -74,6 +74,7 @@
         {#if list.length > shown}<div><button type="button" class="p" style="padding:0 22px" onclick={() => (shown += 200)}>Show more ({list.length - shown} left)</button></div>{/if}
       {/if}
       <div class="row go" class:over={!!player.song}><span class="soft small">{#if v.changes.length}{count} of {v.changes.length} ticked{/if}</span>
+        {#if v.state === 'ask'}<button type="button" class="p" style="margin-left:auto;padding:0 22px" disabled={busy || v.scanning} onclick={() => set(false)}>Not now</button>{/if}
         <button type="button" class="p solid" style="padding:0 22px" disabled={busy || v.scanning || (!!v.changes.length && !count)} onclick={() => set(true, v!.changes.filter((p) => !on(p)).map((p) => p.id))}>{busy ? 'Working…' : v.changes.length ? `Tidy ${many(count, 'song')}` : 'Turn on tidying'}</button></div>
     </section>
   {/if}
