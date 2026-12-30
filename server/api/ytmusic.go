@@ -35,6 +35,7 @@ var errNoSongs = errors.New("nothing to list")
 // reached is what a link leads to.
 type reached struct {
 	kind, name, by, picture string
+	year                    string // of an album
 	songs                   []store.Want
 	releases                []release
 	note                    string
@@ -261,7 +262,10 @@ func runs(v any) string {
 
 func heading(v any) (f reached) {
 	if l := all(v, "musicResponsiveHeaderRenderer"); len(l) > 0 {
-		kind, _, _ := strings.Cut(runs(at(l[0], "subtitle")), " • ")
+		kind, rest, _ := strings.Cut(runs(at(l[0], "subtitle")), " • ")
+		if aYear.MatchString(rest) {
+			f.year = rest
+		}
 		f.kind, f.name, f.by = kind, runs(at(l[0], "title")), runs(at(l[0], "straplineTextOne"))
 		f.picture = largest(at(l[0], "thumbnail"))
 	}
@@ -290,12 +294,19 @@ func songs(v any, by string, album bool) (l []store.Want) {
 		if len(cols) == 0 || runs(cols[0]) == "" {
 			continue
 		}
-		w := store.Want{Title: runs(cols[0])}
+		w := store.Want{Title: runs(cols[0]), Video: text(at(r, "playlistItemData", "videoId"))}
+		var long int64 // search results have the length among the names
 		var names []string
 		for _, c := range cols[1:] {
 			rs, _ := at(c, "runs").([]any)
 			for _, x := range rs {
+				if t := text(at(x, "text")); aLength.MatchString(t) {
+					long = clock(t)
+				}
 				for _, p := range all(at(x, "navigationEndpoint"), "pageType") {
+					if p == "MUSIC_PAGE_TYPE_ALBUM" {
+						w.Album = text(at(x, "text"))
+					}
 					if n := text(at(x, "text")); n != "" && (p == "MUSIC_PAGE_TYPE_ARTIST" || p == "MUSIC_PAGE_TYPE_USER_CHANNEL") {
 						names = append(names, n)
 					}
@@ -303,7 +314,7 @@ func songs(v any, by string, album bool) (l []store.Want) {
 			}
 		}
 		if w.Artist = strings.Join(names, ", "); w.Artist == "" && len(cols) > 1 {
-			w.Artist = runs(cols[1])
+			w.Artist, _, _ = strings.Cut(runs(cols[1]), " • ")
 		}
 		w.Artist = cmp.Or(w.Artist, by)
 		var kind any
@@ -317,6 +328,7 @@ func songs(v any, by string, album bool) (l []store.Want) {
 			for _, c := range all(at(r, "fixedColumns"), "musicResponsiveListItemFixedColumnRenderer") {
 				w.Ms = clock(runs(at(c, "text")))
 			}
+			w.Ms = cmp.Or(w.Ms, long)
 		case kind == "MUSIC_VIDEO_TYPE_OMV":
 		default: // somebody's own video: its title often holds the artist
 			w.Artist, w.Title = links.Name(w.Title, w.Artist)
@@ -336,6 +348,32 @@ func clock(t string) (ms int64) {
 		ms = ms*60 + n
 	}
 	return ms * 1000
+}
+
+var aLength = regexp.MustCompile(`^\d{1,2}(:\d\d){1,2}$`)
+
+// searchSongs asks YouTube Music for recordings. Videos are left out.
+func (s *Server) searchSongs(ctx context.Context, q string) (l []offer, err error) {
+	ctx, stop := context.WithTimeout(ctx, 30*time.Second)
+	defer stop()
+	v, err := s.tube(ctx, "search", m{"query": q, "params": "EgWKAQIIAWoKEAkQBRAKEAMQBA=="}) // the “Songs” button
+	if err != nil {
+		return
+	}
+	for _, r := range all(v, "musicResponsiveListItemRenderer") {
+		w := songs(map[string]any{"musicResponsiveListItemRenderer": r}, "", false)
+		if len(w) == 0 || !store.IsVideo(w[0].Video) {
+			continue
+		}
+		o := offer{Want: w[0]}
+		for _, e := range all(at(r, "flexColumns"), "browseId") {
+			if id := text(e); strings.HasPrefix(id, "MPREb_") {
+				o.disc = id
+			}
+		}
+		l = append(l, o)
+	}
+	return
 }
 
 var aYear = regexp.MustCompile(`^(19|20)\d\d$`)
@@ -400,7 +438,7 @@ func (s *Server) pictured(u string) bool {
 // linkPicture passes on a cover, so that nobody's browser or phone calls these services itself.
 func (s *Server) linkPicture(a *ask) (any, error) {
 	u := a.q("u")
-	if s.db.Setting("linkSongs") != "1" || !s.pictured(u) {
+	if s.db.Setting("linkSongs") != "1" && s.db.Setting("download") != "1" || !s.pictured(u) {
 		return nil, bad(404, "There is no picture here.")
 	}
 	select {

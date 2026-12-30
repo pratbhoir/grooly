@@ -38,6 +38,7 @@ type Server struct {
 	volume    measurer
 	copies    *copying
 	casting   *casting
+	fetching  *fetcher // songs of approved requests
 	photos    *http.Client
 	turn      turn
 	archive   *http.Client
@@ -57,6 +58,7 @@ func New(db *store.Store, data string, web fs.FS) *Server {
 	leftBackups(data)
 	s.copies = newCopying(s)
 	s.casting = newCasting(s)
+	s.fetching = newFetcher(s)
 	s.scan.s, s.find.s, s.faces.s, s.volume.s, s.turn.gap = s, s, s, s, pause
 	s.lookups.s, s.lookups.what, s.lookups.look, s.shop.gap = s, "details", s.lookForDetails, 3*time.Second
 	s.find.what, s.find.look, s.faces.what, s.faces.look = "covers", s.lookForCovers, "artist pictures", s.lookForFaces
@@ -199,6 +201,7 @@ func (s *Server) Handler() http.Handler {
 	s.people(open, user, member, owner)
 	s.music(user, member)
 	s.adding(member, owner)
+	s.downloading(owner)
 	s.running(owner)
 	s.tidying(owner)
 	s.details(user, owner)

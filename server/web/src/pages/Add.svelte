@@ -8,7 +8,7 @@
   import Tabs from '../parts/Tabs.svelte'
   type Row = Want & { state: 'have' | 'choose' | 'need'; found: Song[] | null }
   type Release = { title: string; kind: string; year: string; picture: string; link: string }
-  type Look = { name: string; source: string; link: string; many: boolean; songs: Row[]; notes: string[]; kind: string; by: string; picture: string; releases: Release[] }
+  type Look = { name: string; source: string; link: string; many: boolean; songs: Row[]; notes: string[]; kind: string; by: string; picture: string; releases: Release[]; fetches: boolean }
   type T = 'Link' | 'File' | 'List' | 'Mine'
   let tab = $state<T>(new URLSearchParams(location.search).get('tab') === 'mine' ? 'Mine' : 'Link')
   let link = $state(''), text = $state(''), look = $state<Look | null>(null), busy = $state(false), error = $state(''), playlist = $state(true), all = $state(false), mine = $state.raw<Request[] | null>(null)
@@ -44,18 +44,20 @@
   async function send() {
     const l = look!
     busy = true
-    const q = await trying(() => post<Request>('/requests', { name: l.name || 'My list', source: l.source, link: l.link, playlist, songs: l.songs.map(({ title, artist, ms, song }) => ({ title, artist, ms, song })) }))
+    const q = await trying(() => post<Request>('/requests', { name: l.name || 'My list', source: l.source, link: l.link, playlist, songs: l.songs.map(({ title, artist, ms, song, album, video }) => ({ title, artist, ms, song, album, video })) }))
     busy = false
     if (!q) return
     me.refresh()
-    notes.say(q.state === 'ready' ? 'Your playlist is ready' : q.state === 'asked' ? 'Asked. The owner will look at it.' : 'Approved. Songs join when their files are here.')
+    notes.say(q.state === 'ready' ? 'Your playlist is ready' : q.state === 'asked' ? 'Asked. The owner will look at it.' : q.coming ? `Approved. ${many(q.coming, 'song is', 'songs are')} being downloaded.` : 'Approved. Songs join when their files are here.')
     clear()
     link = text = ''
     if (q.state === 'ready' && q.playlist !== '0') router.go('/playlist/' + q.playlist)
     else { tab = 'Mine'; refresh() }
   }
   const refresh = () => get<Request[]>('/requests/mine').then((l) => (mine = l)).catch((e) => (error = e.message))
-  $effect(() => { if (tab === 'Mine') { refresh(); const t = setInterval(refresh, 15000); return () => clearInterval(t) } })
+  const arriving = $derived(!!mine?.some((r) => r.coming)) // on its own, so that a new list does not start the effect again
+  $effect(() => { if (tab === 'Mine') { refresh(); const t = setInterval(refresh, arriving ? 4000 : 15000); return () => clearInterval(t) } })
+  const waits = (r: Request) => r.missing.length - (r.coming ?? 0)
   const steps = ['Asked', 'Approved', 'Adding', 'Ready']
   const at = (r: Request) => (r.state === 'asked' ? 0 : r.state === 'ready' ? 3 : 2)
   let over_ = $state(false)
@@ -89,7 +91,7 @@
             <li class="r wrapr">{#if hit}<Cover id={hit.albumId} />{:else}{@render hole(48)}{/if}
               <span style="flex:1;min-width:120px"><span class="cut" style="display:block;font-size:15px;line-height:21px;font-weight:500">{r.title}</span><span class="cut small soft" style="display:block">{r.artist || 'Artist not known'}</span></span>
               {#if r.found?.length && (r.state !== 'have' || r.found.length > 1)}<label><span class="hid">Which song is {r.title}?</span><select class="in" style="height:44px;max-width:260px" value={r.song === '0' ? '' : r.song} onchange={(e) => choose(r, e.currentTarget.value)}><option value="">{r.state === 'choose' ? 'Which one?' : 'None of these'}</option>{#each r.found ?? [] as f}<option value={f.id}>{f.title} · {f.artist} · {f.album}</option>{/each}</select></label>
-              {:else}<span class="tag"><Icon name={r.state === 'have' ? 'check' : 'file'} size={20} />{r.state === 'have' ? 'In your library' : 'Needs a file'}</span>{/if}</li>{/each}
+              {:else}<span class="tag"><Icon name={r.state === 'have' ? 'check' : l.fetches ? 'into' : 'file'} size={20} />{r.state === 'have' ? 'In your library' : l.fetches ? 'Can be downloaded' : 'Needs a file'}</span>{/if}</li>{/each}
         </ol>{#if l.songs.length > first && !all}<button type="button" class="f" style="align-self:flex-start" onclick={() => (all = true)}>Show all {l.songs.length}</button>{/if}</div>
       </section>
     {:else if look.releases.length}{@render top(look, true)}{/if}
@@ -119,7 +121,7 @@
     <li class="panel"><Mosaic covers={r.covers} size={96} /><div style="flex:1;min-width:220px;display:flex;flex-direction:column;gap:10px"><div><h2 style="font-size:20px;line-height:27px">{r.name}</h2><p class="small soft">{r.source} · {many(r.total, 'song')} · {day(r.created)}</p></div>
       {#if r.state === 'declined'}<p>Not approved.{r.reason ? ` “${r.reason}”` : ''}</p>{:else}
         <ol class="steps" aria-label="Progress">{#each steps as s, i}<li class:dim={i > at(r)} aria-current={i === at(r) ? 'step' : undefined}>{#if i < at(r) || at(r) === 3}<Icon name="check" size={18} />{:else}<span class="dot" class:now={i === at(r)}></span>{/if}{s}</li>{/each}</ol>
-        <p style="color:#e2e2e2">{r.state === 'asked' ? 'Waiting for the owner.' : r.state === 'ready' ? 'Everything is in your library.' : `${r.here} of ${r.total} ready. ${many(r.missing.length, 'song waits', 'songs wait')} for a file${me.owner ? '. You can add it on the server page' : ' from the owner'}.`}</p>{/if}</div>
+        <p style="color:#e2e2e2">{r.state === 'asked' ? 'Waiting for the owner.' : r.state === 'ready' ? 'Everything is in your library.' : `${r.here} of ${r.total} ready.${r.coming ? ` ${many(r.coming, 'song is', 'songs are')} being downloaded.` : ''}${waits(r) ? ` ${many(waits(r), 'song waits', 'songs wait')} for ${r.coming ? 'the owner' : 'a file'}${r.coming ? '' : me.owner ? '. You can add it on the server page' : ' from the owner'}.` : ''}`}</p>{/if}</div>
       {#if r.playlist !== '0' && r.here}<a class="p" href="/playlist/{r.playlist}"><Icon name="play" size={22} />Open</a>{/if}
       {#if r.state === 'asked'}<button type="button" class="f" onclick={() => (over.ask = { title: 'Cancel this request?', text: 'The playlist stays, if you made one.', button: 'Cancel the request', run: async () => { await del('/requests/' + r.id); refresh() } })}>Cancel</button>{/if}</li>{/each}</ol>
 {/if}

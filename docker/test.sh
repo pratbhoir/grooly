@@ -75,6 +75,13 @@ ok "plays the song, a part of it, and a smaller copy"
 [ "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"address":"http://localhost:1971"}' "$at/pair")" = 409 ] || fail "phones were sent to the container's own address"
 ok "sends phones to an address they can reach"
 
+about=$(docker exec grooly yt-dlp --ignore-config -v --js-runtimes quickjs 2>&1 || true) # without a link it ends with an error
+grep -q 'JS runtimes: quickjs' <<<"$about" || fail "yt-dlp does not find its JavaScript engine"
+call "$at/downloads" | jq -e '.on == false and .ready and (.version | test("^20[0-9][0-9]\\."))' >/dev/null || fail "downloads are not ready, or are on by themselves"
+call -X PUT -d '{"on":true}' "$at/downloads" | jq -e '.problem | contains("MUSIC_READ_ONLY=false")' >/dev/null || fail "it does not say that the music folder is read-only"
+call -X PUT -d '{"on":false}' "$at/downloads" >/dev/null
+ok "has all that downloads need, keeps them off, and says when the music folder is read-only"
+
 begin=$(date +%s)
 dc stop --timeout 30
 [ $(($(date +%s) - begin)) -lt 25 ] && [ "$(docker inspect -f '{{.State.ExitCode}}' grooly)" = 0 ] || fail "it did not stop properly"

@@ -37,6 +37,14 @@ On the Requests tab, "List the songs of links" (off at first) reads song names, 
 | Spotify playlist | The first 100 songs |
 | Spotify artist | The 10 most played songs |
 
+"Download approved songs" (off at first) gets the songs of approved requests that are not in the library yet:
+
+1. It searches YouTube Music for the song, and takes a recording only when title, artist, version and length fit. Otherwise it asks the owner to choose one.
+2. [yt-dlp](https://github.com/yt-dlp/yt-dlp) gets the sound, one song at a time. Opus and M4A are kept as YouTube has them; MP3 is converted.
+3. Grooly writes title, artist, album, year, track number and cover into the file, and puts it under Artist/Album in the music folder. It never replaces a file.
+
+It needs yt-dlp, ffmpeg and a JavaScript engine (QuickJS, Deno or Node); the Docker image has them. The music folder must be writable. YouTube changes often, so the page has a button that gets the newest yt-dlp from its makers and checks it before use. **YouTube's terms do not allow downloading without permission, and copying music can be against the law where you live. Use it only for music you may copy.**
+
 Suggested song details wait under Tidy up, Songs. What you do not want to go through can be put aside: one match, several with Select, or many at once with Clean up, which picks out the unlikely ones, those without a match, or a folder. They stay under Skipped and can be brought back. "Never suggest" also keeps a song out of later searches, and a folder can be left out for new songs too. Problems you do not mind can be ignored. The notice on the home page can be hidden until there are new matches.
 
 ## Speakers and TVs

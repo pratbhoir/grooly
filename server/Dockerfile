@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Grooly in one small image: the server, the web player and ffmpeg.
+# Grooly in one small image: the server, the web player, ffmpeg, and yt-dlp with the small JavaScript engine it needs.
 #   docker build -t grooly server
 
 FROM --platform=$BUILDPLATFORM node:24-alpine3.25 AS web
@@ -22,7 +22,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
 
 # /data is open to every user inside, so that Grooly can run as the owner of your music, whoever that is.
 FROM alpine:3.25
-RUN apk add --no-cache ca-certificates ffmpeg \
+RUN apk add --no-cache ca-certificates ffmpeg quickjs yt-dlp \
  && addgroup -g 1000 grooly && adduser -D -H -u 1000 -G grooly grooly \
  && install -d -o grooly -g grooly -m 1777 /data && install -d /music
 COPY --from=server /grooly /usr/local/bin/grooly

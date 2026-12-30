@@ -181,6 +181,9 @@ func (s *Store) upgrade() error {
 			return fmt.Errorf("updating the library: %w", err)
 		}
 	}
+	if _, err := s.w.Exec(downloads); err != nil {
+		return fmt.Errorf("updating the library: %w", err)
+	}
 	return nil
 }
 

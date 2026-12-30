@@ -39,7 +39,7 @@ All of these go in `.env`, and all but `MUSIC` can be left out. Run `docker comp
 | `TZ` | `Etc/UTC` | Your time zone, such as `Asia/Kolkata`, for the times in the log |
 | `PUID`, `PGID` | `1000` | The user Grooly runs as. It must be allowed to read your music. `id -u` and `id -g` show yours |
 | `DATA` | a Docker volume | Where accounts, playlists and history are kept. A folder, such as `./data`, must belong to that user |
-| `MUSIC_READ_ONLY` | `true` | `false` lets the owner add music files on the Requests page |
+| `MUSIC_READ_ONLY` | `true` | `false` lets the owner add music files and download songs on the Requests page. The user of `PUID` and `PGID` must be allowed to write there |
 | `GROOLY_URL` | | The address phones use, such as `http://192.168.1.20:1971`. Needed only if you open Grooly as `localhost` |
 | `IMAGE` | `…/grooly:latest` | Another version, see below |
 

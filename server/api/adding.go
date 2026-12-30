@@ -57,6 +57,7 @@ type looked struct {
 	Kind     string    `json:"kind"`     // song, album, artist, playlist or list
 	By       string    `json:"by"`       // who made the album
 	Picture  string    `json:"picture"`  // to be fetched through this server
+	Fetches  bool      `json:"fetches"`  // songs that are not here can be downloaded
 	Releases []release `json:"releases"` // albums and singles of an artist, whose songs are the most played ones
 }
 
@@ -77,7 +78,11 @@ func (s *Server) adding(member, owner route) {
 		if err := a.body(&b); err != nil {
 			return nil, err
 		}
-		return s.db.Ask(a.user, b.Name, b.Source, b.Link, b.Songs, b.Playlist)
+		q, err := s.db.Ask(a.user, b.Name, b.Source, b.Link, b.Songs, b.Playlist)
+		if err == nil && q.State == "approved" {
+			s.fetching.start()
+		}
+		return q, err
 	})
 	member("GET /api/v1/requests/picture", s.linkPicture)
 	member("GET /api/v1/requests/mine", func(a *ask) (any, error) {
@@ -93,7 +98,9 @@ func (s *Server) adding(member, owner route) {
 		if w := a.PathValue("answer"); w != "approve" && w != "decline" {
 			return nil, bad(404, "There is nothing at this address.")
 		}
-		return m{}, s.db.Decide(a.id("id"), a.PathValue("answer") == "approve", b.Reason)
+		err := s.db.Decide(a.id("id"), a.PathValue("answer") == "approve", b.Reason)
+		s.fetching.start()
+		return m{}, err
 	})
 	owner("POST /api/v1/add", s.upload)
 }
@@ -102,7 +109,7 @@ const canRead = "Grooly reads YouTube, YouTube Music and Spotify links to songs,
 
 // look reads links, or a list of songs, and compares them with the library.
 func (s *Server) look(a *ask, text string) (looked, error) {
-	out := looked{Kind: "list", Songs: []wanted{}, Notes: []string{}, Releases: []release{}}
+	out := looked{Kind: "list", Songs: []wanted{}, Notes: []string{}, Releases: []release{}, Fetches: s.db.Setting("download") == "1"}
 	text = strings.TrimSpace(strings.TrimPrefix(text, "\ufeff"))
 	if text == "" {
 		return out, bad(400, "Paste a link or a list of songs first.")
@@ -138,6 +145,11 @@ func (s *Server) look(a *ask, text string) (looked, error) {
 				out.Notes = append(out.Notes, f.note)
 			}
 			out.Name = cmp.Or(out.Name, f.name)
+			for i := range f.songs {
+				if f.kind == "album" || f.kind == "EP" || f.kind == "single" {
+					f.songs[i].Album = f.name
+				}
+			}
 			want = append(want, f.songs...)
 			out.Many = out.Many || f.kind != "song"
 		}
@@ -217,7 +229,7 @@ func (s *Server) follow(a *ask, l links.Link) (f reached) {
 	switch {
 	case f.kind == "song" && l.Service == "youtube":
 		by, title := links.Name(o.Title, o.Author)
-		f.name, f.songs = title, []store.Want{{Title: title, Artist: by}}
+		f.name, f.songs = title, []store.Want{{Title: title, Artist: by, Video: l.ID}}
 	case f.kind == "song":
 		f.songs = []store.Want{{Title: o.Title}}
 		f.note = "Spotify does not say who sings “" + o.Title + "”. Please check the artist."
@@ -383,7 +395,9 @@ func (s *Server) upload(a *ask) (any, error) {
 			continue
 		}
 		x := added{Name: filepath.Base(p.FileName())}
-		if x.Title, x.By, err = keep(to.Path, x.Name, p); err != nil {
+		var k kept
+		k, err = keep(to.Path, x.Name, p)
+		if x.Title, x.By = k.title, k.by; err != nil {
 			said := store.Said{Text: "Grooly could not write to the music folder."}
 			errors.As(err, &said)
 			x.Error = said.Text
@@ -400,14 +414,21 @@ func (s *Server) upload(a *ask) (any, error) {
 
 // keep checks an arriving file, fills in a missing title and artist, and puts it under Artist/Album.
 // It never replaces a file.
-func keep(root, name string, from io.Reader) (title, by string, err error) {
+func keep(root, name string, from io.Reader) (k kept, err error) {
+	k.title, k.by, k.path, err = keepAt(root, name, from)
+	return
+}
+
+type kept struct{ title, by, path string }
+
+func keepAt(root, name string, from io.Reader) (title, by, path string, err error) {
 	ext := strings.ToLower(filepath.Ext(name))
 	if !store.AudioTypes[ext] {
-		return "", "", bad(400, "This is not a music file.")
+		return "", "", "", bad(400, "This is not a music file.")
 	}
 	tmp, err := os.CreateTemp(root, ".grooly-*"+ext)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	at := tmp.Name()
 	tmp.Close()
@@ -417,7 +438,7 @@ func keep(root, name string, from io.Reader) (title, by string, err error) {
 		return
 	}
 	if p, e := taglib.ReadProperties(at); e != nil || p.Length <= 0 {
-		return "", "", bad(400, "This file is damaged or is not music.")
+		return "", "", "", bad(400, "This file is damaged or is not music.")
 	}
 	tags, _ := taglib.ReadTags(at)
 	tag := func(k string) string { return strings.TrimSpace(strings.Join(tags[k], ", ")) }
@@ -454,13 +475,13 @@ func keep(root, name string, from io.Reader) (title, by string, err error) {
 			continue
 		}
 		if e != nil {
-			return "", "", e
+			return "", "", "", e
 		}
 		c.Close()
 		if err = os.Rename(at, to); err != nil {
 			os.Remove(to)
 		}
-		return
+		return title, by, to, err
 	}
 }
 

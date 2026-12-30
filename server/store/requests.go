@@ -9,7 +9,7 @@ import (
 )
 
 var (
-	extra    = regexp.MustCompile(`(?i)\s*[\(\[][^\)\]]*\b(official|video|audio|lyrics?|lyrical|visuali[sz]er|hd|4k|full song|remaster(ed)?|explicit|from)\b[^\)\]]*[\)\]]|\s+-\s+(\d{4}\s+)?remaster(ed)?(\s+\d{4})?$`)
+	extra    = regexp.MustCompile(`(?i)\s*[\(\[][^\)\]]*\b(official|video|audio|lyrics?|lyrical|visuali[sz]er|hd|4k|full song|remaster(ed)?|explicit|from)\b[^\)\]]*[\)\]]|\s+-\s+(\d{4}\s+)?remaster(ed)?(\s+\d{4})?$|\s+-\s+from\s+["“].*$`)
 	guest    = regexp.MustCompile(`(?i)\s*[\(\[]?\b(feat|ft|featuring)\b\.?.*$`)
 	versions = []string{"live", "remix", "demo", "acoustic", "instrumental", "karaoke", "cover", "8bit", "slowed", "reverb", "lofi", "unplugged", "reprise", "mashup", "sped", "edit", "mix"}
 )
@@ -86,6 +86,7 @@ type Request struct {
 	Here     int    `json:"here"`
 	Covers   IDs    `json:"covers"`
 	Missing  []Want `json:"missing"`
+	Coming   int    `json:"coming"` // missing songs that are being downloaded
 }
 
 func (s *Store) Requests(where string, args ...any) ([]Request, error) {
@@ -104,6 +105,9 @@ func (s *Store) Requests(where string, args ...any) ([]Request, error) {
 		}
 		q.Missing, err = list(s.r, func(r *sql.Rows, w *Want) error { return r.Scan(&w.Title, &w.Artist, &w.Ms) },
 			"select title,artist,ms from request_song where request_id=? and song_id is null order by pos", q.ID)
+		if err == nil && q.State == "approved" && len(q.Missing) > 0 && s.Setting("download") == "1" {
+			err = s.r.QueryRow("select count(*)"+downloading+"q.id=? and d.state in ('waiting','getting','placed')", q.ID).Scan(&q.Coming)
+		}
 		if q.State == "approved" && len(q.Missing) == 0 {
 			q.State = "ready"
 		}
@@ -132,6 +136,10 @@ func (s *Store) Ask(u User, name, source, link string, want []Want, playlist boo
 		}
 		if want[i].Song == 0 {
 			missing++
+			want[i].Album = cut(strings.TrimSpace(want[i].Album), 200)
+			if !IsVideo(want[i].Video) {
+				want[i].Video = ""
+			}
 		} else if x, err := s.Song(u.ID, want[i].Song); err != nil {
 			return q, err
 		} else {
@@ -170,8 +178,14 @@ func (s *Store) Ask(u User, name, source, link string, want []Want, playlist boo
 			if w.Song != 0 {
 				song = w.Song
 			}
-			if _, err := tx.Exec("insert into request_song(id,request_id,pos,title,artist,ms,song_id) values(?,?,?,?,?,?,?)", newID(), id, i+1, w.Title, w.Artist, w.Ms, song); err != nil {
+			row := newID()
+			if _, err := tx.Exec("insert into request_song(id,request_id,pos,title,artist,ms,song_id) values(?,?,?,?,?,?,?)", row, id, i+1, w.Title, w.Artist, w.Ms, song); err != nil {
 				return err
+			}
+			if song == nil {
+				if err := addDownload(tx, row, w); err != nil {
+					return err
+				}
 			}
 		}
 		return nil
@@ -221,6 +235,9 @@ func (s *Store) FillGaps() error {
 	type gap struct {
 		id, uid int64
 		w       Want
+	}
+	if err := s.linkDownloads(); err != nil {
+		return err
 	}
 	for _, t := range []struct{ table, q string }{
 		{"request_song", "select r.id,q.user_id,r.title,r.artist,r.ms from request_song r join request q on q.id=r.request_id where r.song_id is null and q.state in ('asked','approved')"},

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { day, del, get, long, many, post, put, type Folder, type Request, type User } from '../api'
   import { me, notes, over, router, trying } from '../state.svelte'
+  import Downloads from '../parts/Downloads.svelte'
   import Icon from '../parts/Icon.svelte'
   import Mosaic from '../parts/Mosaic.svelte'
   import Switch from '../parts/Switch.svelte'
@@ -50,7 +51,7 @@
   }
 
   const waiting = $derived(requests.filter((r) => r.state === 'asked')), needs = $derived(requests.filter((r) => r.state === 'approved')), lately = $derived(requests.filter((r) => r.state === 'ready' || r.state === 'declined').slice(0, 20))
-  const missing = $derived(needs.reduce((n, r) => n + r.missing.length, 0))
+  const missing = $derived(needs.reduce((n, r) => n + r.missing.length, 0)), coming = $derived(needs.reduce((n, r) => n + (r.coming ?? 0), 0))
   type Added = { name: string; title: string; by: string; error: string }
   let target = $state(''), sending = $state(false), added = $state.raw<Added[]>([]), hot = $state(false)
   async function files(l?: FileList | null) {
@@ -87,10 +88,11 @@
   {:else}<div><button type="button" class="p" onclick={() => (adding = true)}><Icon name="plus" size={22} />Add a person</button></div>{/if}
 {:else if tab === 'Requests'}
   {#if s}<div style="border-bottom:1px solid rgba(255,255,255,.12)"><Switch title="Approve requests by themselves" sub="Off: you decide each one. On: members’ requests go straight ahead, up to 50 songs a week for each person, and still appear here." on={s.autoApprove} set={(v) => act(() => put('/server', { autoApprove: v }))} />
-    <Switch title="List the songs of links" sub="Reads song names, artists, lengths and cover pictures from the public pages of Spotify and YouTube Music. No music is taken. These pages are not official services: they can stop working, and the terms of Spotify and YouTube may not allow it." on={s.linkSongs} set={(v) => act(() => put('/server', { linkSongs: v }))} /></div>{/if}
+    <Switch title="List the songs of links" sub="Reads song names, artists, lengths and cover pictures from the public pages of Spotify and YouTube Music. No music is taken. These pages are not official services: they can stop working, and the terms of Spotify and YouTube may not allow it." on={s.linkSongs} set={(v) => act(() => put('/server', { linkSongs: v }))} />
+    <Downloads {folders} changed={load} /></div>{/if}
   <section class="sec"><h2>Waiting for you</h2>{#if !waiting.length}<p class="soft">Nothing is waiting.</p>{/if}<ol class="cards">{#each waiting as r (r.id)}<li class="panel">{@render face(r.by)}<span style="flex:1;min-width:200px"><b>{r.name}</b><span class="small soft" style="display:block">{r.by} · {r.source} · {many(r.total, 'song')}, {r.here} already here</span></span><button type="button" class="f" onclick={() => songs(r)}>See songs</button><button type="button" class="f solid" onclick={() => act(() => post(`/requests/${r.id}/approve`), 'Approved')}>Approve</button><button type="button" class="f" onclick={() => (over.ask = { title: `Decline “${r.name}”?`, field: `Tell ${r.by} why (you can leave this empty)`, button: 'Decline', run: async (v) => { await post(`/requests/${r.id}/decline`, { reason: v }); load() } })}>Decline</button></li>{/each}</ol></section>
-  <section class="sec"><h2>Needs files</h2><p class="soft">{missing ? `${many(missing, 'song')} in ${many(needs.length, 'approved request')} ${missing === 1 ? 'waits' : 'wait'} for a file.` : 'No approved request is waiting for a file.'} Use music you have the right to use, such as bought songs or your own CDs.</p>
-    <ol class="cards">{#each needs as r (r.id)}<li class="panel"><Mosaic covers={r.covers} size={56} /><span style="flex:1;min-width:200px"><b>{r.name}</b><span class="small soft" style="display:block">{r.by} · {r.here} of {r.total} ready</span></span><button type="button" class="f" onclick={() => songs(r)}>See {many(r.missing.length, 'song')}</button></li>{/each}</ol>
+  <section class="sec"><h2>Needs files</h2><p class="soft">{coming ? `${many(coming, 'song')} ${coming === 1 ? 'is' : 'are'} being downloaded. ` : ''}{missing - coming ? `${many(missing - coming, 'song')} in ${many(needs.length, 'approved request')} ${missing - coming === 1 ? 'waits' : 'wait'} for a file.` : coming ? '' : 'No approved request is waiting for a file.'} Use music you have the right to use, such as bought songs or your own CDs.</p>
+    <ol class="cards">{#each needs as r (r.id)}<li class="panel"><Mosaic covers={r.covers} size={56} /><span style="flex:1;min-width:200px"><b>{r.name}</b><span class="small soft" style="display:block">{r.by} · {r.here} of {r.total} ready{r.coming ? ` · ${r.coming} being downloaded` : ''}</span></span><button type="button" class="f" onclick={() => songs(r)}>See {many(r.missing.length, 'song')}</button></li>{/each}</ol>
     {#if folders.length}<label class="drop" class:hot ondragover={(e) => { e.preventDefault(); hot = true }} ondragleave={() => (hot = false)} ondrop={(e) => { e.preventDefault(); hot = false; files(e.dataTransfer?.files) }}><Icon name="into" size={30} /><span style="flex:1;min-width:220px"><b style="font-size:17px">{sending ? 'Adding…' : 'Drop music files here, or choose them'}</b><span class="small soft" style="display:block">Grooly puts each song under Artist and Album, and completes the requests waiting for it. It never replaces a file.</span></span><span class="p" aria-hidden="true">Choose files</span><input class="hid" type="file" multiple accept="audio/*,.flac,.m4a,.opus,.wma" disabled={sending} onchange={(e) => { files(e.currentTarget.files); }}></label>
       {#if folders.length > 1}<label class="row small">Put new music in<select class="in" style="height:44px;width:auto;max-width:100%" bind:value={target}>{#each folders as f}<option value={f.id}>{f.path}</option>{/each}</select></label>{/if}{:else}<p class="soft">Add a music folder first.</p>{/if}
     {#if added.length}<ul class="list" role="status">{#each added as a}<li class="r"><Icon name={a.error ? 'x' : 'check'} /><span style="min-width:0"><b class="cut" style="display:block">{a.error ? a.name : a.title}</b><span class="small" class:err={!!a.error} class:soft={!a.error}>{a.error || a.by}</span></span></li>{/each}</ul>{/if}</section>

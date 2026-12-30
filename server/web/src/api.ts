@@ -6,8 +6,8 @@ export type Playlist = { id: string; name: string; updated: number; songs: numbe
 export type Group = { name: string; songs: number }
 export type Item = { id: string; song: Song | null; title: string; artist: string }
 export type User = { id: string; name: string; role: 'owner' | 'member' | 'child' | 'guest'; created: number; closed: string[] | null }
-export type Want = { title: string; artist: string; ms: number; song: string }
-export type Request = { id: string; by: string; name: string; source: string; state: 'asked' | 'approved' | 'declined' | 'ready'; reason: string; playlist: string; auto: boolean; created: number; total: number; here: number; covers: string[]; missing: Want[] }
+export type Want = { title: string; artist: string; ms: number; song: string; album?: string; video?: string }
+export type Request = { id: string; by: string; name: string; source: string; state: 'asked' | 'approved' | 'declined' | 'ready'; reason: string; playlist: string; auto: boolean; created: number; total: number; here: number; covers: string[]; missing: Want[]; coming?: number }
 export type Folder = { id: string; path: string; lang: string; scanned: number; songs: number; missing: number }
 
 export type Field = { value: string; from: '' | 'you' | 'online' | 'tidied' | 'file' | 'name' | 'artist' | 'folder' | 'script'; file: string }

@@ -2,6 +2,7 @@
 #
 #   a push to main       -> ghcr.io/<owner>/grooly:edge
 #   a push to dev        -> :dev, for trying work before it reaches main
+#   a push to download-feature -> :download, for trying downloads
 #   a tag like v1.2.3    -> :1.2.3, :1.2 and :latest
 #   a pull request or another branch -> tested, not published
 #
@@ -85,6 +86,7 @@ jobs:
           tags: |
             type=edge,branch=main
             type=raw,value=dev,enable=${{ github.ref == 'refs/heads/dev' }}
+            type=raw,value=download,enable=${{ github.ref == 'refs/heads/download-feature' }}
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
           labels: |
@@ -129,7 +131,7 @@ jobs:
         run: docker/test.sh grooly:test-arm64
 
       - name: Sign in to GitHub's registry
-        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/tags/v')
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/download-feature' || startsWith(github.ref, 'refs/tags/v')
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -137,7 +139,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       # The same builder still holds everything from above, so what was tried is what gets published.
       - name: Publish
-        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/tags/v')
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/download-feature' || startsWith(github.ref, 'refs/tags/v')
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: server
@@ -152,7 +154,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Say what was published
-        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/tags/v')
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/download-feature' || startsWith(github.ref, 'refs/tags/v')
         env:
           TAGS: ${{ steps.meta.outputs.tags }}
         run: |

@@ -25,7 +25,7 @@ services:
     volumes:
       # Accounts, playlists, history and covers.
       - ${DATA:-data}:/data
-      # Your music. Grooly only reads it; set MUSIC_READ_ONLY=false to add files on the Requests page.
+      # Your music. Grooly only reads it; set MUSIC_READ_ONLY=false to add files or download songs on the Requests page.
       - type: bind
         source: ${MUSIC:?Say where your music is, for example MUSIC=/home/me/Music in a file called .env}
         target: /music

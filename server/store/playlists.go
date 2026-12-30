@@ -29,6 +29,10 @@ type Want struct {
 	Artist string `json:"artist"`
 	Ms     int64  `json:"ms"`
 	Song   int64  `json:"song,string"`
+
+	// What a link says besides, which helps to find the right recording.
+	Album string `json:"album,omitempty"`
+	Video string `json:"video,omitempty"`
 }
 
 func (s *Store) Playlists(uid int64) ([]Playlist, error) {

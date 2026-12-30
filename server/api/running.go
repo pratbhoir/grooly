@@ -71,6 +71,7 @@ func (c *scanner) start() {
 }
 
 func (c *scanner) run(ctx context.Context) {
+	began := time.Now()
 	folders, err := c.s.db.Folders()
 	if err != nil {
 		log.Print("scan: ", err)
@@ -109,7 +110,11 @@ func (c *scanner) run(ctx context.Context) {
 		log.Printf("scan: %s: %d files, %d new, %d changed, %d moved, %d missing, %s", f.Path, rep.Files, rep.New, rep.Changed, rep.Moved, rep.Missing, rep.Total.Round(time.Millisecond))
 	}
 	if ctx.Err() == nil {
-		if err := c.s.db.FillGaps(); err != nil {
+		err := c.s.db.FillGaps()
+		if err == nil { // only then is it sure that a file without a song is gone
+			err = c.s.db.LostDownloads(began)
+		}
+		if err != nil {
 			log.Print("requests: ", err)
 		}
 		c.wg.Go(func() { // on a large library the first time takes minutes, so nothing waits for it
@@ -139,6 +144,7 @@ func (s *Server) Keep(ctx context.Context) {
 	if l, err := s.db.Folders(); err == nil && len(l) > 0 {
 		s.scan.start()
 	}
+	s.fetching.start()
 	t := time.NewTicker(time.Hour)
 	defer t.Stop()
 	for {
@@ -153,6 +159,7 @@ func (s *Server) Keep(ctx context.Context) {
 }
 
 func (s *Server) Stop() {
+	s.fetching.end()
 	s.scan.mu.Lock()
 	if s.scan.stop != nil {
 		s.scan.stop()
