@@ -5,8 +5,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'core/api.dart';
 import 'core/app.dart';
 import 'core/models.dart';
+import 'core/requests.dart';
+import 'core/session.dart';
 import 'core/theme.dart';
 import 'screens/album.dart';
 import 'screens/artist.dart';
@@ -23,6 +26,7 @@ import 'screens/phone.dart';
 import 'screens/playing.dart';
 import 'screens/playlist.dart';
 import 'screens/queue.dart';
+import 'screens/request.dart';
 import 'screens/requests.dart';
 import 'screens/search.dart';
 import 'screens/settings.dart';
@@ -66,6 +70,10 @@ void openPhoneFolder(BuildContext context, String path, {bool fromPlayer = false
 
 void openPlaylist(BuildContext context, String id) => openPage(context, 'playlist/${Uri.encodeComponent(id)}');
 
+/// Opens one request for music. With [review] the owner chooses songs at once.
+void openRequest(BuildContext context, String id, {bool review = false}) =>
+    openPage(context, 'request/$id', query: review ? const {'review': '1'} : null);
+
 GoRouter buildRouter(App app) {
   final root = GlobalKey<NavigatorState>();
 
@@ -85,6 +93,10 @@ GoRouter buildRouter(App app) {
         GoRoute(path: 'history', builder: (_, _) => const HistoryScreen()),
         GoRoute(path: 'listening', builder: (_, _) => const ListeningScreen()),
         GoRoute(path: 'requests', builder: (_, s) => RequestsScreen(text: s.uri.queryParameters['text'] ?? '')),
+        GoRoute(
+          path: 'request/:id',
+          builder: (_, s) => RequestScreen(s.pathParameters['id']!, review: s.uri.queryParameters['review'] == '1'),
+        ),
         GoRoute(path: 'favourites', builder: (_, _) => const FavouritesScreen()),
       ];
 
@@ -175,6 +187,45 @@ class _ShellState extends ConsumerState<Shell> {
     }
     app.shared.addListener(_link);
     _link();
+    app.session.addListener(_signedIn);
+    _hear();
+    _listen = Timer.periodic(const Duration(minutes: 1), (_) => _hear());
+  }
+
+  late final Timer _listen;
+
+  /// The sign-in whose server has no news of requests: an older one, or a guest's.
+  Session? _silent;
+
+  void _signedIn() => unawaited(_hear());
+
+  /// Tells what became of the listener's requests, wherever they are in the app.
+  Future<void> _hear() async {
+    final app = _app, s = app.session.value;
+    final seen = WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed;
+    if (s == null || identical(s, _silent) || !app.reachable.value || seen != AppLifecycleState.resumed) return;
+    final List<WishNews> news;
+    try {
+      news = await app.api.wishNews();
+    } on ServerSaid catch (e) {
+      if (const [403, 404, 405].contains(e.status)) _silent = s;
+      return;
+    } on Exception {
+      return;
+    }
+    if (!mounted || news.isEmpty) return;
+    ref.invalidate(wishesProvider);
+    app.lists.value++;
+    if (news.length > 2) {
+      say(context, '${news.length} requests have news', action: 'Open', onAction: () => _go('requests'));
+    } else {
+      say(context, news.map((n) => n.words).join('\n'),
+          action: 'Open', onAction: () => _go(news.length == 1 ? 'request/${news.single.id}' : 'requests'));
+    }
+  }
+
+  void _go(String page) {
+    if (mounted) openPage(context, page, fromPlayer: true);
   }
 
   /// A link from another app opens the page that asks for music.
@@ -191,6 +242,8 @@ class _ShellState extends ConsumerState<Shell> {
   @override
   void dispose() {
     _app.shared.removeListener(_link);
+    _app.session.removeListener(_signedIn);
+    _listen.cancel();
     for (final s in _news) {
       s.cancel();
     }

@@ -19,6 +19,7 @@ create table if not exists request_event(id integer primary key, request_id int 
 create index if not exists request_events on request_event(request_id);
 create table if not exists request_seen(request_id int not null references request(id) on delete cascade, key text not null, primary key(request_id, key)) without rowid;
 create table if not exists request_song_more(id integer primary key references request_song(id) on delete cascade, added int not null default 0, reported int not null default 0, old_song int not null default 0);
+create table if not exists request_track(id integer primary key references request(id) on delete cascade, stopped int not null default 0, wanted int not null default 0);
 insert or ignore into request_more(id,ready) select q.id,case when q.state='approved' and ` + complete + ` then q.updated else 0 end from request q;`
 
 // complete is true for a request with nothing left to do: every song is here or was left out.
@@ -51,7 +52,7 @@ func (s *Store) tell(tx *sql.Tx, request int64, what string) error {
 type News struct {
 	ID       int64  `json:"id,string"`
 	Name     string `json:"name"`
-	Kind     string `json:"kind"` // approved, declined, ready or grew
+	Kind     string `json:"kind"` // approved, declined, ready, grew, tracked or untracked
 	Reason   string `json:"reason"`
 	Playlist int64  `json:"playlist,string"`
 }
@@ -407,6 +408,7 @@ func (s *Store) Tend(now time.Time) error {
 	}
 	// A playlist that Grooly keeps up with stays in sight, because it is never quite finished.
 	old, err := list(s.r, one[int64], `select q.id from request q join request_more m on m.id=q.id where m.archived=0 and m.kept=0 and m.follow=''
+		and not exists(select 1 from request_track t where t.id=q.id and t.wanted<>0)
 		and (q.state='declined' and q.updated<?1 or q.state='approved' and m.ready>0 and m.ready<?1)
 		and not exists(select 1 from request_song r join request_song_more x on x.id=r.id where r.request_id=q.id and (x.reported<>0 or x.old_song<>0))`, now.UnixMilli()-doneFor)
 	for _, id := range old {
@@ -423,6 +425,10 @@ func (s *Store) Tend(now time.Time) error {
 }
 
 // ---------- Playlists that grow
+
+// Tracking belongs to one request at a time, and is off until somebody switches it on. While a request waits,
+// its mode only says that the person would like it: the owner decides together with the songs. Later the person may
+// switch it off and on, unless the owner switched it off. Then they can only ask for it (request_track.wanted).
 
 // Following is a request whose playlist Grooly looks at now and then.
 type Following struct {
@@ -457,15 +463,68 @@ func (s *Store) Following(id int64) (Following, error) {
 }
 
 // Follow sets what happens to songs that are added to the playlist later: "auto" gets them, "ask" waits for the
-// owner, and "" stops looking.
-func (s *Store) Follow(uid, id, who int64, mode string) error {
-	return s.amend(uid, id, func(tx *sql.Tx, q Request) error {
-		n, err := affected(tx.Exec("update request_more set follow=?1,trouble='',checked=case when follow='' then 0 else checked end where id=?2 and follow<>?1", mode, id))
-		if err != nil || n == 0 {
+// owner, and "" stops looking. uid 0 is the owner, whose word is final: what the owner switched off, others can only
+// ask for. asked says that this is what happened. past are songs that nobody wants to hear about again.
+func (s *Store) Follow(uid, id, who int64, mode string, past ...Want) (asked bool, err error) {
+	err = s.amend(uid, id, func(tx *sql.Tx, q Request) error {
+		var was string
+		var stopped, wanted bool
+		if err := tx.QueryRow("select m.follow,coalesce(t.stopped,0),coalesce(t.wanted,0) from request_more m left join request_track t on t.id=m.id where m.id=?", id).Scan(&was, &stopped, &wanted); err != nil {
 			return err
 		}
-		return event(tx, id, map[string]string{"auto": "follow", "ask": "follow", "": "unfollow"}[mode], who, 0, 0, mode)
+		owner := uid == 0
+		if !owner && mode != "" && (was != "" || wanted) {
+			asked = wanted
+			return nil // it is on already, perhaps in a way that only the owner may choose
+		}
+		if !owner && mode != "" && stopped {
+			asked = true
+			if _, err := tx.Exec("update request_track set wanted=1 where id=?", id); err != nil {
+				return err
+			}
+			if _, err := tx.Exec("update request_more set archived=0 where id=?", id); err != nil {
+				return err
+			}
+			return event(tx, id, "wanted", who, 0, 0, "")
+		}
+		if owner && (mode != "" || was != "" || wanted) {
+			stopped = mode == "" && who != q.UserID
+		}
+		if _, err := tx.Exec("insert into request_track(id,stopped,wanted) values(?1,?2,0) on conflict(id) do update set stopped=?2,wanted=0", id, stopped); err != nil {
+			return err
+		}
+		if was == mode {
+			if !owner || !wanted {
+				return nil
+			}
+			if err := event(tx, id, "unwanted", who, 0, 0, ""); err != nil {
+				return err
+			}
+			return s.tell(tx, id, "untracked")
+		}
+		if err := remember(tx, id, past); err != nil {
+			return err
+		}
+		if _, err := tx.Exec("update request_more set follow=?1,trouble='',checked=case when follow='' then 0 else checked end where id=?2", mode, id); err != nil {
+			return err
+		}
+		if wanted {
+			if err := s.tell(tx, id, "tracked"); err != nil {
+				return err
+			}
+		}
+		return event(tx, id, map[bool]string{true: "unfollow", false: "follow"}[mode == ""], who, 0, 0, mode)
 	})
+	return
+}
+
+func remember(tx *sql.Tx, id int64, l []Want) error {
+	for _, w := range l {
+		if _, err := tx.Exec("insert or ignore into request_seen values(?,?)", id, seenKey(w)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Checked remembers how the last look at a playlist went.
@@ -502,13 +561,9 @@ func (g Grown) All() int { return g.Here + g.Coming + g.Asked }
 
 const requestMost = 5000 // songs of one request, however long its playlist becomes
 
-// Grow adds songs that a playlist has got since the last look. Nothing is ever taken away. most is how many
-// songs a week may come without the owner looking.
-func (s *Store) Grow(id int64, found []Want, most int) (g Grown, err error) {
-	f, err := s.Following(id)
-	if err != nil {
-		return
-	}
+// Added gives the songs of a playlist that a request does not know yet. marks also has those that were only
+// written differently, so that they need not be compared again.
+func (s *Store) Added(id int64, found []Want) (fresh, marks []Want, err error) {
 	have, err := list(s.r, func(r *sql.Rows, w *Want) error { return r.Scan(&w.Title, &w.Artist) }, "select title,artist from request_song where request_id=?", id)
 	if err != nil {
 		return
@@ -524,8 +579,6 @@ func (s *Store) Grow(id int64, found []Want, most int) (g Grown, err error) {
 	for _, w := range have {
 		titles[plain(w.Title)] = append(titles[plain(w.Title)], w)
 	}
-	var fresh []Want
-	var marks []string
 	for _, w := range found {
 		w.Title, w.Artist = strings.TrimSpace(w.Title), strings.TrimSpace(w.Artist)
 		k := seenKey(w)
@@ -540,12 +593,29 @@ func (s *Store) Grow(id int64, found []Want, most int) (g Grown, err error) {
 			break
 		}
 		seen[k] = true
-		marks = append(marks, k)
+		marks = append(marks, w)
 		titles[plain(w.Title)] = append(titles[plain(w.Title)], w)
 		if known {
 			continue
 		}
 		w.Song = 0
+		fresh = append(fresh, w)
+	}
+	return
+}
+
+// Grow adds songs that a playlist has got since the last look. Nothing is ever taken away. most is how many
+// songs a week may come without the owner looking.
+func (s *Store) Grow(id int64, found []Want, most int) (g Grown, err error) {
+	f, err := s.Following(id)
+	if err != nil {
+		return
+	}
+	fresh, marks, err := s.Added(id, found)
+	if err != nil {
+		return
+	}
+	for i, w := range fresh {
 		sure, l, err := s.Match(f.UserID, w)
 		if err != nil {
 			return g, err
@@ -556,7 +626,7 @@ func (s *Store) Grow(id int64, found []Want, most int) (g Grown, err error) {
 		if w.Album = cut(strings.TrimSpace(w.Album), 200); !IsVideo(w.Video) {
 			w.Video = ""
 		}
-		fresh = append(fresh, w)
+		fresh[i] = w
 	}
 	if len(marks) == 0 {
 		return
@@ -573,10 +643,8 @@ func (s *Store) Grow(id int64, found []Want, most int) (g Grown, err error) {
 		if mode == "" || q.State != "approved" { // changed in the meantime
 			return nil
 		}
-		for _, k := range marks {
-			if _, err := tx.Exec("insert or ignore into request_seen values(?,?)", id, k); err != nil {
-				return err
-			}
+		if err := remember(tx, id, marks); err != nil {
+			return err
 		}
 		var join []Want
 		for _, w := range fresh {

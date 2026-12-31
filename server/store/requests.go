@@ -94,7 +94,9 @@ type Request struct {
 	Held     bool   `json:"held"`     // the owner paused it
 	Archived int64  `json:"archived"` // when it was put away
 	Done     int64  `json:"done"`     // when everything was ready
-	Follow   string `json:"follow"`   // auto, ask, or empty when Grooly does not keep up with the playlist
+	Follow   string `json:"follow"`   // auto, ask, or empty when the playlist is not tracked
+	Wanted   bool   `json:"wanted"`   // the person asks for tracking, and the owner has not answered
+	Stopped  bool   `json:"stopped"`  // the owner switched tracking off
 	Checked  int64  `json:"checked"`  // when the playlist was last looked at
 	Trouble  string `json:"trouble"`  // why that did not work
 	Long     bool   `json:"long"`     // the playlist may be longer than what can be read
@@ -111,10 +113,11 @@ type Request struct {
 func (s *Store) Requests(where string, args ...any) ([]Request, error) {
 	l, err := list(s.r, func(r *sql.Rows, q *Request) error {
 		return r.Scan(&q.ID, &q.UserID, &q.By, &q.Name, &q.Source, &q.State, &q.Reason, &q.Playlist, &q.Auto, &q.Created, &q.Link,
-			&q.Note, &q.Picture, &q.Held, &q.Archived, &q.Done, &q.Follow, &q.Checked, &q.Trouble, &q.Long)
+			&q.Note, &q.Picture, &q.Held, &q.Archived, &q.Done, &q.Follow, &q.Checked, &q.Trouble, &q.Long, &q.Wanted, &q.Stopped)
 	}, `select q.id,q.user_id,u.name,q.name,q.source,q.state,q.reason,coalesce(q.playlist_id,0),q.auto,q.created,q.link,
-		coalesce(m.note,''),coalesce(m.picture,''),coalesce(m.held,0),coalesce(m.archived,0),coalesce(m.ready,0),coalesce(m.follow,''),coalesce(m.checked,0),coalesce(m.trouble,''),coalesce(m.long,0)
-		from request q join user u on u.id=q.user_id left join request_more m on m.id=q.id where `+where+` order by q.created desc limit 500`, args...)
+		coalesce(m.note,''),coalesce(m.picture,''),coalesce(m.held,0),coalesce(m.archived,0),coalesce(m.ready,0),coalesce(m.follow,''),coalesce(m.checked,0),coalesce(m.trouble,''),coalesce(m.long,0),
+		coalesce(t.wanted,0) or q.state='asked' and coalesce(m.follow,'')<>'',coalesce(t.stopped,0)
+		from request q join user u on u.id=q.user_id left join request_more m on m.id=q.id left join request_track t on t.id=q.id where `+where+` order by q.created desc limit 500`, args...)
 	on, paused := s.Setting("download") == "1", s.Setting("downloadPaused") == "1"
 	for i := range l {
 		if err != nil {
@@ -165,7 +168,7 @@ const weekly = 50 // songs a person may add without the owner looking
 type Asking struct {
 	Note, Picture string
 	Left          []Want // songs of the link that are not wanted
-	Follow        bool   // keep up with the playlist
+	Follow        bool   // track the playlist
 }
 
 func (s *Store) Ask(u User, name, source, link string, want []Want, playlist bool) (Request, error) {
@@ -287,7 +290,8 @@ const answered = "This request was already answered or cancelled."
 
 // Approve lets a waiting request go ahead, without the songs to leave out. For a request that was approved before
 // it does the same with songs that were added to its playlist since.
-func (s *Store) Approve(id, who int64, leaveOut []int64) error {
+// track is the owner's answer to a person who wants the playlist tracked: auto, ask, or empty for no.
+func (s *Store) Approve(id, who int64, leaveOut []int64, track ...string) error {
 	err := s.amend(0, id, func(tx *sql.Tx, q Request) error {
 		var fresh []Want
 		if q.State == "approved" {
@@ -331,8 +335,27 @@ func (s *Store) Approve(id, who int64, leaveOut []int64) error {
 		if err := tx.QueryRow("select count(*) from request_song where request_id=? and song_id is null", id).Scan(&n); err != nil {
 			return err
 		}
-		if err := event(tx, id, "approved", who, n-out, out, ""); err != nil || who == q.UserID {
+		if err := event(tx, id, "approved", who, n-out, out, ""); err != nil {
 			return err
+		}
+		if len(track) > 0 {
+			n, err := affected(tx.Exec("update request_more set follow=? where id=? and follow<>''", track[0], id))
+			if err != nil {
+				return err
+			}
+			if n > 0 && track[0] == "" {
+				if _, err := tx.Exec("insert into request_track(id,stopped) values(?1,?2) on conflict(id) do update set stopped=?2,wanted=0", id, who != q.UserID); err != nil {
+					return err
+				}
+			}
+			if n > 0 {
+				if err := event(tx, id, map[bool]string{true: "unwanted", false: "follow"}[track[0] == ""], who, 0, 0, track[0]); err != nil {
+					return err
+				}
+			}
+		}
+		if who == q.UserID {
+			return nil
 		}
 		return s.tell(tx, id, "approved")
 	})

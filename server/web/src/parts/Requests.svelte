@@ -2,17 +2,19 @@
   // The owner's list of requests, and the song that is being downloaded now.
   import { get, many, post, put, type Fetching, type Request } from '../api'
   import { me, router, trying } from '../state.svelte'
-  import { group, hour, line, needs, over, when } from '../requests'
+  import { group, hour, inTracked, isTracked, line, needs, over, tracking, when } from '../requests'
   import Approve from './Approve.svelte'
   import Cover from './Cover.svelte'
   import Icon from './Icon.svelte'
   import Mosaic from './Mosaic.svelte'
+  import PutAway from './PutAway.svelte'
   import Reject from './Reject.svelte'
   import Stages from './Stages.svelte'
+  import Tracked from './Tracked.svelte'
   import Who from './Who.svelte'
   let { requests, changed }: { requests: Request[]; changed: () => void } = $props()
-  const groups = ['Open', 'Ready', 'Rejected', 'Archive'] as const
-  let show = $state<(typeof groups)[number]>('Open'), f = $state.raw<Fetching | null>(null), looking = $state.raw<Request | null>(null), rejecting = $state.raw<Request | null>(null), most = $state(30)
+  const groups = ['Open', 'Ready', 'Tracked', 'Rejected', 'Archive'] as const
+  let show = $state<(typeof groups)[number]>('Open'), f = $state.raw<Fetching | null>(null), looking = $state.raw<Request | null>(null), rejecting = $state.raw<Request | null>(null), away = $state.raw<Request | null>(null), most = $state(30)
   let before = ''
   async function load() {
     try {
@@ -27,13 +29,14 @@
   $effect(() => { const t = setInterval(load, lively ? 1500 : 10000); return () => clearInterval(t) })
   const still = $derived(f?.on && f.paused ? 'paused' : '')
   const steps = { looking: 'Looking for the right recording', downloading: 'Downloading', adding: 'Adding names and cover' }
-  const count = (g: string) => requests.filter((r) => group(r) === g).length
-  const list = $derived(requests.filter((r) => group(r) === show))
+  const has = (r: Request, g: string) => (g === 'Tracked' ? inTracked(r) : group(r) === g) // a tracked one is also in its usual place
+  const count = (g: string) => requests.filter((r) => has(r, g)).length
+  const list = $derived(requests.filter((r) => has(r, show)))
   const from = $derived(requests.find((r) => r.id === f?.now?.request))
   const act = async (fn: () => Promise<unknown>, done?: string) => { await trying(fn, done); changed(); load() }
   const pause = (paused: boolean) => act(() => put('/downloads', { paused }))
   const open = (r: Request) => router.go('/server?tab=Requests&open=' + r.id)
-  const none = { Open: 'No request needs anything.', Ready: 'No finished requests.', Rejected: 'Nothing was rejected.', Archive: 'The archive is empty. Finished requests move here by themselves.' }
+  const none = { Open: 'No request needs anything.', Ready: 'No finished requests.', Tracked: 'No playlist is tracked. Switch it on when you ask for one, or later in the request.', Rejected: 'Nothing was rejected.', Archive: 'The archive is empty. Finished requests move here by themselves.' }
 </script>
 
 {#if f?.on}{@const s = f}
@@ -49,18 +52,20 @@
 <section class="sec" style="gap:18px"><div class="head" style="flex-wrap:wrap"><div class="tabs" role="group" aria-label="Show requests">{#each groups as g}<button type="button" class="f" aria-pressed={show === g} onclick={() => { show = g; most = 30 }}>{g} <span class="count">{count(g)}</span></button>{/each}</div><a class="p" href="/server?tab=Requests&view=settings"><Icon name="gear" size={20} />Settings for requests</a></div>
   {#if !list.length}<p class="empty">{none[show]}</p>{/if}
   <ol class="cards">{#each list.slice(0, most) as r (r.id)}{@const getting = f?.now?.request === r.id ? 1 : 0}<li class="panel"><a href="/server?tab=Requests&open={r.id}" aria-label="Open {r.name}" style="display:flex">{#if r.picture && r.covers.length < 4}<Cover from={r.picture} size={88} r={10} />{:else}<Mosaic covers={r.covers} size={88} r={10} />{/if}</a>
-      <div class="grow" style="gap:8px"><div><h2><a href="/server?tab=Requests&open={r.id}">{r.name}</a></h2><p class="small soft by"><Who name={r.by} /><span><span style="color:#fff;font-weight:500">{r.by === me.user?.name ? 'You' : r.by}</span> asked {when(r.created)} · {r.source} · {many(r.total, 'song')}</span></p></div>
+      <div class="grow" style="gap:8px"><div><h2><a href="/server?tab=Requests&open={r.id}">{r.name}</a></h2><p class="small soft by"><Who name={r.by} /><span><span style="color:#fff;font-weight:500">{r.by === me.user?.name ? 'You' : r.by}</span> asked {when(r.created)} · {r.source} · {many(r.total, 'song')}</span></p>{#if isTracked(r) || r.wanted}<p style="margin-top:8px"><Tracked {r} /></p>{/if}</div>
         {#if r.note}<p class="small" style="overflow-wrap:anywhere">“{r.note}”</p>{/if}
         {#if r.state === 'approved' || r.state === 'ready'}<div style="max-width:560px"><Stages {r} now={getting ? (f!.now!.percent || 0) / 100 : 0} /></div>{/if}
-        <p class="small" style="color:#ddd">{line(r, still, getting)}{#if needs(r, true)}<span class="warn">{' · '}{needs(r, true)}</span>{/if}</p></div>
+        <p class="small" style="color:#ddd">{line(r, still, getting)}{#if needs(r, true)}<span class="warn">{' · '}{needs(r, true)}</span>{/if}</p>{#if show === 'Tracked' && isTracked(r)}<p class="small soft">{tracking(r, true)}</p>{#if r.trouble}<p class="small warn">{r.trouble}</p>{/if}{/if}</div>
       <div class="acts">{#if r.state === 'asked' || r.new}<button type="button" class="f solid" onclick={() => (looking = r)}>Look and approve</button><button type="button" class="f" onclick={() => (rejecting = r)}>{r.state === 'asked' ? 'Reject' : 'No thanks'}</button>{/if}
-        <button type="button" class="f" class:solid={r.state !== 'asked' && !r.new && !r.archived} onclick={() => open(r)}>Open</button>
+        <button type="button" class="f" class:solid={r.state !== 'asked' && !r.new && !r.archived || r.wanted && r.state !== 'asked'} onclick={() => open(r)}>Open</button>
+        {#if show === 'Tracked' && isTracked(r)}<button type="button" class="f" onclick={() => act(() => post(`/requests/${r.id}/follow`, { mode: '' }), `“${r.name}” is not tracked any more`)}>Stop tracking</button>{/if}
         {#if r.archived}<button type="button" class="f" onclick={() => act(() => post(`/requests/${r.id}/restore`), 'Brought back')}>Bring back</button>
-        {:else if over(r)}{#if r.state === 'declined'}<button type="button" class="f" onclick={() => act(() => post(`/requests/${r.id}/reopen`), 'It waits for you again')}>Reopen</button>{/if}<button type="button" class="f" onclick={() => act(() => post(`/requests/${r.id}/archive`), 'Archived')}>Archive</button>{/if}</div></li>{/each}</ol>
+        {:else if over(r)}{#if r.state === 'declined'}<button type="button" class="f" onclick={() => act(() => post(`/requests/${r.id}/reopen`), 'It waits for you again')}>Reopen</button>{/if}<button type="button" class="f" onclick={() => (isTracked(r) ? (away = r) : act(() => post(`/requests/${r.id}/archive`), 'Archived'))}>Archive</button>{/if}</div></li>{/each}</ol>
   {#if list.length > most}<button type="button" class="f" style="align-self:flex-start" onclick={() => (most += 60)}>Show more</button>{/if}
 </section>
 {#if looking}{@const r = looking}<Approve {r} {f} close={() => (looking = null)} done={() => { changed(); load() }} reject={() => (rejecting = r)} />{/if}
 {#if rejecting}<Reject r={rejecting} close={() => (rejecting = null)} done={changed} />{/if}
+{#if away}<PutAway r={away} close={() => (away = null)} done={changed} />{/if}
 
 <style>
   b { font-weight: 500 }

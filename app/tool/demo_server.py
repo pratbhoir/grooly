@@ -13,6 +13,7 @@ While it runs, these addresses change how it behaves:
     /demo/online?on=0    stops looking for lyrics online
     /demo/owner?on=0     makes the account an ordinary one
     /demo/mixes?on=1     lists the server makes: 1 groups of the library, 2 mixes from plays too
+    /demo/wishes?on=1    requests for music, some of them being downloaded
     /demo/scans          how many scans have run
     /demo/log            what the app asked for, and the plays it reported
 """
@@ -24,7 +25,9 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 HERE = Path(__file__).parent
 RATE = 22050
-OPTS = {"slow": 0, "cut": 0, "hang": 0, "online": 1, "owner": 1, "mixes": 0}
+OPTS = {"slow": 0, "cut": 0, "hang": 0, "online": 1, "owner": 1, "mixes": 0, "wishes": 0}
+WISHES, NEWS = {}, [{"id": "4", "name": "Sunday Morning", "kind": "ready", "reason": "", "playlist": "0"}]
+FETCH = {"on": True, "paused": False, "format": "mp3", "problem": "", "until": 0}
 LOG, PLAYS, LIKED, TOKENS = [], [], set(), set()
 PUNJABI = ["ਅੱਜ ਮੌਸਮ ਬਹੁਤ ਸੋਹਣਾ ਹੈ", "ਮੇਰਾ ਭਰਾ ਕੱਲ੍ਹ ਪਿੰਡ ਜਾਵੇਗਾ", "ਮੈਂ ਘਰ ਬੈਠ ਕੇ ਚਾਹ ਪੀਵਾਂਗਾ", "ਤੂੰ ਕਦੋਂ ਆਵੇਂਗੀ, ਦੱਸ ਮੈਨੂੰ",
            "ਰੇਡੀਓ ਤੇ ਪੁਰਾਣਾ ਗੀਤ ਵੱਜਦਾ ਹੈ", "Daily ਦਾ routine ਆ", "ਸਾਡੇ ਖੇਤਾਂ ਵਿੱਚ ਹਵਾ ਚੱਲਦੀ ਹੈ", "ਰਾਤ ਨੂੰ ਤਾਰੇ ਗਿਣਦੇ ਹਾਂ", "ਸਵੇਰੇ ਫਿਰ ਕੰਮ ਤੇ ਜਾਣਾ ਹੈ"]
@@ -177,6 +180,43 @@ def words(s):
     return "\n".join(out), True
 
 
+def ask(id, by, name, state, pieces, **more):
+    """A made-up request. Each piece is (state, title, artist), or (state, number of a song that is here)."""
+    songs_, made = list(SONGS.values()), []
+    for n, (how, *what) in enumerate(pieces):
+        s = songs_[what[0]] if isinstance(what[0], int) else None
+        made.append({"id": f"{id}{n:02d}", "title": s["title"] if s else what[0], "artist": s["artist"] if s else what[1], "ms": 201000, "state": how, "why": what[2] if len(what) > 2 else "",
+                     "place": 0, "percent": 62 if how == "getting" else 0, "song": s, "reported": False, "fresh": how == "asked", "swap": False, "path": f"/music/Downloads/{s['artist']} - {s['title']}.mp3" if how == "got" else ""})
+    WISHES[id] = {"id": id, "by": by, "name": name, "source": "Spotify playlist", "state": state, "reason": "", "playlist": "0", "auto": False, "created": int(time.time() * 1000) - 9 * 60000, "note": "", "picture": "",
+                  "link": "", "held": False, "archived": 0, "done": 0, "follow": "", "wanted": False, "stopped": False, "checked": 0, "trouble": "", "long": False, "_songs": made, "_events": []} | more
+    tell(id, "asked", by, len(made))
+
+
+def tell(id, kind, who, n=0, m=0, text=""): WISHES[id]["_events"].append({"at": int(time.time() * 1000), "kind": kind, "who": who, "n": n, "m": m, "text": text})
+
+
+def wish(w):
+    if w["state"] in ("approved", "ready"): w["state"] = "approved" if any(p["state"] in ("waiting", "getting", "look", "file") for p in w["_songs"]) else "ready"
+    count = lambda *how: sum(p["state"] in how for p in w["_songs"])
+    return {k: v for k, v in w.items() if k[0] != "_"} | {"wanted": w["wanted"] or w["state"] == "asked" and w["follow"] != "",
+        "total": len(w["_songs"]), "here": sum(p["song"] is not None for p in w["_songs"]), "covers": list(dict.fromkeys(p["song"]["albumId"] for p in w["_songs"] if p["song"]))[:4],
+        "missing": [{"title": p["title"], "artist": p["artist"], "ms": p["ms"], "song": "0"} for p in w["_songs"] if not p["song"]], "coming": count("waiting", "getting"),
+        "waiting": count("waiting", "getting"), "files": count("file"), "look": count("look"), "left": count("left"), "new": count("asked") if w["state"] in ("approved", "ready") else 0,
+        "reported": sum(p["reported"] for p in w["_songs"])}
+
+
+def ask_all():
+    need = lambda how, *l: [(how, t, "The Lanterns") for t in l]
+    ask("1", "demo", "Evening Drive", "approved", [("here", 0), ("here", 6), ("got", 12), ("got", 18), ("got", 3), ("got", 9), ("getting", "Low Water", "The Lanterns"), ("look", "Harbour Lights", "The Lanterns", "Several recordings fit. Choose one."),
+        *need("waiting", "Cast Off", "Four Lamps", "A Rather Long Title for One Song That Does Not Fit"), ("left", "Tide", "The Lanterns")], follow="ask", playlist="1", checked=int(time.time() * 1000) - 60000)
+    ask("2", "Kabir", "Goa on Saturday", "asked", [("here", 1), *need("asked", "Night Boats", "Tidal", "Lantern Song"), ("here", 7), *need("asked", "Slow Harbour", "Ferry", "Last Light")], note="For the trip on Saturday, if you can", follow="ask")
+    ask("3", "Kabir", "Everything Ever", "declined", need("asked", *(f"Song {i}" for i in range(1, 30))), reason="Too many songs")
+    ask("4", "demo", "Sunday Morning", "ready", [("here", 2), ("got", 8)], stopped=True)
+    ask("7", "Kabir", "Late Shift", "ready", [("got", 5), ("got", 9)], wanted=True, stopped=True)
+    ask("5", "Riya", "Running", "ready", [("got", 4), ("got", 5), *need("asked", "New One", "New Two")], follow="ask")
+    ask("6", "demo", "Too Much", "declined", need("asked", "One", "Two", "Three"), reason="Too long")
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def log_message(self, *a): pass
@@ -209,7 +249,7 @@ class Handler(BaseHTTPRequestHandler):
     def control(self, what, q):
         if what == "scans": return self.send(SCAN)
         if what == "log": return self.send({"requests": LOG[-200:], "plays": PLAYS})
-        key, name = {"slow": ("slow", "kb"), "cut": ("cut", "after"), "lyrics": ("hang", "hang"), "online": ("online", "on"), "owner": ("owner", "on"), "mixes": ("mixes", "on")}[what]
+        key, name = {"slow": ("slow", "kb"), "cut": ("cut", "after"), "lyrics": ("hang", "hang"), "online": ("online", "on"), "owner": ("owner", "on"), "mixes": ("mixes", "on"), "wishes": ("wishes", "on")}[what]
         OPTS[key] = int(q[name])
         self.send(OPTS)
 
@@ -238,10 +278,11 @@ class Handler(BaseHTTPRequestHandler):
                          ("decade:2010", "2010s", "25 songs in your library")] * (OPTS["mixes"] > 0)
                 return self.send([{"key": k, "title": t, "sub": s, "count": 30, "covers": [str(101 + (n * 3 + i) % len(ALB)) for i in range(4)]}
                                   for n, (k, t, s) in enumerate(made)])
-            case "GET", "requests": return self.send([])
-            case "GET", "requests", "mine": return self.send([])
+            case "GET", "requests": return self.send([wish(w) for w in WISHES.values()] if OPTS["wishes"] and OPTS["owner"] else [])
+            case "GET", "requests", "mine": return self.send([wish(w) for w in WISHES.values() if w["by"] == "demo"] if OPTS["wishes"] else [])
             case "POST", "requests", "look": return self.look(body["text"])
             case "GET", "requests", "picture": return self.picture(q["u"])
+            case _, ("requests" | "downloads"), *rest if OPTS["wishes"]: return self.wishes(method, path[0], rest, body)
             case "GET", "history": return self.send([{"id": str(i), "at": 0, "song": s} for i, s in enumerate(songs(SONGS[_s[n]] for n in (0, 1, 15, 21)))])
             case "GET", "songs":
                 l = [s for s in SONGS.values() if ("songs", s["id"]) in LIKED] if by == "liked" else list(SONGS.values())[5:12]
@@ -281,6 +322,54 @@ class Handler(BaseHTTPRequestHandler):
                     SCAN.update(running=True, count=SCAN["count"] + 1)
                     threading.Thread(target=scan, daemon=True).start()
                 return self.send({k: SCAN[k] for k in ("running", "done", "all")})
+            case _: return self.no(404, "There is nothing here.")
+        self.send({})
+
+    def wishes(self, method, kind, path, body):
+        me = "demo"
+        find = lambda id: next((w, p) for w in WISHES.values() for p in w["_songs"] if p["id"] == id)
+        match kind, method, *path:
+            case "requests", "POST", "news": return self.send([NEWS.pop()] if NEWS else [])
+            case "requests", "GET", id if id in WISHES:
+                return self.send({"request": wish(w := WISHES[id]), "songs": w["_songs"], "events": w["_events"], "still": "paused" if FETCH["paused"] else "", "folder": "/music/Downloads", "canFollow": True, "hours": 1, "weekly": 50})
+            case "requests", "DELETE", id if id in WISHES: del WISHES[id]
+            case "requests", "POST", "songs", id, "wrong": find(id)[1]["reported"] = body["on"]
+            case "requests", "GET", id, "added": return self.send({"songs": 4, "names": ["Night Boats", "Ferry", "Last Light"]})
+            case "requests", "POST", id, "check": return self.send({"here": 0, "coming": 0, "asked": 0})
+            case "requests", "POST", id, what if id in WISHES:
+                w, leave = WISHES[id], body.get("leave", [])
+                left = [p for p in w["_songs"] if p["id"] in leave]
+                if what in ("approve", "decline"):
+                    for p in w["_songs"]:
+                        if p["state"] == "asked" and (what == "approve" or w["state"] != "asked"): p["state"] = "left" if what == "decline" or p in left else "waiting"
+                    if what == "approve":
+                        if w["state"] == "asked" and "track" in body: w.update(follow=body["track"], stopped=not body["track"])
+                        w["state"] = "approved"
+                    elif w["state"] == "asked": w.update(state="declined", reason=body["reason"])
+                elif what == "again": w.update(state="asked", _songs=[p for p in w["_songs"] if p not in left])
+                elif what == "reopen": w["state"] = "asked"
+                elif what in ("pause", "continue"): w["held"] = what == "pause"
+                elif what == "stop":
+                    for p in w["_songs"]:
+                        if p["state"] in ("waiting", "getting", "look", "file"): p["state"] = "left"
+                elif what in ("archive", "restore"):
+                    w["archived"] = int(what == "archive")
+                    if body.get("untrack"): w["follow"] = ""
+                elif what == "follow":
+                    if not OPTS["owner"] and w["stopped"]: w["wanted"] = body["mode"] != ""
+                    else: w.update(follow=body["mode"], wanted=False, stopped=bool(OPTS["owner"]) and not body["mode"] and w["by"] != me)
+                    if body.get("missed") == "take": w["_songs"].append({"id": f"{id}99", "title": "Night Boats", "artist": "The Lanterns", "ms": 201000, "state": "waiting" if body["mode"] == "auto" else "asked", "why": "", "place": 0, "percent": 0, "song": None, "reported": False, "fresh": True, "swap": False, "path": ""})
+                kinds = {"approve": "approved", "decline": "declined", "reopen": "reopened", "pause": "paused", "continue": "continued", "stop": "stopped", "archive": "archived", "restore": "restored"}
+                tell(id, "follow" if what == "follow" and body["mode"] else "unfollow" if what == "follow" else kinds.get(what, what), me, len(w["_songs"]) - len(left), len(left), body.get("reason", body.get("mode", "")))
+            case "downloads", "GET":
+                now = next(((w, p) for w in WISHES.values() for p in w["_songs"] if p["state"] == "getting" and not w["held"]), None)
+                return self.send(FETCH | {"waiting": sum(wish(w)["waiting"] for w in WISHES.values()), "now": now and {"id": now[1]["id"], "request": now[0]["id"], "for": now[0]["name"], "title": now[1]["title"], "artist": now[1]["artist"], "step": "downloading", "percent": 62}})
+            case "downloads", "PUT": FETCH.update(body)
+            case "downloads", "GET", id, "offers":
+                p = find(id)[1]
+                return self.send({"q": f"{p['artist']} {p['title']}", "offers": [{"title": p["title"] + x, "artist": p["artist"], "album": "Night Boats", "ms": 201000 + i * 9000, "video": f"video{i}", "sure": i == 0} for i, x in enumerate(["", " (Live at the Old Pier with the Harbour Choir)", " (Remix)"])]})
+            case "downloads", "POST", id: find(id)[1].update(state="waiting", why="")
+            case "downloads", "DELETE", id: find(id)[1].update(state="left", why="")
             case _: return self.no(404, "There is nothing here.")
         self.send({})
 
@@ -345,6 +434,8 @@ class Handler(BaseHTTPRequestHandler):
                                     "releases": [{"title": t, "kind": k, "year": y, "picture": art[i % len(art)], "link": f"https://music.youtube.com/browse/{i}"} for i, (t, k, y) in enumerate(made)]})
         if "/browse/0" in text:
             return self.send(out | {"kind": "album", "name": "Night Boats", "by": "The Lanterns", "source": "YouTube Music album", "picture": art[0], "songs": need("Cast Off", "Low Water")})
+        if "/playlist" in text:
+            return self.send(out | {"kind": "playlist", "name": "Late Ferry", "source": "Spotify playlist", "picture": art[1], "fetches": True, "follow": True, "songs": need("Cast Off", "Low Water")})
         self.no(400, "This link cannot be read. Grooly reads YouTube, YouTube Music and Spotify links to songs, albums, artists and playlists.")
 
     def picture(self, art):
@@ -389,5 +480,6 @@ if __name__ == "__main__":
     a.add_argument("--host", default="127.0.0.1", help="use 0.0.0.0 to reach it from a phone on your Wi-Fi")
     o = a.parse_args()
     OPTS.update(slow=o.slow)
+    ask_all()
     print(f"Demo server on http://{o.host}:{o.port} (user demo, password demo)", flush=True)
     ThreadingHTTPServer((o.host, o.port), Handler).serve_forever()

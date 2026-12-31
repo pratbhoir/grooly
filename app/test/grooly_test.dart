@@ -11,6 +11,7 @@ import 'package:grooly/core/answers.dart';
 import 'package:grooly/core/api.dart';
 import 'package:grooly/core/models.dart';
 import 'package:grooly/core/quality.dart';
+import 'package:grooly/core/requests.dart';
 import 'package:grooly/main.dart';
 import 'package:grooly/player/levels.dart';
 import 'package:grooly/player/player.dart';
@@ -30,7 +31,8 @@ class _Server {
   late Process process;
 
   Future<void> start() async {
-    process = await Process.start(_program, ['-data', '${dir.path}/data', '-addr', '127.0.0.1:$port']);
+    // The server reads GROOLY_MUSIC too, and would list the same songs twice.
+    process = await Process.start(_program, ['-data', '${dir.path}/data', '-addr', '127.0.0.1:$port'], environment: {'GROOLY_MUSIC': ''});
     process.stderr.transform(utf8.decoder).listen((_) {});
     process.stdout.listen((_) {});
     for (var i = 0; i < 60; i++) {
@@ -237,7 +239,7 @@ void main() {
       await h.until(find.textContaining('already here'), 'what the server found');
       await h.wait(900);
       await h.shot('g07-ask');
-      await tester.enterText(find.byType(TextField).last, 'Wishes');
+      await tester.enterText(find.widgetWithText(TextField, 'Playlist name'), 'Wishes');
       await h.press(find.textContaining('Ask for 2 songs'), 'ask');
       await h.until(find.text('Your requests'), 'the request');
       await h.wait(600);
@@ -247,6 +249,64 @@ void main() {
       expect((await api.playlist(wish.playlist)).waiting, 2);
       await s.ask('POST', '/requests/${wish.id}/approve', token: owner, body: {});
       expect((await api.wishes()).single.state, 'approved');
+
+      // The page of the request, as the person who asked and as the owner read it.
+      await h.press(find.text('Wishes'), 'the request');
+      await h.until(find.text('Play 1 song'), 'its songs');
+      await h.until(find.text('Owner approved 2 songs'), 'what happened');
+      await h.wait(600);
+      await h.shot('g08-request');
+      var one = await api.wishPage(wish.id);
+      expect([for (final p in one.songs) p.state], ['here', 'file', 'file']);
+      expect((one.wish.full, one.wish.files, one.songs.first.song!.title), (true, 2, 'Salt'));
+      await expectLater(api.fetching(), throwsA(isA<ServerSaid>().having((e) => e.status, 'status', 403)));
+      expect(Fetching.of(Map<String, dynamic>.from(await s.ask('GET', '/downloads', token: owner) as Map)).on, isFalse);
+      expect([for (final n in await api.wishNews()) n.kind], anyOf(isEmpty, ['approved']));
+      await s.ask('POST', '/requests/${wish.id}/stop', token: owner, body: {});
+      one = await api.wishPage(wish.id);
+      expect((one.wish.state, one.wish.left), ('ready', 2));
+      await api.wishDo(wish.id, 'archive');
+      expect((await api.wishes()).single.archived, isTrue);
+      await api.wishDo(wish.id, 'restore');
+
+      // A second one: with a message and one song left out, rejected, and asked for again with fewer.
+      final look = await api.look('Mira Vale - Salt\nNobody Known - First\nNobody Known - Second\nNobody Known - Third');
+      expect(look.modern, isTrue);
+      look.songs.last.off = true;
+      final next = await api.wish(look, name: 'More', playlist: false, note: 'For Saturday');
+      expect((next.note, next.state), ('For Saturday', 'asked'));
+      await s.ask('POST', '/requests/${next.id}/decline', token: owner, body: {'reason': 'Too long'});
+      one = await api.wishPage(next.id);
+      expect((one.wish.state, one.wish.reason), ('declined', 'Too long'));
+      await api.wishDo(next.id, 'again', {'leave': [one.songs.firstWhere((p) => p.title == 'Second').id]});
+      one = await api.wishPage(next.id);
+      expect(one.wish.state, 'asked');
+      expect([for (final e in one.events) whatHappened(e, me: 'Asha', by: 'Asha')], contains('Owner rejected it: "Too long"'));
+      await api.cancelWish(next.id);
+      expect((await api.wishes()).length, 1);
+
+      // Tracking: wanted by the person, refused, asked for once more, and switched on by the owner.
+      final made = await api.look('Nobody Known - Fourth');
+      final list = Look.of({
+        'name': 'Road', 'source': 'Spotify playlist', 'link': 'https://open.spotify.com/playlist/1111111111111111111111',
+        'songs': [{'title': 'Fourth', 'artist': 'Nobody Known', 'ms': 0, 'song': '0', 'state': 'need', 'found': <Object?>[]}], 'follow': true,
+      }, (_) => []);
+      expect((made.follow, list.follow), (false, true));
+      expect((await api.wish(list, name: 'Untracked', playlist: false)).wanted, isFalse);
+      final tracked = await api.wish(list, name: 'Road', playlist: false, follow: true);
+      expect((tracked.state, tracked.wanted, tracked.tracks, isTracked(tracked)), ('asked', true, true, false));
+      await s.ask('POST', '/requests/${tracked.id}/approve', token: owner, body: {'track': ''});
+      one = await api.wishPage(tracked.id);
+      expect((one.canFollow, one.wish.stopped, one.wish.wanted, isTracked(one.wish)), (true, true, false, false));
+      await api.wishDo(tracked.id, 'follow', {'mode': 'ask'});
+      expect((await api.wishPage(tracked.id)).wish.wanted, isTrue);
+      await s.ask('POST', '/requests/${tracked.id}/follow', token: owner, body: {'mode': 'ask'});
+      one = await api.wishPage(tracked.id);
+      expect((one.wish.follow, one.wish.wanted, isTracked(one.wish)), ('ask', false, true));
+      await s.ask('POST', '/requests/${tracked.id}/stop', token: owner, body: {});
+      await api.wishDo(tracked.id, 'archive', {'untrack': true});
+      one = await api.wishPage(tracked.id);
+      expect((one.wish.archived, isTracked(one.wish), one.wish.stopped), (true, false, false));
 
       // The listening page.
       await h.press(find.text('Library').last, 'Library tab');

@@ -2,21 +2,24 @@
   // One request: every song with how far it is, and what happened. The owner decides here; the person who asked follows it.
   import { del, get, many, post, type Detail, type Fetching, type Piece } from '../api'
   import { me, notes, over as overlay, player, trying } from '../state.svelte'
-  import { everyHours, happened, line, needs, over, when, word } from '../requests'
+  import { everyHours, happened, isTracked, line, needs, over, when, word, type Mode } from '../requests'
   import Approve from './Approve.svelte'
   import Cover from './Cover.svelte'
   import Icon from './Icon.svelte'
   import Mosaic from './Mosaic.svelte'
+  import PutAway from './PutAway.svelte'
   import Recording from './Recording.svelte'
   import Reject from './Reject.svelte'
   import Sheet from './Sheet.svelte'
   import Stages from './Stages.svelte'
   import Switch from './Switch.svelte'
+  import TrackHow from './TrackHow.svelte'
+  import Tracked from './Tracked.svelte'
   import Who from './Who.svelte'
   let { id, owner, label = 'All requests', back }: { id: string; owner: boolean; label?: string; back: () => void } = $props()
 
   type Show = 'All' | 'Ready' | 'Coming' | 'Needs you' | 'Added later' | 'Left out'
-  let d = $state.raw<Detail | null>(null), f = $state.raw<Fetching | null>(null), error = $state(''), show = $state<Show>('All'), picking = $state(''), sheet = $state<'' | 'approve' | 'reject' | 'fewer'>(''), off = $state<Record<string, boolean>>({}), checking = $state(false), most = $state(200)
+  let d = $state.raw<Detail | null>(null), f = $state.raw<Fetching | null>(null), error = $state(''), show = $state<Show>('All'), picking = $state(''), sheet = $state<'' | 'approve' | 'reject' | 'fewer' | 'away'>(''), missed = $state.raw<{ mode: Mode; songs: number; names: string[] } | null>(null), switching = $state(false), off = $state<Record<string, boolean>>({}), checking = $state(false), most = $state(200)
   async function load() {
     try { [d, f] = await Promise.all([get<Detail>('/requests/' + id), owner ? get<Fetching>('/downloads') : null]); error = '' } catch (e) { error = (e as Error).message }
   }
@@ -48,6 +51,24 @@
     if (g) { const n = g.here + g.coming + g.asked; notes.say(n ? `${many(n, 'new song')} found` : 'No new songs') }
     load()
   }
+  // Switched on later: the playlist may have got songs in the meantime, and it is for the person to say if they want those.
+  async function track(mode: Mode) {
+    const r = d!.request
+    if (switching) return
+    if (!mode || r.follow || r.state === 'asked') return to('follow', { mode })
+    switching = true
+    const a = await trying(() => get<{ songs: number; names: string[] }>(`/requests/${id}/added`))
+    if (a?.songs) missed = { mode, ...a }
+    else if (a) await to('follow', { mode }, 'This playlist is tracked now')
+    switching = false
+  }
+  async function begin(what: 'skip' | 'take') {
+    const m = missed!
+    switching = true
+    if (await trying(() => post(`/requests/${id}/follow`, { mode: m.mode, missed: what }), 'This playlist is tracked now')) missed = null
+    await load()
+    switching = false
+  }
   const stop = () => (overlay.ask = { title: 'Stop the rest?', text: 'Songs that are not here yet are left out. You can still get each one later.', button: 'Stop the rest', run: () => to('stop', {}, 'The rest is left out') })
   const cancel = () => (overlay.ask = { title: 'Cancel this request?', text: 'The playlist stays, if you made one.', button: 'Cancel the request', run: async () => { await del('/requests/' + id); back() } })
   const wants = $derived(d?.songs.filter((p) => !p.song) ?? []), kept = $derived(wants.filter((p) => !off[p.id]))
@@ -63,6 +84,7 @@
   <header class="top"><span class="art">{#if r.picture}<Cover from={r.picture} size="100%" r={14} lazy={false} />{:else}<Mosaic covers={r.covers} size="100%" r={14} />{/if}</span>
     <div class="about"><h1>{r.name}</h1>
       <p class="by"><Who name={r.by} size={32} /><span><b>{r.by === me.user?.name ? 'You' : r.by}</b> <span class="soft">asked {when(r.created)} · {r.source}</span></span></p>
+      {#if isTracked(r) || r.wanted}<p><Tracked {r} /></p>{/if}
       {#if r.note}<p style="overflow-wrap:anywhere">“{r.note}”</p>{/if}
       <div class="far">{#if decided}<Stages {r} h={8} now={now ? now.percent / 100 : 0} />{/if}<p class="small" style="color:#ddd">{r.state === 'asked' && !owner ? 'Waiting for the owner · ' : ''}{line(r, d.still, now ? 1 : 0)}{#if needs(r, owner)}<span class="warn">{' · '}{needs(r, owner)}</span>{/if}</p>
         {#if r.held && r.state === 'approved'}<p class="small soft">{owner ? 'You paused this request.' : 'The owner paused this request.'}</p>{:else if d.still === 'paused' && r.waiting}<p class="small soft">All downloads are paused.</p>{:else if d.still === 'blocked' && r.waiting}<p class="small soft">{owner && f?.problem ? f.problem : 'Downloads are waiting. They go on by themselves.'}</p>{/if}</div>
@@ -75,10 +97,12 @@
         {#if owner && r.state === 'declined'}<button type="button" class="p" onclick={() => to('reopen', {}, 'It waits for you again')}>Reopen</button>{/if}
         {#if !owner && r.state === 'declined'}<button type="button" class="p" onclick={() => { off = {}; sheet = 'fewer' }}>Choose fewer and ask again</button>{/if}
         {#if !owner && r.state === 'asked'}{#if wants.length > 1}<button type="button" class="p" onclick={() => { off = {}; sheet = 'fewer' }}>Change songs</button>{/if}<button type="button" class="p" onclick={cancel}>Cancel</button>{/if}
-        {#if r.archived}<button type="button" class="p" onclick={() => to('restore', {}, 'Brought back')}>Bring back</button>{:else if over(r)}<button type="button" class="p" onclick={() => to('archive', {}, 'Archived')}>Archive</button>{/if}
+        {#if r.archived}<button type="button" class="p" onclick={() => to('restore', {}, 'Brought back')}>Bring back</button>{:else if over(r)}<button type="button" class="p" onclick={() => (isTracked(r) ? (sheet = 'away') : to('archive', {}, 'Archived'))}>Archive</button>{/if}
       </div></div></header>
 
   {#if r.new}<section class="panel row news"><Icon name="into" size={26} /><div style="flex:1;min-width:220px"><b>{many(r.new, 'song was', 'songs were')} added to the playlist</b><p class="small soft">{owner ? `${r.by === me.user?.name ? 'They came after your request' : `${r.by} asked for the playlist before`}. Get ${r.new === 1 ? 'it' : 'them'} too?` : 'The owner will look at them.'}</p></div>{#if owner}<button type="button" class="p solid" onclick={() => (sheet = 'approve')}>Look and approve</button><button type="button" class="p" onclick={() => (sheet = 'reject')}>No thanks</button>{/if}</section>{/if}
+
+  {#if owner && decided && r.wanted}<section class="panel wish"><div class="row" style="gap:14px"><Icon name="track" size={26} /><div style="flex:1;min-width:220px"><b>{r.by} would like this playlist tracked</b><p class="small soft">You switched it off before. What should happen to songs that are added to it later?</p></div></div><TrackHow value={null} set={track} busy={switching} /></section>{/if}
 
   <div class="parts">
     <section class="sec" aria-label="Songs" style="gap:12px">
@@ -100,14 +124,18 @@
     </section>
 
     <aside>
-      {#if d.canFollow && r.state !== 'declined'}<section class="panel side"><h2>Keep up with the playlist</h2>
-        {#if owner}<div class="tabs" role="group" aria-label="New songs of this playlist">{#each [['', 'Off'], ['ask', 'Ask me first'], ['auto', 'Automatic']] as const as [k, t]}<button type="button" class="f" aria-pressed={r.follow === k} onclick={() => to('follow', { mode: k })}>{t}</button>{/each}</div>
-          <p class="small soft">{r.follow === 'auto' ? `New songs download by themselves, up to ${d.weekly} a week. More than that waits for you.` : r.follow === 'ask' ? 'New songs wait here until you approve them.' : 'Songs added to the playlist later are not noticed.'}</p>
-        {:else}<Switch title="Get songs added later" sub={r.follow === 'auto' ? 'New songs come by themselves' : 'The owner is asked about new songs'} on={!!r.follow} set={(on) => to('follow', { mode: on ? 'ask' : '' })} />{/if}
-        {#if r.follow}{#if r.state === 'asked'}<p class="small soft">Starts when the request is approved.</p>{:else}<p class="small soft">Grooly looks {everyHours(d.hours)}. {r.checked ? `Last time ${when(r.checked)}.` : 'The first look comes soon.'} Songs taken off the playlist stay here.</p>
+      {#if d.canFollow && r.state !== 'declined' && !(owner && decided && r.wanted)}<section class="panel side"><h2>Track this playlist</h2>
+        {#if owner && !decided}<p class="small soft">{r.wanted ? `${r.by} would like this. You decide when you approve the songs.` : `${r.by} did not ask for this. You can still switch it on after you approve the songs.`}</p>
+        {:else if owner}<TrackHow value={r.follow} set={(m) => { if (m !== r.follow) track(m) }} busy={switching} />
+        {:else if !decided}<Switch title="Get songs added later" sub={r.wanted ? 'The owner decides about this together with the songs' : 'Only the songs it has now'} on={r.wanted} set={(on) => to('follow', { mode: on ? 'ask' : '' })} />
+        {:else if r.wanted}<p class="small soft">You asked for tracking. The owner has not answered yet.</p><div><button type="button" class="f" onclick={() => to('follow', { mode: '' }, 'Taken back')}>Take it back</button></div>
+        {:else if r.stopped}<p class="small soft">The owner chose not to track this playlist. Songs added to it later are not noticed.</p><div><button type="button" class="f" onclick={() => to('follow', { mode: 'ask' }, 'The owner was asked')}>Ask the owner to track it</button></div>
+        {:else}<Switch title="Get songs added later" sub={r.follow === 'auto' ? 'New songs come by themselves' : r.follow ? 'The owner is asked about new songs' : 'Songs added to the playlist later are not noticed'} on={!!r.follow} set={(on) => track(on ? 'ask' : '')} />{/if}
+        {#if switching}<p class="small soft" role="status">Reading the playlist…</p>{/if}
+        {#if isTracked(r)}<p class="small soft">{r.follow === 'auto' ? `Up to ${d.weekly} new songs a week. More than that ${owner ? 'waits for you' : 'waits for the owner'}. ` : ''}Grooly looks {everyHours(d.hours)}. {r.checked ? `Last time ${when(r.checked)}.` : 'The first look comes soon.'} Songs taken off the playlist stay here.</p>
             {#if r.trouble}<p class="small warn">{r.trouble}</p>{/if}
             {#if r.long}<p class="small warn">Spotify shows only the first 100 songs of a playlist. Songs added after those are not seen.</p>{/if}
-            <div><button type="button" class="f" disabled={checking} onclick={check}>{checking ? 'Looking…' : 'Check now'}</button></div>{/if}{/if}</section>{/if}
+            <div><button type="button" class="f" disabled={checking} onclick={check}>{checking ? 'Looking…' : 'Check now'}</button></div>{/if}</section>{/if}
       {#if owner && decided && (one || r.waiting)}<section class="panel side"><h2>Where the files are</h2><div><p class="small soft">New songs go to</p><p class="path">{d.folder}</p></div>{#if one}<div><p class="small soft">For example</p><p class="path">{base(one)}</p></div>{/if}</section>{/if}
       <section class="panel side"><h2>What happened</h2><ol class="told">{#each [...d.events].reverse() as e, i (i)}<li><span class="dot"></span><span style="min-width:0;overflow-wrap:anywhere">{happened(e, me.user?.name ?? '', r.by)}<span class="small soft" style="display:block">{when(e.at).replace(/^\w/, (c) => c.toUpperCase())}</span></span></li>{/each}</ol></section>
     </aside>
@@ -115,10 +143,15 @@
 
   {#if sheet === 'approve'}<Approve {r} {f} close={() => { if (sheet === 'approve') sheet = '' }} done={load} reject={() => (sheet = 'reject')} />
   {:else if sheet === 'reject'}<Reject {r} close={() => (sheet = '')} done={load} />
+  {:else if sheet === 'away'}<PutAway {r} close={() => (sheet = '')} done={load} />
   {:else if sheet === 'fewer'}<Sheet title={r.state === 'declined' ? 'Ask again' : 'Change songs'} sub="Take out what you can do without." wide close={() => (sheet = '')}>
       <div class="row" style="justify-content:space-between"><b>{kept.length} of {many(wants.length, 'song')} chosen</b><button type="button" class="f" onclick={() => { const none = kept.length > 0; off = Object.fromEntries(wants.map((p) => [p.id, none])) }}>{kept.length ? 'Choose none' : 'Choose all'}</button></div>
       <ol class="list fewer">{#each wants as p (p.id)}<li><label class="r"><input type="checkbox" checked={!off[p.id]} onchange={(e) => (off[p.id] = !e.currentTarget.checked)}><span class="words"><span class="cut t">{p.title}</span><span class="cut small soft">{p.artist}</span></span></label></li>{/each}</ol>
       <div class="row" style="gap:10px"><button type="button" class="p solid" disabled={!kept.length} onclick={again}>Ask for {many(kept.length, 'song')}</button><button type="button" class="p" onclick={() => (sheet = '')}>Go back</button></div></Sheet>{/if}
+
+  {#if missed}{@const m = missed}<Sheet title={many(m.songs, 'song was', 'songs were') + ' added meanwhile'} sub={m.names.map((n) => `“${n}”`).join(', ') + (m.songs > m.names.length ? ` and ${m.songs - m.names.length} more` : '')} close={() => (missed = null)}>
+      <p style="line-height:24px">The playlist got {m.songs === 1 ? 'this song' : 'these'} while it was not tracked. {m.mode === 'auto' ? `Get ${m.songs === 1 ? 'it' : 'them'} too?` : owner ? `Do you want to see ${m.songs === 1 ? 'it' : 'them'} too?` : `Ask for ${m.songs === 1 ? 'it' : 'them'} too?`}</p>
+      <div class="row" style="gap:10px;flex-wrap:wrap"><button type="button" class="p solid" disabled={switching} onclick={() => begin('skip')}>Only from now on</button><button type="button" class="p" disabled={switching} onclick={() => begin('take')}>{m.mode === 'auto' ? 'Get those too' : owner ? 'Show me those too' : 'Ask for those too'}</button></div></Sheet>{/if}
 {/if}
 
 <style>
@@ -132,6 +165,8 @@
   .far { max-width: 640px; display: flex; flex-direction: column; gap: 8px }
   .warn { color: #f5c56b }
   .news { gap: 14px }
+  .wish { display: flex; flex-direction: column; gap: 16px }
+  .wish > :global(.how) { max-width: 860px }
   .parts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); gap: 44px; align-items: start }
   aside, .side { display: flex; flex-direction: column; gap: 16px; min-width: 0 }
   .side { gap: 14px }

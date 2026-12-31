@@ -24,7 +24,8 @@ downloads that survive interruptions, and playing for hours with the screen off.
 - Lists made for you, such as Top 50 and mixes, which can be downloaded too
 - Your listening: time, top artists, albums and songs
 - Asking for music with a YouTube, YouTube Music or Spotify link, also straight from those apps' Share button.
-  The owner approves or declines requests on the phone
+  Each request has a page with every song and how far it is. The owner approves all or some of them there.
+  A playlist can be tracked, so that songs added to it later are asked for or downloaded too
 
 `lib/core/api.dart` holds every request to the server, and `lib/core/answers.dart` turns the answers into what the
 screens use.

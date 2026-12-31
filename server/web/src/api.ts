@@ -8,7 +8,7 @@ export type Item = { id: string; song: Song | null; title: string; artist: strin
 export type User = { id: string; name: string; role: 'owner' | 'member' | 'child' | 'guest'; created: number; closed: string[] | null }
 export type Want = { title: string; artist: string; ms: number; song: string; album?: string; video?: string }
 export type Request = { id: string; by: string; name: string; source: string; state: 'asked' | 'approved' | 'declined' | 'ready'; reason: string; playlist: string; auto: boolean; created: number; total: number; here: number; covers: string[]; missing: Want[]; coming?: number
-  note: string; picture: string; link: string; held: boolean; archived: number; done: number; follow: '' | 'ask' | 'auto'; checked: number; trouble: string; long: boolean
+  note: string; picture: string; link: string; held: boolean; archived: number; done: number; follow: '' | 'ask' | 'auto'; wanted: boolean; stopped: boolean; checked: number; trouble: string; long: boolean
   waiting: number; files: number; look: number; left: number; new: number; reported: number }
 export type Piece = { id: string; title: string; artist: string; ms: number; state: 'here' | 'got' | 'waiting' | 'getting' | 'placed' | 'file' | 'look' | 'asked' | 'left'; why: string; place: number; percent: number; song: Song | null; reported: boolean; fresh: boolean; swap: boolean; path: string }
 export type Told = { at: number; kind: string; who: string; n: number; m: number; text: string }

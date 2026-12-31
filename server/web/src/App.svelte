@@ -49,13 +49,13 @@
     if (e.key.toLowerCase() === 'l' && player.song && at !== 'sing') { e.preventDefault(); if (at === 'playing') router.back(); else router.go('/playing?lyrics') }
   }
   // Messages about one's own requests: each is given once.
-  type News = { id: string; name: string; kind: 'approved' | 'declined' | 'ready' | 'grew'; reason: string; playlist: string }
+  type News = { id: string; name: string; kind: 'approved' | 'declined' | 'ready' | 'grew' | 'tracked' | 'untracked'; reason: string; playlist: string }
   async function hear() {
     if (document.hidden) return
     const l = await post<News[]>('/requests/news').catch(() => [])
     const show = (n: News) => ({ label: 'Open', run: () => router.go('/add?tab=mine&open=' + n.id) })
     if (l.length > 2) notes.say(`${many(l.length, 'request has', 'requests have')} news`, { label: 'Open', run: () => router.go('/add?tab=mine') })
-    else for (const n of l) notes.say(n.kind === 'ready' ? `“${n.name}” is ready` : n.kind === 'grew' ? `New songs of “${n.name}” are ready` : n.kind === 'approved' ? `“${n.name}” was approved` : `“${n.name}” was not approved${n.reason ? `: ${n.reason}` : ''}`, show(n))
+    else for (const n of l) notes.say(n.kind === 'ready' ? `“${n.name}” is ready` : n.kind === 'grew' ? `New songs of “${n.name}” are ready` : n.kind === 'tracked' ? `“${n.name}” is tracked now` : n.kind === 'untracked' ? `The owner does not want to track “${n.name}”` : n.kind === 'approved' ? `“${n.name}” was approved` : `“${n.name}” was not approved${n.reason ? `: ${n.reason}` : ''}`, show(n))
     if (l.length) me.refresh()
   }
   const listens = $derived(!!me.user && !me.guest && !first)

@@ -52,7 +52,7 @@
     try { await post('/folders', { path, lang }); disk = null; path = lang = ''; notes.say('Folder added. Grooly is reading it.'); load() } catch (x) { ferr = (x as Error).message }
   }
 
-  const waiting = $derived(requests.filter((r) => !r.archived && (r.state === 'asked' || r.new || r.reported))), files_ = $derived(requests.reduce((n, r) => n + (r.state === 'approved' ? r.files + r.look : 0), 0))
+  const waiting = $derived(requests.filter((r) => !r.archived && (r.state === 'asked' || r.new || r.reported || r.wanted))), files_ = $derived(requests.reduce((n, r) => n + (r.state === 'approved' ? r.files + r.look : 0), 0))
   type Added = { name: string; title: string; by: string; error: string }
   let target = $state(''), sending = $state(false), added = $state.raw<Added[]>([]), hot = $state(false)
   async function files(l?: FileList | null) {

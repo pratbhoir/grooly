@@ -324,3 +324,120 @@ func TestPlaylistsThatGrow(t *testing.T) {
 		t.Fatal(c)
 	}
 }
+
+func TestTracking(t *testing.T) {
+	x := newTube(t)
+	songs := []string{"One"}
+	broken := false
+	sp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		x.mu.Lock()
+		defer x.mu.Unlock()
+		if broken {
+			w.WriteHeader(500)
+			return
+		}
+		l := []string{}
+		for _, s := range songs {
+			l = append(l, fmt.Sprintf(`{"title":%q,"subtitle":"Ana","duration":1000,"entityType":"track"}`, s))
+		}
+		io.WriteString(w, spotifyPage(`{"type":"playlist","name":"Road","title":"Road","trackList":[`+strings.Join(l, ",")+`]}`))
+	}))
+	defer sp.Close()
+	x.s.urls.spotify, x.s.rest = sp.URL, 0
+	x.get(x.owner, "PUT", "/api/v1/server", m{"linkSongs": true}, nil)
+	add := func(s string) { x.mu.Lock(); songs = append(songs, s); x.mu.Unlock() }
+	member := x.signin("Mira", "member", x.owner)
+	ask := func(who string, body m) (q store.Request) {
+		t.Helper()
+		b := m{"name": "Road", "source": "Spotify playlist", "link": "https://open.spotify.com/playlist/1111111111111111111111", "songs": []m{{"title": "One", "artist": "Ana", "song": "0"}}}
+		for k, v := range body {
+			b[k] = v
+		}
+		x.get(who, "POST", "/api/v1/requests", b, &q)
+		return
+	}
+	path := func(q store.Request, what string) string { return fmt.Sprintf("/api/v1/requests/%d/%s", q.ID, what) }
+	see := func(q store.Request) store.Request { return x.detail(x.owner, q.ID).Request }
+	type answer struct {
+		Asked bool
+		Found int
+	}
+
+	// Off unless somebody asks for it, for the owner too.
+	mine := ask(x.owner, nil)
+	if mine.Follow != "" || ask(member, nil).Follow != "" {
+		t.Fatal("tracked by itself")
+	}
+	add("Two")
+	add("Three")
+	var n struct {
+		Songs int
+		Names []string
+	}
+	if x.get(x.owner, "GET", path(mine, "added"), nil, &n); n.Songs != 2 || n.Names[0] != "Two" {
+		t.Fatal(n)
+	}
+	// Only from now on.
+	var a answer
+	x.get(x.owner, "POST", path(mine, "follow"), m{"mode": "auto", "missed": "skip"}, &a)
+	var g store.Grown
+	if x.get(x.owner, "POST", path(mine, "check"), nil, &g); a.Found != 0 || g.All() != 0 || see(mine).Total != 1 {
+		t.Fatal(a, g)
+	}
+	add("Four")
+	if x.get(x.owner, "POST", path(mine, "check"), nil, &g); g != (store.Grown{Coming: 1}) {
+		t.Fatal(g)
+	}
+	// Those that were missed too.
+	x.get(x.owner, "POST", path(mine, "follow"), m{"mode": ""}, nil)
+	add("Five")
+	x.get(x.owner, "POST", path(mine, "follow"), m{"mode": "ask", "missed": "take"}, &a)
+	if q := see(mine); a.Found != 1 || q.New != 1 || q.Follow != "ask" {
+		t.Fatal(a, q)
+	}
+
+	// The owner approves the songs but not the tracking. The person asks for it later.
+	theirs := ask(member, m{"following": true})
+	if !theirs.Wanted {
+		t.Fatalf("%+v", theirs)
+	}
+	if c, _, _ := x.do(x.owner, "POST", path(theirs, "approve"), m{"track": "often"}); c != 400 {
+		t.Fatal(c)
+	}
+	x.get(x.owner, "POST", path(theirs, "approve"), m{"track": ""}, nil)
+	if q := see(theirs); q.Follow != "" || !q.Stopped || q.State != "approved" {
+		t.Fatalf("%+v", q)
+	}
+	x.get(member, "POST", path(theirs, "follow"), m{"mode": "ask", "missed": "take"}, &a)
+	if q := see(theirs); !a.Asked || q.Follow != "" || !q.Wanted || q.New != 0 {
+		t.Fatalf("%+v %+v", a, q)
+	}
+	x.get(x.owner, "POST", path(theirs, "follow"), m{"mode": "ask", "missed": "skip"}, &a)
+	if q := see(theirs); q.Follow != "ask" || q.Wanted || q.Stopped || q.New != 0 {
+		t.Fatalf("%+v", q)
+	}
+
+	// A list that cannot be read is not half switched on.
+	x.get(member, "POST", path(theirs, "follow"), m{"mode": ""}, nil)
+	x.mu.Lock()
+	broken = true
+	x.mu.Unlock()
+	if c, _, _ := x.do(member, "POST", path(theirs, "follow"), m{"mode": "ask", "missed": "skip"}); c != 502 || see(theirs).Follow != "" {
+		t.Fatal(c, see(theirs).Follow)
+	}
+	if c, _, _ := x.do(member, "GET", path(mine, "added"), nil); c != 404 {
+		t.Fatal(c)
+	}
+
+	// Put away, and not tracked any more.
+	x.get(member, "POST", path(theirs, "follow"), m{"mode": "ask"}, nil)
+	x.get(x.owner, "POST", path(theirs, "stop"), m{}, nil)
+	x.get(member, "POST", path(theirs, "archive"), m{"untrack": true}, nil)
+	if q := see(theirs); q.Archived == 0 || q.Follow != "" || q.Stopped {
+		t.Fatalf("%+v", q)
+	}
+	list := ask(member, m{"source": "Spotify album", "following": true})
+	if list.Follow != "" {
+		t.Fatal("an album is tracked")
+	}
+}

@@ -4,6 +4,7 @@ import 'answers.dart';
 import 'disk.dart';
 import 'models.dart';
 import 'quality.dart';
+import 'requests.dart';
 import 'session.dart';
 
 /// The server could not be reached at all.
@@ -483,12 +484,17 @@ class Api {
   Future<Look> look(String words) async =>
       Look.of(_map(await _json('POST', '/requests/look', body: {'text': words}, patience: const Duration(seconds: 90))), readSongs);
 
-  Future<Wish> wish(Look l, {required String name, required bool playlist}) async => Wish.of(_map(await _json('POST', '/requests', body: {
+  Future<Wish> wish(Look l, {required String name, required bool playlist, String note = '', bool follow = false}) async =>
+      Wish.of(_map(await _json('POST', '/requests', body: {
         'name': name,
         'source': l.source,
         'link': l.link,
         'playlist': playlist,
-        'songs': [for (final s in l.songs) s.toJson()],
+        'note': note,
+        'picture': l.picture,
+        'following': l.follow && follow,
+        'songs': [for (final s in l.songs) if (!s.off) s.toJson()],
+        'left': [for (final s in l.songs) if (s.off) s.toJson()],
       })));
 
   Future<List<Wish>> wishes({bool everyone = false}) async =>
@@ -497,6 +503,52 @@ class Api {
   Future<void> cancelWish(String id) => _json('DELETE', '/requests/$id');
   Future<void> answerWish(String id, {required bool yes, String reason = ''}) =>
       _json('POST', '/requests/$id/${yes ? 'approve' : 'decline'}', body: {'reason': reason});
+
+  Future<WishPage> wishPage(String id) async => WishPage.of(_map(await _json('GET', '/requests/$id')));
+
+  /// [what] is approve, decline, reopen, pause, continue or stop, which only the owner can do,
+  /// or archive, restore, again or follow.
+  Future<void> wishDo(String id, String what, [Map<String, Object?> body = const {}]) =>
+      _json('POST', '/requests/$id/$what', body: body);
+
+  /// Looks for songs added to the playlist, and says how many there were.
+  Future<int> checkWish(String id) async {
+    final j = _map(await _json('POST', '/requests/$id/check', body: const <String, Object?>{}, patience: const Duration(seconds: 90)));
+    return whole(j['here']) + whole(j['coming']) + whole(j['asked']);
+  }
+
+  /// Songs that came to the playlist of a request while it was not tracked: how many, and the first few.
+  /// Nothing when the server is too old to say.
+  Future<({int songs, List<String> names})?> addedTo(String id) async {
+    try {
+      final j = _map(await _json('GET', '/requests/$id/added', patience: const Duration(seconds: 90)));
+      return (songs: whole(j['songs']), names: [for (final n in j['names'] as List? ?? const []) '$n']);
+    } on ServerSaid catch (e) {
+      if (e.status == 404 || e.status == 405) return null;
+      rethrow;
+    }
+  }
+
+  Future<void> reportPiece(String piece, bool wrong) => _json('POST', '/requests/songs/$piece/wrong', body: {'on': wrong});
+
+  /// What became of requests since this was last asked.
+  Future<List<WishNews>> wishNews() async =>
+      maps(await _json('POST', '/requests/news', body: const <String, Object?>{})).map(WishNews.of).toList();
+
+  /// What the server is downloading. Only for the owner.
+  Future<Fetching> fetching() async => Fetching.of(_map(await _json('GET', '/downloads')));
+  Future<void> pauseFetching(bool on) => _json('PUT', '/downloads', body: {'paused': on});
+
+  /// Tries a song again, or gets the recording [video] for it.
+  Future<void> fetchPiece(String piece, {String video = ''}) =>
+      _json('POST', '/downloads/$piece', body: {if (video.isNotEmpty) 'video': video});
+  Future<void> leavePiece(String piece) => _json('DELETE', '/downloads/$piece');
+
+  /// Recordings that could be a song. Without [words] the server chooses what to search for.
+  Future<({String words, List<Offer> offers})> offers(String piece, String words) async {
+    final j = _map(await _json('GET', '/downloads/$piece/offers', query: {'q': words}, patience: const Duration(seconds: 60)));
+    return (words: text(j['q']), offers: maps(j['offers']).map(Offer.of).toList());
+  }
 
   Future<Listening> listening(String period) async =>
       Listening.of(_map(await _saved('stats_$period', '/stats', query: {'period': period, ..._zone})));

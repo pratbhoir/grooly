@@ -16,6 +16,7 @@ class ScrollingPage extends ConsumerStatefulWidget {
     this.header,
     this.showTitleAfter = 0,
     this.actions = const [],
+    this.bottom,
   });
   final String title;
   final List<Widget> slivers;
@@ -25,6 +26,9 @@ class ScrollingPage extends ConsumerStatefulWidget {
   final Widget? header;
   final double showTitleAfter;
   final List<Widget> actions;
+
+  /// Stays below the content while it scrolls.
+  final Widget? bottom;
 
   @override
   ConsumerState<ScrollingPage> createState() => _ScrollingPageState();
@@ -48,6 +52,7 @@ class _ScrollingPageState extends ConsumerState<ScrollingPage> {
     final fadeHeight = MediaQuery.sizeOf(context).height * .9;
 
     return Scaffold(
+      bottomNavigationBar: widget.bottom,
       body: Stack(children: [
         if (key != null)
           AnimatedBuilder(

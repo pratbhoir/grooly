@@ -16,6 +16,11 @@ func happened(t *testing.T, s *Store, q Request) (l []string) {
 	return
 }
 
+func follow(t *testing.T) func(bool, error) {
+	t.Helper()
+	return func(_ bool, err error) { t.Helper(); no(t, err) }
+}
+
 func TestLifeOfARequest(t *testing.T) {
 	s, err := Open(filepath.Join(t.TempDir(), "x.db"))
 	no(t, err)
@@ -126,7 +131,7 @@ func TestLifeOfARequest(t *testing.T) {
 	}
 
 	// By itself, up to so many a week. The rest waits for the owner.
-	no(t, s.Follow(0, q.ID, oid, "auto"))
+	follow(t)(s.Follow(0, q.ID, oid, "auto"))
 	list = append(list, Want{Title: "Seven", Artist: "Cem"}, Want{Title: "Eight", Artist: "Cem"})
 	if g, err = s.Grow(q.ID, list, 2); err != nil || g != (Grown{Coming: 1, Asked: 1}) {
 		t.Fatal(g, err)
@@ -143,7 +148,7 @@ func TestLifeOfARequest(t *testing.T) {
 	if get().Archived != 0 {
 		t.Fatal("archived too early")
 	}
-	no(t, s.Follow(mid, q.ID, mid, ""))
+	follow(t)(s.Follow(mid, q.ID, mid, ""))
 	if _, err := s.Following(q.ID); err == nil {
 		t.Fatal("still following")
 	}
@@ -184,4 +189,114 @@ func mustPiece(t *testing.T, s *Store, id int64) int64 {
 	l, err := s.Pieces(1, id)
 	no(t, err)
 	return l[0].ID
+}
+
+// A playlist is tracked only when the person wants it and the owner agrees, and the owner's no stays a no.
+func TestWhoMayTrack(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "x.db"))
+	no(t, err)
+	defer s.Close()
+	oid, err := s.AddUser("Owner", "password1", "owner", true)
+	no(t, err)
+	mid, err := s.AddUser("Mira", "password1", "member", false)
+	no(t, err)
+	mira := User{ID: mid, Role: "member"}
+	want := []Want{{Title: "One", Artist: "Ana"}}
+	ask := func(u User, track bool) Request {
+		t.Helper()
+		q, err := s.AskFor(u, "Road", "Spotify playlist", "https://open.spotify.com/playlist/1111111111111111111111", want, false, Asking{Follow: track})
+		no(t, err)
+		return q
+	}
+	get := func(q Request) Request { t.Helper(); x, err := s.OneRequest(0, q.ID); no(t, err); return x }
+	is := func(q Request, follow string, wanted, stopped bool) {
+		t.Helper()
+		if x := get(q); x.Follow != follow || x.Wanted != wanted || x.Stopped != stopped {
+			t.Fatalf("%q wanted %v stopped %v", x.Follow, x.Wanted, x.Stopped)
+		}
+	}
+	tracked := func(q Request) bool { _, err := s.Following(q.ID); return err == nil }
+
+	// Not wanted: the owner's answer about songs does not start it.
+	a := ask(mira, false)
+	is(a, "", false, false)
+	no(t, s.Approve(a.ID, oid, nil, "auto"))
+	is(a, "", false, false)
+
+	// Wanted, and nothing happens before the owner says how.
+	b := ask(mira, true)
+	is(b, "ask", true, false)
+	if tracked(b) {
+		t.Fatal("tracked before it was approved")
+	}
+	no(t, s.Approve(b.ID, oid, nil, "auto"))
+	is(b, "auto", false, false)
+	if !tracked(b) {
+		t.Fatal("not tracked")
+	}
+	// The person may not make it less automatic by switching it on once more, but may switch it off and on.
+	follow(t)(s.Follow(mid, b.ID, mid, "ask"))
+	is(b, "auto", false, false)
+	follow(t)(s.Follow(mid, b.ID, mid, ""))
+	is(b, "", false, false)
+	follow(t)(s.Follow(mid, b.ID, mid, "ask"))
+	is(b, "ask", false, false)
+
+	// Songs without tracking. Then the person can only ask, and take that back.
+	c := ask(mira, true)
+	no(t, s.Approve(c.ID, oid, nil, ""))
+	is(c, "", false, true)
+	s.News(mid)
+	if asked, err := s.Follow(mid, c.ID, mid, "ask"); err != nil || !asked {
+		t.Fatal(asked, err)
+	}
+	is(c, "", true, true)
+	if tracked(c) {
+		t.Fatal("tracked against the owner's will")
+	}
+	follow(t)(s.Follow(mid, c.ID, mid, ""))
+	is(c, "", false, true)
+	follow(t)(s.Follow(mid, c.ID, mid, "ask"))
+	follow(t)(s.Follow(0, c.ID, oid, ""))
+	is(c, "", false, true)
+	if n, _ := s.News(mid); len(n) != 1 || n[0].Kind != "untracked" {
+		t.Fatal(n)
+	}
+	follow(t)(s.Follow(mid, c.ID, mid, "ask"))
+	follow(t)(s.Follow(0, c.ID, oid, "ask", Want{Title: "Two", Artist: "Ana"}))
+	is(c, "ask", false, false)
+	if n, _ := s.News(mid); len(n) != 1 || n[0].Kind != "tracked" {
+		t.Fatal(n)
+	}
+	// What came before is not asked about, and the rest is.
+	list := append(want, Want{Title: "Two", Artist: "Ana"}, Want{Title: "Three", Artist: "Ana"})
+	if fresh, _, err := s.Added(c.ID, list); err != nil || len(fresh) != 1 || fresh[0].Title != "Three" {
+		t.Fatal(fresh, err)
+	}
+	if g, err := s.Grow(c.ID, list, 50); err != nil || g != (Grown{Asked: 1}) {
+		t.Fatal(g, err)
+	}
+	follow(t)(s.Follow(0, c.ID, oid, ""))
+	is(c, "", false, true)
+	if l := happened(t, s, get(c)); l[len(l)-1] != "unfollow" {
+		t.Fatal(l)
+	}
+
+	// The owner's own request has nobody to ask.
+	d := ask(User{ID: oid, Role: "owner"}, true)
+	is(d, "auto", false, false)
+	follow(t)(s.Follow(0, d.ID, oid, ""))
+	is(d, "", false, false)
+	is(ask(User{ID: oid, Role: "owner"}, false), "", false, false)
+
+	// A question that waits for the owner is not put away.
+	no(t, s.StopRest(b.ID, oid))
+	follow(t)(s.Follow(0, b.ID, oid, ""))
+	follow(t)(s.Follow(mid, b.ID, mid, "ask"))
+	later := time.Now().Add(8 * 24 * time.Hour)
+	no(t, s.Tend(time.Now()))
+	no(t, s.Tend(later))
+	if x := get(b); x.Archived != 0 || !x.Wanted {
+		t.Fatalf("%+v", x)
+	}
 }

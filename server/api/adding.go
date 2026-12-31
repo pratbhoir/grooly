@@ -56,7 +56,7 @@ type looked struct {
 	By       string    `json:"by"`       // who made the album
 	Picture  string    `json:"picture"`  // to be fetched through this server
 	Fetches  bool      `json:"fetches"`  // songs that are not here can be downloaded
-	Follow   bool      `json:"follow"`   // Grooly can look at this playlist again later
+	Follow   bool      `json:"follow"`   // this playlist can be tracked
 	Releases []release `json:"releases"` // albums and singles of an artist, whose songs are the most played ones
 }
 
@@ -99,7 +99,13 @@ func (s *Server) adding(member, owner route) {
 	member("GET /api/v1/requests/{id}", s.oneRequest)
 	member("DELETE /api/v1/requests/{id}", func(a *ask) (any, error) { return m{}, s.db.CancelRequest(a.user.ID, a.id("id")) })
 	member("POST /api/v1/requests/{id}/archive", func(a *ask) (any, error) {
-		return m{}, s.db.Archive(whose(a), a.id("id"), a.user.ID, true)
+		var b struct{ Untrack bool }
+		a.body(&b) // older apps send nothing
+		err := s.db.Archive(whose(a), a.id("id"), a.user.ID, true)
+		if err == nil && b.Untrack {
+			_, err = s.db.Follow(whose(a), a.id("id"), a.user.ID, "")
+		}
+		return m{}, err
 	})
 	member("POST /api/v1/requests/{id}/restore", func(a *ask) (any, error) {
 		return m{}, s.db.Archive(whose(a), a.id("id"), a.user.ID, false)
@@ -112,7 +118,7 @@ func (s *Server) adding(member, owner route) {
 		return m{}, s.db.AskAgain(a.user.ID, a.id("id"), ids(b.Leave))
 	})
 	member("POST /api/v1/requests/{id}/follow", func(a *ask) (any, error) {
-		var b struct{ Mode string }
+		var b struct{ Mode, Missed string }
 		if err := a.body(&b); err != nil {
 			return nil, err
 		}
@@ -127,9 +133,39 @@ func (s *Server) adding(member, owner route) {
 			return nil, err
 		}
 		if _, ok := followable(q.Source, q.Link); !ok && b.Mode != "" {
-			return nil, bad(409, "Grooly can only keep up with a single playlist from Spotify or YouTube.")
+			return nil, bad(409, cannotTrack)
 		}
-		return m{}, s.db.Follow(whose(a), q.ID, a.user.ID, b.Mode)
+		on := b.Mode != "" && q.Follow == "" && (q.State == "approved" || q.State == "ready") && (a.user.Role == "owner" || !q.Stopped)
+		var past []store.Want
+		if on && b.Missed == "skip" { // only what comes from now on
+			if past, _, err = s.addedSince(a.Context(), q); err != nil {
+				return nil, err
+			}
+		}
+		asked, err := s.db.Follow(whose(a), q.ID, a.user.ID, b.Mode, past...)
+		if err != nil {
+			return nil, err
+		}
+		var g store.Grown
+		if on && b.Missed == "take" {
+			if f, err := s.db.Following(q.ID); err == nil {
+				g, _ = s.lookAgain(a.Context(), f) // it is tracked now, and says itself what went wrong
+			}
+		}
+		return m{"asked": asked, "found": g.All()}, nil
+	})
+	// How many songs came to a playlist while it was not tracked.
+	member("GET /api/v1/requests/{id}/added", func(a *ask) (any, error) {
+		q, err := s.db.OneRequest(whose(a), a.id("id"))
+		if err != nil {
+			return nil, err
+		}
+		_, l, err := s.addedSince(a.Context(), q)
+		names := []string{}
+		for _, w := range l[:min(len(l), 3)] {
+			names = append(names, w.Title)
+		}
+		return m{"songs": len(l), "names": names}, err
 	})
 	member("POST /api/v1/requests/{id}/check", func(a *ask) (any, error) {
 		q, err := s.db.OneRequest(whose(a), a.id("id"))
@@ -160,6 +196,7 @@ func (s *Server) adding(member, owner route) {
 		var b struct {
 			Reason string
 			Leave  []string
+			Track  *string // only when the person wants the playlist tracked
 		}
 		if err := a.body(&b); err != nil {
 			return nil, err
@@ -168,7 +205,14 @@ func (s *Server) adding(member, owner route) {
 		var err error
 		switch a.PathValue("answer") {
 		case "approve":
-			err = s.db.Approve(id, me, ids(b.Leave))
+			var track []string
+			if b.Track != nil {
+				if *b.Track != "" && *b.Track != "ask" && *b.Track != "auto" {
+					return nil, bad(400, "Grooly did not understand this request.")
+				}
+				track = append(track, *b.Track)
+			}
+			err = s.db.Approve(id, me, ids(b.Leave), track...)
 		case "decline":
 			err = s.db.Decline(id, me, b.Reason)
 		case "reopen":

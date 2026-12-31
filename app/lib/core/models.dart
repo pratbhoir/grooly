@@ -319,9 +319,15 @@ String bytes(int n) {
 
 /// One song of a link or list, compared with the library.
 class Wanted {
-  Wanted(this.title, this.artist, this.ms, this.song, this.found, {required this.sure});
+  Wanted(this.title, this.artist, this.ms, this.song, this.found, {required this.sure, this.album = '', this.video = ''});
   final String title, artist;
   final int ms;
+
+  /// What the link says besides. It helps the server to find the right recording.
+  final String album, video;
+
+  /// Left out by the person who asks.
+  bool off = false;
 
   /// Songs in the library that could be it.
   final List<Track> found;
@@ -341,8 +347,17 @@ class Wanted {
         _s(j['song']).isEmpty ? '0' : _s(j['song']),
         songs(j['found']),
         sure: j['state'] != 'choose',
+        album: _s(j['album']),
+        video: _s(j['video']),
       );
-  Map<String, dynamic> toJson() => {'title': title, 'artist': artist, 'ms': ms, 'song': song};
+  Map<String, dynamic> toJson() => {
+        'title': title,
+        'artist': artist,
+        'ms': ms,
+        'song': off ? '0' : song,
+        if (album.isNotEmpty) 'album': album,
+        if (video.isNotEmpty) 'video': video,
+      };
 }
 
 /// An album or single of an artist whose link was read. Its own link opens it.
@@ -360,7 +375,7 @@ class Release {
 /// What the server read from a link or a list of songs.
 class Look {
   const Look(this.name, this.source, this.link, this.songs, this.notes,
-      {required this.many, this.artist = false, this.by = '', this.picture = '', this.releases = const []});
+      {required this.many, this.artist = false, this.by = '', this.picture = '', this.releases = const [], this.fetches = false, this.follow = false, this.modern = false});
   final String name, source, link;
   final bool many;
   final List<Wanted> songs;
@@ -376,6 +391,15 @@ class Look {
   final String picture;
   final List<Release> releases;
 
+  /// The server passes a message on to its owner. Older ones do not.
+  final bool modern;
+
+  /// The server downloads songs that are approved.
+  final bool fetches;
+
+  /// The server can notice songs added to this playlist later.
+  final bool follow;
+
   factory Look.of(Map<String, dynamic> j, List<Track> Function(Object?) songs) => Look(
         _s(j['name']),
         _s(j['source']),
@@ -387,6 +411,9 @@ class Look {
         by: _s(j['by']),
         picture: _s(j['picture']),
         releases: [for (final r in maps(j['releases'])) Release.of(r)],
+        fetches: j['fetches'] == true,
+        modern: j.containsKey('fetches'),
+        follow: j['follow'] == true,
       );
 }
 
@@ -405,8 +432,50 @@ class Wish {
     required this.here,
     required this.covers,
     required this.missing,
+    this.full = false,
+    this.note = '',
+    this.picture = '',
+    this.follow = '',
+    this.wanted = false,
+    this.stopped = false,
+    this.tracks = false,
+    this.trouble = '',
+    this.held = false,
+    this.archived = false,
+    this.long = false,
+    this.checked,
+    this.waiting = 0,
+    this.files = 0,
+    this.look = 0,
+    this.left = 0,
+    this.fresh = 0,
+    this.reported = 0,
   });
   final String id, by, name, source, reason;
+
+  /// The server tells how far each song is. Older servers only say what is missing.
+  final bool full;
+
+  /// What the person who asked wrote, and the picture of the link.
+  final String note, picture;
+
+  /// auto, ask, or nothing when the playlist is not tracked.
+  final String follow;
+
+  /// The person who asked would like it tracked and waits for the owner's answer; the owner switched
+  /// tracking off; the server lets the owner decide about it.
+  final bool wanted, stopped, tracks;
+
+  /// Why the last look at the playlist did not work.
+  final String trouble;
+
+  /// The owner paused it; it was put away; the playlist may go on after what can be read.
+  final bool held, archived, long;
+  final DateTime? checked;
+
+  /// Songs in the queue, without a file, that a person should decide on, left out, added to the
+  /// playlist later, and reported as the wrong ones.
+  final int waiting, files, look, left, fresh, reported;
 
   /// asked, approved, declined or ready.
   final String state;
@@ -430,6 +499,24 @@ class Wish {
         here: _i(j['here']),
         covers: j['covers'] is List ? [for (final c in j['covers'] as List) _s(c)] : const [],
         missing: [for (final m in maps(j['missing'])) [_s(m['title']), _s(m['artist'])].where((e) => e.isNotEmpty).join(', ')],
+        full: j.containsKey('archived'),
+        note: _s(j['note']),
+        picture: _s(j['picture']),
+        follow: _s(j['follow']),
+        wanted: j['wanted'] == true,
+        stopped: j['stopped'] == true,
+        tracks: j.containsKey('wanted'),
+        trouble: _s(j['trouble']),
+        held: j['held'] == true,
+        archived: _i(j['archived']) > 0,
+        long: j['long'] == true,
+        checked: _i(j['checked']) > 0 ? DateTime.fromMillisecondsSinceEpoch(_i(j['checked'])) : null,
+        waiting: _i(j['waiting']),
+        files: _i(j['files']),
+        look: _i(j['look']),
+        left: _i(j['left']),
+        fresh: _i(j['new']),
+        reported: _i(j['reported']),
       );
 }
 

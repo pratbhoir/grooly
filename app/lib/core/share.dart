@@ -20,6 +20,15 @@ class Shared extends ValueNotifier<String?> {
     }
   }
 
+  /// Opens a page outside the app, such as a song on YouTube Music. Says whether it worked.
+  Future<bool> visit(String address) async {
+    try {
+      return await _channel.invokeMethod<bool>('visit', address) ?? false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
   /// The text, once.
   String? use() {
     final t = value;

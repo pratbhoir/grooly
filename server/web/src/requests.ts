@@ -1,14 +1,20 @@
 // Words about requests, the same on every page.
 import { clock, dayName, many, type Fetching, type Piece, type Request, type Told } from './api'
+import { isTracked } from './tracking'
+export * from './tracking'
 
 export const tint = (n: string) => `hsl(${[...n].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 9)} 38% 30%)`
 export const hour = (at: number) => new Date(at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
 export const when = (at: number) => { const d = dayName(at); return `${d === 'Today' || d === 'Yesterday' ? d.toLowerCase() : 'on ' + d.replace(/^\w+,? /, '')}, ${hour(at)}` }
 export const everyHours = (h: number) => (h === 1 ? 'every hour' : h === 24 ? 'once a day' : `every ${h} hours`)
 
-// A request that still needs somebody, or is still arriving, is open.
-export const group = (r: Request) => (r.archived ? 'Archive' : r.state === 'declined' ? 'Rejected' : r.state === 'ready' && !r.reported ? 'Ready' : 'Open')
 export const over = (r: Request) => r.state === 'declined' || r.state === 'ready'
+
+export function tracking(r: Request, owner: boolean) {
+  if (!isTracked(r)) return ''
+  const how = r.follow === 'auto' ? 'New songs come by themselves' : owner ? 'New songs wait for you' : 'The owner is asked about new songs'
+  return `${how} · ${r.checked ? `last looked ${when(r.checked)}` : 'the first look comes soon'}`
+}
 
 export function line(r: Request, still = '', getting = 0) {
   if (r.state === 'asked') return `${r.here} already here · ${r.total - r.here} to get`
@@ -20,7 +26,7 @@ export function line(r: Request, still = '', getting = 0) {
 }
 export function needs(r: Request, owner: boolean) {
   if (r.state === 'asked' || r.state === 'declined') return ''
-  return [r.look ? (owner ? `${r.look} ${r.look === 1 ? 'needs' : 'need'} you` : `${r.look} being looked at by the owner`) : '', r.new ? `${r.new} added to the playlist` : '', r.reported ? (owner ? `${many(r.reported, 'song')} reported as wrong` : `${r.reported} reported`) : ''].filter(Boolean).join(' · ')
+  return [r.look ? (owner ? `${r.look} ${r.look === 1 ? 'needs' : 'need'} you` : `${r.look} being looked at by the owner`) : '', r.new ? `${r.new} added to the playlist` : '', r.reported ? (owner ? `${many(r.reported, 'song')} reported as wrong` : `${r.reported} reported`) : '', r.wanted ? (owner ? `${r.by} wants it tracked` : '') : ''].filter(Boolean).join(' · ')
 }
 
 export type Mood = 'plain' | 'live' | 'warn'
@@ -59,8 +65,10 @@ export function happened(e: Told, me: string, by: string) {
     case 'archived': return `${w} archived it`
     case 'restored': return `${w} brought it back`
     case 'stored': return 'Archived by itself'
-    case 'follow': return e.text === 'auto' ? `${w} let new songs of ${their} playlist come by themselves` : `${w} switched on keeping up with the playlist`
-    case 'unfollow': return `${w} switched off keeping up with the playlist`
+    case 'follow': return e.text === 'auto' ? `${w} switched on tracking. New songs of ${their} playlist come by themselves` : `${w} switched on tracking. New songs wait for the owner`
+    case 'unfollow': return `${w} switched off tracking`
+    case 'wanted': return `${w} asked to track the playlist`
+    case 'unwanted': return `${w} chose not to track the playlist`
     case 'found': return `${many(e.n, 'song was', 'songs were')} added on ${e.text}${e.m ? `. ${e.m === e.n ? '' : e.m + ' '}${e.m === 1 ? 'Waits' : 'Wait'} for the owner` : ''}`
     case 'added': return `${w} approved ${many(e.n, 'new song')}${e.m ? ` and left out ${e.m}` : ''}`
     case 'refused': return `${w} did not want ${many(e.n, 'new song')}${e.text ? `: “${e.text}”` : ''}`

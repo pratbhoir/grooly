@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { apartBy, chosen, inside, names, type Passable } from './choose.ts'
 import { apart } from './mix.ts'
 import { lines, written } from './words.ts'
+import { group, inTracked, isTracked } from './tracking.ts'
 
 test('words typed in English letters are paired by time when the lines differ', () => {
   const was = lines('[00:10.00]एक\n[00:20.00]दो\n[00:30.00]तीन', true)
@@ -62,4 +63,11 @@ test('folders that would read the same are named in full', () => {
 })
 test('how far a match is off, in words', () => {
   assert.deepEqual([-25000, 21000, 185000].map(apartBy), ['25 seconds shorter', '21 seconds longer', 'about 3 minutes longer'])
+})
+test('a request is tracked only after the owner said yes', () => {
+  const r = (more: object) => ({ state: 'ready', follow: '', wanted: false, archived: 0, reported: 0, ...more }) as unknown as Parameters<typeof group>[0]
+  assert.ok(!isTracked(r({ state: 'asked', follow: 'ask', wanted: true })) && !inTracked(r({ state: 'asked', follow: 'ask', wanted: true })))
+  assert.ok(isTracked(r({ follow: 'auto' })) && inTracked(r({ wanted: true })) && !inTracked(r({})) && !isTracked(r({ state: 'declined', follow: 'ask' })))
+  assert.equal(group(r({ wanted: true })), 'Open')
+  assert.equal(group(r({ follow: 'ask' })), 'Ready')
 })

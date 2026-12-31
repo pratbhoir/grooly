@@ -16,7 +16,7 @@ program with the web player and the database inside.
 - **Made for you**: Top 50, On repeat and mixes from what you play, plus listening stats and history
 - **Even volume, gapless playing and fading** between songs
 - **Several people**, each with their own playlists and history, and an owner who runs the server
-- **Requests**: people paste a link to a song or playlist, and the owner decides what to add
+- **Requests**: people paste a link to a song or playlist, and the owner decides what to add. A playlist can be tracked to get songs added to it later
 - **Tidy up**: take website names and other junk out of song names, find missing covers, and join albums or artists that
   messy tags split. The owner can see and correct any song's details, and undo it. Missing artists, albums and
   years can be looked up online, off until you switch it on, and checked while your file plays or skipped, one

@@ -1,5 +1,8 @@
 package app.grooly.mobile
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -17,14 +20,31 @@ class MainActivity : AudioServiceActivity() {
         }
         share = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.grooly/share").also {
             it.setMethodCallHandler { call, result ->
-                if (call.method != "take") return@setMethodCallHandler result.notImplemented()
-                result.success(ShareActivity.text)
-                ShareActivity.text = null
+                when (call.method) {
+                    "take" -> {
+                        result.success(ShareActivity.text)
+                        ShareActivity.text = null
+                    }
+                    "visit" -> result.success(visit(call.arguments as? String))
+                    else -> result.notImplemented()
+                }
             }
         }
         Speakers(this).also {
             EventChannel(flutterEngine.dartExecutor.binaryMessenger, "app.grooly/speakers").setStreamHandler(it)
             MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.grooly/wifi").setMethodCallHandler(it)
+        }
+    }
+
+    /** Opens a web page in the app that is meant for it, or in the browser. */
+    private fun visit(address: String?): Boolean {
+        val page = Uri.parse(address ?: return false)
+        if (page.scheme != "https") return false
+        return try {
+            startActivity(Intent(Intent.ACTION_VIEW, page))
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
         }
     }
 

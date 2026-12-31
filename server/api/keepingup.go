@@ -56,6 +56,27 @@ func (s *Server) readList(ctx context.Context, l links.Link) (reached, error) {
 	return reached{songs: songs}, err
 }
 
+// addedSince reads the playlist of a request that is not tracked, and gives the songs that came after it.
+func (s *Server) addedSince(ctx context.Context, q store.Request) (all, fresh []store.Want, err error) {
+	l, ok := followable(q.Source, q.Link)
+	if !ok {
+		return nil, nil, bad(409, cannotTrack)
+	}
+	s.looking.Lock()
+	defer s.looking.Unlock()
+	r, err := s.readList(ctx, l)
+	if err != nil {
+		log.Printf("playlist “%s”: %v", q.Name, err)
+		said := store.Said{Code: 502, Text: "The playlist could not be read. It may be private now, or the service is not answering. Try again later."}
+		errors.As(err, &said)
+		return nil, nil, said
+	}
+	fresh, _, err = s.db.Added(q.ID, r.songs)
+	return r.songs, fresh, err
+}
+
+const cannotTrack = "Grooly can only track a single playlist from Spotify or YouTube."
+
 // lookAgain reads one playlist and adds what is new.
 func (s *Server) lookAgain(ctx context.Context, f store.Following) (g store.Grown, err error) {
 	s.looking.Lock()

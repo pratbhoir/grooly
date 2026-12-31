@@ -23,6 +23,7 @@ import 'kept_lyrics.dart';
 import 'models.dart';
 import 'phone.dart';
 import 'quality.dart';
+import 'requests.dart';
 import 'scan.dart';
 import 'session.dart';
 import 'settings.dart';
@@ -314,13 +315,35 @@ final adminProvider = FutureProvider<bool>((ref) {
 });
 
 /// Requests for music: the listener's own, and for the owner those that wait for an answer.
-final wishesProvider = FutureProvider.autoDispose<({List<Wish> mine, List<Wish> asked})>((ref) async {
+final wishesProvider = FutureProvider.autoDispose<({List<Wish> mine, List<Wish> asked, List<Wish> all, bool owner})>((ref) async {
   ref.watch(sessionProvider.select((s) => (s?.base, s?.user)));
   if (!ref.watch(reachableProvider)) throw const Unreachable();
   final api = ref.watch(appProvider).api;
   final owner = await api.admin();
   final [mine, all] = await Future.wait([api.wishes(), owner ? api.wishes(everyone: true) : Future.value(const <Wish>[])]);
-  return (mine: mine, asked: [for (final w in all) if (w.state == 'asked') w]);
+  return (mine: mine, asked: [for (final w in all) if (w.state == 'asked' || w.fresh > 0) w], all: owner ? all : mine, owner: owner);
+});
+
+/// One request with its songs, and for the owner what the server is downloading.
+final wishProvider = FutureProvider.autoDispose.family<({WishPage page, bool owner, Fetching? fetching}), String>((ref, id) async {
+  ref.watch(sessionProvider.select((s) => (s?.base, s?.user)));
+  if (!ref.watch(reachableProvider)) throw const Unreachable();
+  final api = ref.watch(appProvider).api;
+  final owner = await ref.watch(adminProvider.future);
+  final [page, fetching] = await Future.wait<Object?>([api.wishPage(id), owner ? api.fetching() : Future.value()]);
+  return (page: page! as WishPage, owner: owner, fetching: fetching as Fetching?);
+});
+
+/// What the server is downloading. Null for everyone but the owner, and on older servers.
+final fetchingProvider = FutureProvider.autoDispose<Fetching?>((ref) async {
+  ref.watch(sessionProvider.select((s) => (s?.base, s?.user)));
+  if (!ref.watch(reachableProvider)) throw const Unreachable();
+  if (!await ref.watch(adminProvider.future)) return null;
+  try {
+    return await ref.watch(appProvider).api.fetching();
+  } on ServerSaid {
+    return null;
+  }
 });
 final historyProvider = _watch<List<Heard>>((a) => a.history);
 final phoneProvider = _watch<PhoneState>((a) => a.phone);
