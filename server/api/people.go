@@ -75,8 +75,11 @@ func (s *Server) people(open, user, member, owner route) {
 		if err != nil {
 			return nil, err
 		}
-		if err := s.db.Set("firstRun", "1"); err != nil {
-			return nil, err
+		// On from the start, on new servers only: an update never switches them on. The next page shows both.
+		for _, k := range []string{"firstRun", "linkSongs", "download"} {
+			if err := s.db.Set(k, "1"); err != nil {
+				return nil, err
+			}
 		}
 		return s.enter(a, store.User{ID: id, Name: strings.TrimSpace(b.Name), Role: "owner", Created: time.Now().UnixMilli()})
 	})

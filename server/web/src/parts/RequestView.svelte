@@ -77,7 +77,7 @@
   }
 </script>
 
-<div><button type="button" class="f back" onclick={back}><Icon name="back" size={20} />{label}</button></div>
+<div class="roomy"><button type="button" class="f back" onclick={back}><Icon name="back" size={20} />{label}</button></div>
 {#if error}<p class="err" role="alert">{error}</p>{/if}
 {#if !d && !error}<p class="empty" role="status">Reading…</p>{/if}
 {#if d}{@const r = d.request}

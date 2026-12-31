@@ -10,7 +10,10 @@ html{background:#000;color-scheme:dark;scrollbar-color:#555 #000}body{margin:0;b
 .n{position:relative}
 .badge{position:absolute;top:4px;right:12px;min-width:20px;height:20px;box-sizing:border-box;padding:0 6px;border-radius:10px;background:#ffd166;color:#141414;font:700 13px/20px Roboto,system-ui,sans-serif;text-align:center;box-shadow:0 0 0 3px #000}
 /* The account button stands at the top right, so the first line of a page leaves room for it. */
-.main>header.head,.roomy{padding-right:68px}.beside{margin-right:68px}
+.main>header.head,.roomy{padding-right:60px}.beside{margin-right:60px}
+/* What stands beside the account button is on one line with it, also when the title has a second line. */
+.main>header.head{align-items:flex-start}.main>header.head>h1{align-self:center}.main>header.head>:not(:first-child){min-height:48px;align-items:center}
+.main>div.roomy{min-height:48px;display:flex;align-items:center}
 /* The page column is made by padding, never by centring each block, so every block shares the same two edges whatever its own margins are. */
 .main{--rail:96px;--page:clamp(1520px,72vw,1840px);--side:calc((100% - var(--rail) - var(--page))/2);flex:1;min-width:0;position:relative;z-index:1;display:flex;flex-direction:column;gap:44px;padding:28px max(48px,var(--side)) 20px max(24px,var(--side))}
 .main>*{min-width:0}

@@ -63,8 +63,13 @@ func TestFirstRun(t *testing.T) {
 		t.Fatal(l)
 	}
 
+	// What the owner switches off on the setup page stays off, and what is not mentioned stays as it is.
+	if err := r.s.db.Set("linkSongs", "1"); err != nil {
+		t.Fatal(err)
+	}
+
 	// Turning tidying off shows names as the files have them.
-	r.get(o, "POST", "/api/v1/firstrun", m{"tidy": false}, nil)
+	r.get(o, "POST", "/api/v1/firstrun", m{"tidy": false, "download": false}, nil)
 	r.settle()
 	found := false
 	for _, x := range titles() {
@@ -72,6 +77,10 @@ func TestFirstRun(t *testing.T) {
 	}
 	if !found || r.s.db.Tidying() != "off" || r.s.db.Setting("onlineDetails") == "1" {
 		t.Fatal(titles(), r.s.db.Tidying())
+	}
+
+	if r.s.db.Setting("download") != "0" || r.s.db.Setting("linkSongs") != "1" {
+		t.Fatal(r.s.db.Setting("download"), r.s.db.Setting("linkSongs"))
 	}
 
 	// Asked once only.

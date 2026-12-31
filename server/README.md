@@ -26,7 +26,7 @@ On the server page, "Tidy up" finds missing covers, joins albums that messy tags
 
 What is found is kept in the database, never in the music files.
 
-On the Requests tab, "List the songs of links" (off at first) reads song names, artists, lengths and cover pictures from the public pages of open.spotify.com and music.youtube.com, never the music. These are not official services, so they can stop working, and the terms of Spotify and YouTube may not allow it. The server fetches the pictures itself, so nobody's browser or phone calls these services.
+On the Downloads tab, "List the songs of links" (on at first on new servers; the setup page shows it) reads song names, artists, lengths and cover pictures from the public pages of open.spotify.com and music.youtube.com, never the music. These are not official services, so they can stop working, and the terms of Spotify and YouTube may not allow it. The server fetches the pictures itself, so nobody's browser or phone calls these services.
 
 | Link | What Grooly lists |
 |---|---|
@@ -37,7 +37,7 @@ On the Requests tab, "List the songs of links" (off at first) reads song names, 
 | Spotify playlist | The first 100 songs |
 | Spotify artist | The 10 most played songs |
 
-"Download approved songs" (off at first) gets the songs of approved requests that are not in the library yet:
+"Download approved songs" (on at first on new servers; the setup page shows it) gets the songs of approved requests that are not in the library yet:
 
 1. It searches YouTube Music for the song, and takes a recording only when title, artist, version and length fit. Otherwise it asks the owner to choose one.
 2. [yt-dlp](https://github.com/yt-dlp/yt-dlp) gets the sound, one song at a time. Opus and M4A are kept as YouTube has them; MP3 is converted.

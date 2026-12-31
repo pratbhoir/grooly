@@ -67,6 +67,9 @@ class _Server {
       f.copySync(to.path);
     }
     final o = (await ask('POST', '/setup', body: {'name': 'Owner', 'password': password}))['token'] as String;
+    // On at first on a new server. This test stays away from the internet.
+    await ask('PUT', '/server', token: o, body: {'linkSongs': false});
+    await ask('PUT', '/downloads', token: o, body: {'on': false});
     await ask('POST', '/folders', token: o, body: {'path': music.absolute.path, 'lang': ''});
     for (var i = 0; i < 100; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 100));

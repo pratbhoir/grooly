@@ -64,12 +64,23 @@ func (s *Server) settingUp(owner route) {
 		return m{}, s.onlyFolder(b.Path)
 	})
 	owner("POST /api/v1/firstrun", func(a *ask) (any, error) {
-		var b struct{ Later, Tidy, Online, Fill bool }
+		var b struct {
+			Later, Tidy, Online, Fill bool
+			Links, Download           *bool // as they are when nothing is said
+		}
 		if err := a.body(&b); err != nil {
 			return nil, err
 		}
 		if err := still(); err != nil {
 			return nil, err
+		}
+		yes := map[bool]string{true: "1", false: "0"}
+		for k, v := range map[string]*bool{"linkSongs": b.Links, "download": b.Download} {
+			if v != nil {
+				if err := s.db.Set(k, yes[*v]); err != nil {
+					return nil, err
+				}
+			}
 		}
 		if b.Later {
 			return m{}, s.db.Set("firstRun", "")
@@ -86,7 +97,6 @@ func (s *Server) settingUp(owner route) {
 				return nil, err
 			}
 		}
-		yes := map[bool]string{true: "1", false: "0"}
 		// Sure matches may fill in the songs found during setup too: the owner has just said so.
 		since := "1"
 		if !b.Fill {

@@ -8,7 +8,7 @@
   type Folder = { id: string; path: string; songs: number; scanned: number }
   type Scan = { running: boolean; done: number; all: number }
   let folders = $state.raw<Folder[] | null>(null), scan = $state.raw<Scan | null>(null)
-  let tidy = $state(true), online = $state(false), fill = $state(true)
+  let tidy = $state(true), online = $state(false), links = $state(true), download = $state(true), fill = $state(true)
   let disk = $state.raw<Disk | null>(null), path = $state(''), error = $state(''), busy = $state(false)
 
   const load = () => Promise.all([get<Folder[]>('/folders'), get<Scan>('/scan')]).then(([f, s]) => { folders = f; scan = s }).catch((e) => (error = e.message))
@@ -27,7 +27,7 @@
   async function answer(later: boolean) {
     busy = true
     error = ''
-    try { await post('/firstrun', later ? { later: true } : { tidy, online, fill: online && fill }); done() } catch (x) { error = (x as Error).message; busy = false }
+    try { await post('/firstrun', { links, download, ...(later ? { later: true } : { tidy, online, fill: online && fill }) }); done() } catch (x) { error = (x as Error).message; busy = false }
   }
 </script>
 
@@ -64,6 +64,10 @@
         <label><input type="radio" name="fill" checked={!fill} onchange={() => (fill = false)}><span><b>Ask me before changing anything</b><span class="small soft">Every match waits in Tidy up</span></span></label>
       </fieldset>
     {/if}
+    <div>
+      <Switch title="List the songs of links" sub="Reads song names and covers from the public pages of Spotify and YouTube Music. These are not official services, and their terms may not allow it." on={links} set={(v) => (links = v)} />
+      <Switch title="Download approved songs" sub="Gets the songs of approved requests from YouTube Music. YouTube’s terms do not allow this without permission, and copying music can be against the law where you live. Use it only for music you may copy." on={download} set={(v) => (download = v)} />
+    </div>
     {#if error}<p class="err" role="alert">{error}</p>{/if}
     <div class="go"><button type="button" class="p" disabled={busy} onclick={() => answer(true)}>Do this later</button><button type="button" class="p solid" disabled={busy || !folders} onclick={() => answer(false)}>Start</button></div>
   </div>

@@ -88,6 +88,15 @@ func (r *rig) signin(name, role, owner string) string {
 	var a struct{ Token string }
 	if role == "owner" {
 		r.get("", "POST", "/api/v1/setup", m{"name": name, "password": "long enough"}, &a)
+		// On at first. Tests switch on what they need, and none may reach the internet.
+		for _, k := range []string{"linkSongs", "download"} {
+			if r.s.db.Setting(k) != "1" {
+				r.t.Fatal("not on at first: ", k)
+			}
+			if err := r.s.db.Set(k, ""); err != nil {
+				r.t.Fatal(err)
+			}
+		}
 		return a.Token
 	}
 	r.get(owner, "POST", "/api/v1/users", m{"name": name, "password": "long enough", "role": role}, nil)
