@@ -9,6 +9,7 @@ import 'dart:math';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grooly/core/answers.dart';
 import 'package:grooly/core/api.dart';
+import 'package:grooly/core/home.dart';
 import 'package:grooly/core/models.dart';
 import 'package:grooly/core/quality.dart';
 import 'package:grooly/core/requests.dart';
@@ -375,10 +376,39 @@ void main() {
       }
       expect(autos, isNotEmpty);
       {
+        // What a play was started from comes back as that, and cards and artists are kept.
+        final list = await api.playlist('$autoMark${autos.first['key']}');
+        await app.player.playAll(list.tracks, PlaySource('playlist:${list.info.id}', 'playlist', list.info.name));
+        final before = app.plays.counted.value;
+        // Long enough to count, without waiting for it.
+        app.plays.finish(300);
+        await app.player.playAll([list.tracks.last], PlaySource.none);
+        app.plays.finish(300);
+        await h.wait(1500);
+        expect(app.plays.counted.value, greaterThan(before));
+        final info = (await api.homeInfo())!;
+        expect(info.songs, greaterThan(0));
+        final heard = [for (final r in info.recent) switch (r) { Playlist() => r.id, Track() => 'song ${r.id}', _ => '' }];
+        stdout.writeln('RECENT $heard, ${info.stage}, last ${info.last?.title}');
+        expect(heard, contains(list.info.id));
+        expect(heard, contains('song ${list.tracks.last.id}'));
+        await api.closeCard('bring', true);
+        expect((await api.homeInfo())!.closed, {'bring'});
+        await api.closeCard('bring', false);
+        expect((await api.homeInfo())!.closed, isEmpty);
+        final some = await api.someArtists();
+        await app.likeArtists([some.first.id], []);
+        expect((await api.likedArtists()).map((a) => a.id), contains(some.first.id));
+        await app.likeArtists([], [some.first.id]);
+        expect((await api.someArtists(find: some.first.name)).map((a) => a.id), contains(some.first.id));
+        expect(await api.anySongs(), isNotEmpty);
+      }
+      {
         app.library.value++;
         await h.press(find.text('Home').last, 'Home tab');
         await h.press(find.text('Home').last, 'the first page');
-        final title = autos.any((a) => fromPlays('$autoMark${a['key']}')) ? 'Made for you' : 'Browse your library';
+        final info = (await api.homeInfo())!;
+        final title = listsTitle(info.stage, [for (final a in autos) Playlist(id: '$autoMark${a['key']}', name: '')]);
         await h.until(find.text(title), 'the lists the server makes');
         await h.wait(1200);
         await h.shot('g12-made-for-you');

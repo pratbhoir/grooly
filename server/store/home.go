@@ -44,12 +44,25 @@ type Recent struct {
 	Song   *Song   `json:"song,omitempty"`
 }
 
-// The mixes need this much. The numbers are also shown to people.
+// Mixes look at the plays of this many days. One has mixLeast songs or more, with up to mixEach of an artist.
 const (
-	mixPlays   = 100
-	mixArtists = 10
-	mixDays    = 90
+	mixDays  = 90
+	mixLeast = 20
+	mixEach  = 5
 )
+
+// What the first, second and third mix need. Only the first is shown to people, as a goal: the others just appear.
+var mixSteps = [...]struct{ plays, artists int }{{30, 5}, {60, 8}, {100, 10}}
+
+// mixesFor says how many mixes there is enough to go by for.
+func mixesFor(plays, artists int) (n int) {
+	for _, x := range mixSteps {
+		if plays >= x.plays && artists >= x.artists {
+			n++
+		}
+	}
+	return
+}
 
 type LastPlay struct {
 	At   int64 `json:"at"`
@@ -74,10 +87,10 @@ type Home struct {
 
 // Home says what a person's home page should show. keeps is false for people who switched history off.
 func (s *Store) Home(u User, keeps bool, now time.Time) (h Home, err error) {
-	h = Home{Closed: []string{}, Recent: []Recent{}, NeedPlays: mixPlays, NeedArtists: mixArtists}
+	h = Home{Closed: []string{}, Recent: []Recent{}, NeedPlays: mixSteps[0].plays, NeedArtists: mixSteps[0].artists}
 	uid, see := u.ID, can(u.ID)
-	var artists int
-	if err = s.r.QueryRow("select count(*),count(distinct s.artist_id) from song s where "+see).Scan(&h.Songs, &artists); err != nil {
+	var artists, room int // room: how many songs a mix could have
+	if err = s.r.QueryRow("select coalesce(sum(n),0),count(*),coalesce(sum(min(n,?)),0) from (select count(*) n from song s where "+see+" group by s.artist_id)", mixEach).Scan(&h.Songs, &artists, &room); err != nil {
 		return
 	}
 	if u.Role == "guest" || h.Songs == 0 {
@@ -115,7 +128,7 @@ func (s *Store) Home(u User, keeps bool, now time.Time) (h Home, err error) {
 	if err = s.r.QueryRow(enough, uid, edge, morning).Scan(&n, &by); err != nil {
 		return
 	}
-	before = n >= mixPlays && by >= mixArtists
+	before = mixesFor(n, by) > 0
 	if err = s.r.QueryRow(enough, uid, edge, int64(1)<<60).Scan(&h.Plays, &h.By); err != nil {
 		return
 	}
@@ -131,8 +144,8 @@ func (s *Store) Home(u User, keeps bool, now time.Time) (h Home, err error) {
 	default:
 		h.Stage = "start"
 		// Where enough was played and there is still no mix, the library is too small for one: promise nothing.
-		h.Growing = artists >= mixArtists && h.Songs >= 20 && !before
-		h.Soon = h.Growing && h.Plays >= mixPlays && h.By >= mixArtists
+		h.Growing = artists >= h.NeedArtists && room >= mixLeast && !before
+		h.Soon = h.Growing && mixesFor(h.Plays, h.By) > 0
 	}
 	return
 }

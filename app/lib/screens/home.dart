@@ -4,15 +4,18 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/api.dart';
 import '../core/app.dart';
+import '../core/home.dart';
 import '../core/models.dart';
 import '../core/theme.dart';
 import '../core/tint.dart';
 import '../nav.dart';
 import '../player/player.dart';
+import '../widgets/bars.dart';
 import '../widgets/common.dart';
 import '../widgets/cover.dart';
-import '../widgets/playlists.dart';
+import '../widgets/playlists.dart' show showPlaylistMenu;
 import '../widgets/rows.dart';
+import 'home_parts.dart';
 import 'library.dart';
 
 String greeting(DateTime t) => switch (t.hour) {
@@ -27,13 +30,16 @@ class HomeScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final home = ref.watch(homeProvider);
+    final info = ref.watch(homeInfoProvider).value;
     final away = !ref.watch(reachableProvider);
     final track = ref.watch(nowProvider.select((n) => n.track));
     final rows = home.value ?? const <HomeRow>[];
     final first = rows.expand((r) => r.items).whereType<Album>().firstOrNull;
 
     Future<void> refresh() async {
-      ref.invalidate(homeProvider);
+      ref
+        ..invalidate(homeInfoProvider)
+        ..invalidate(homeProvider);
       try {
         await ref.read(homeProvider.future);
       } on Exception {
@@ -41,10 +47,10 @@ class HomeScreen extends ConsumerWidget {
       }
     }
 
-    final id = track?.albumId ?? first?.id ?? '';
+    final id = track?.albumId ?? info?.last?.albumId ?? first?.id ?? '';
     return _Glow(
       albumId: id,
-      image: track?.image ?? first?.image ?? '',
+      image: track?.image ?? info?.last?.image ?? first?.image ?? '',
       child: _UnderStatusBar(
         child: RefreshIndicator(
         onRefresh: refresh,
@@ -79,7 +85,9 @@ class HomeScreen extends ConsumerWidget {
             ]),
             if (away) const AwayNote(),
             if (away) const _OnThisPhone(),
-            if (home.hasValue && rows.isEmpty && !away)
+            if (info != null && home.hasValue)
+              _Staged(info, rows, away: away)
+            else if (home.hasValue && rows.isEmpty && !away)
               const Message(
                 icon: Icons.library_music_outlined,
                 title: 'Nothing played yet',
@@ -92,6 +100,69 @@ class HomeScreen extends ConsumerWidget {
         ),
       ),
     );
+  }
+}
+
+/// The page as the server knows the listener. Without a server that does, it stays the same for everyone.
+class _Staged extends ConsumerWidget {
+  const _Staged(this.info, this.rows, {required this.away});
+  final HomeInfo info;
+  final List<HomeRow> rows;
+  final bool away;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final track = ref.watch(nowProvider.select((n) => n.track));
+    final stage = stageNow(info.stage, playing: track != null);
+    if (stage == Stage.empty) {
+      if (away) return const SizedBox.shrink();
+      final owner = ref.watch(adminProvider).value ?? false;
+      return Message(
+        icon: Icons.library_music_outlined,
+        title: info.scanning ? 'Your music is being read' : 'No music yet',
+        text: info.scanning
+            ? 'It appears here as soon as that is done.'
+            : owner
+                ? 'Open Grooly in a web browser and add a music folder there.'
+                : 'The owner of the server has not added music yet.',
+        action: 'Look again',
+        onAction: () => ref
+          ..invalidate(homeInfoProvider)
+          ..invalidate(homeProvider),
+      );
+    }
+    List<T> of<T>(String id) => rows.where((r) => r.id == id).expand((r) => r.items).whereType<T>().toList();
+    // The player at the bottom shows its song already.
+    final last = track == null && const [Stage.start, Stage.regular, Stage.away].contains(stage) ? info.last : null;
+    final welcome = !away && track == null && last == null && const [Stage.guest, Stage.off, Stage.fresh].contains(stage);
+    // With one thing there is nothing to choose between. Pairs stay whole, so no gap is left.
+    final recent = info.recent.take(info.recent.length ~/ 2 * 2).take(jumpBackMost).toList();
+    final lists = listsFor(stage, of<Playlist>('made_for_you'));
+    final often = of<Track>('often'), artists = of<Artist>('artists');
+    final added = addedFor(of<Album>('recently_added'), recent, track ?? last);
+    final cards = away ? const <String>[] : cardsFor(info, stage, welcome: welcome);
+    return Column(children: [
+      for (final part in away ? partsAway : partsOf(stage))
+        ...switch (part) {
+          HomePart.top when welcome => [Welcome(info, stage, [for (final a in added.take(5)) a.image])],
+          HomePart.top => [if (last != null) LastSong(last, info.lastAt!), QuickPlay(info)],
+          HomePart.growing => [if (info.growing) Growing(info)],
+          HomePart.recent => [
+              if (recent.isNotEmpty) ...[
+                SectionTitle('Recently played', onMore: () => openPage(context, 'history')),
+                RecentGrid(recent),
+              ],
+            ],
+          HomePart.lists => [if (lists.isNotEmpty) _Row(HomeRow('made_for_you', listsTitle(stage, lists), lists))],
+          HomePart.often => [if (often.isNotEmpty) _Row(HomeRow('often', 'You play these most', often))],
+          HomePart.artists => [
+              if (artists.isNotEmpty)
+                _Row(HomeRow('artists', info.by >= 8 ? 'Artists you play' : 'Artists', artists)),
+            ],
+          HomePart.cards => [if (cards.isNotEmpty) StartCards(info, cards)],
+          HomePart.added => [if (added.isNotEmpty) _Row(HomeRow('recently_added', 'New in your library', added))],
+        },
+    ]);
   }
 }
 
@@ -296,7 +367,7 @@ class _Row extends ConsumerWidget {
     if (row.id == 'recently_played') {
       // With one album there is nothing to choose between, and the mini player has it already.
       if (albums.length < jumpBackLeast) return const SizedBox.shrink();
-      return Column(children: [SectionTitle(row.title, top: 8), _JumpGrid(albums.take(jumpBackMost).toList())]);
+      return Column(children: [SectionTitle(row.title, top: 8), RecentGrid(albums.take(jumpBackMost).toList())]);
     } else if (row.id == 'made_for_you') {
       body = _Strip(height: 148 + 78, text: 58, children: [for (final p in lists) _MixCard(p)]);
     } else if (albums.length == row.items.length) {
@@ -344,54 +415,6 @@ class _Strip extends StatelessWidget {
   }
 }
 
-/// The albums played last, small and side by side, so that going back to one takes a single tap.
-class _JumpGrid extends StatelessWidget {
-  const _JumpGrid(this.albums);
-  final List<Album> albums;
-
-  @override
-  Widget build(BuildContext context) {
-    const size = 13.0, line = 17.0;
-    final scaled = MediaQuery.textScalerOf(context).scale(size) / size;
-    // Two lines of the name always fit, however large the system makes text.
-    final height = (line * 2 * scaled + 12).clamp(56.0, 96.0);
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: gutter),
-      child: LayoutBuilder(builder: (context, c) {
-        final columns = scaled > 1.3 ? 1 : 2;
-        final width = (c.maxWidth - 8 * (columns - 1)) / columns;
-        return Wrap(spacing: 8, runSpacing: 8, children: [
-          for (final a in albums)
-            SizedBox(
-              width: width,
-              height: height,
-              child: Material(
-                color: Shade.bar,
-                borderRadius: BorderRadius.circular(8),
-                clipBehavior: Clip.antiAlias,
-                child: InkWell(
-                  onTap: () => openAlbum(context, a.id),
-                  child: Row(children: [
-                    Cover(image: a.image, albumId: a.id, size: height, radius: 0),
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                        child: Text(a.title,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: size, height: line / size, fontWeight: FontWeight.w500)),
-                      ),
-                    ),
-                  ]),
-                ),
-              ),
-            ),
-        ]);
-      }),
-    );
-  }
-}
-
 /// A list the server made, with what it is about in up to two lines.
 class _MixCard extends StatelessWidget {
   const _MixCard(this.list);
@@ -404,7 +427,7 @@ class _MixCard extends StatelessWidget {
           onTap: () => openPlaylist(context, list.id),
           onLongPress: () => showPlaylistMenu(context, list),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 2, children: [
-            PlaylistArt(list.images, size: 148, radius: 8),
+            artOf(list, size: 148, radius: 8),
             const SizedBox(height: 6),
             Text(list.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: Type.title),
             Text(list.note, maxLines: 2, overflow: TextOverflow.ellipsis, style: Type.second),

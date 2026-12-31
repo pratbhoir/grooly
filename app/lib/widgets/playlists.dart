@@ -7,6 +7,7 @@ import '../core/models.dart';
 import '../core/theme.dart';
 import '../nav.dart';
 import '../player/player.dart';
+import 'bars.dart';
 import 'common.dart';
 import 'cover.dart';
 import 'download.dart';
@@ -51,7 +52,7 @@ class PlaylistRow extends ConsumerWidget {
       return (h.where(d.has).length, h.length);
     }));
     return ItemRow(
-      art: PlaylistArt(list.images),
+      art: artOf(list),
       title: list.name,
       subtitle: have < all
           ? '$have of $all on this phone'
@@ -139,7 +140,7 @@ class _PlaylistMenu extends ConsumerWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
             child: MenuHead(
-              art: PlaylistArt(list.images),
+              art: artOf(list),
               title: list.name,
               subtitle: plural(list.count, 'song'),
             ),

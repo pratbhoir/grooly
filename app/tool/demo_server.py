@@ -13,6 +13,7 @@ While it runs, these addresses change how it behaves:
     /demo/online?on=0    stops looking for lyrics online
     /demo/owner?on=0     makes the account an ordinary one
     /demo/mixes?on=1     lists the server makes: 1 groups of the library, 2 mixes from plays too
+    /demo/home?on=1      the home page as newer servers tell it: 1 new, 2 started, 3 regular, 4 away, 5 history off, 6 guest, 7 empty
     /demo/wishes?on=1    requests for music, some of them being downloaded
     /demo/edits?on=1     saving one song at once, as newer servers do: 1 files can be written, 2 the folder
                          is locked, 3 writing fails
@@ -31,7 +32,8 @@ from urllib.parse import parse_qs, unquote, urlparse
 HERE = Path(__file__).parent
 RATE = 22050
 GONE = {}  # deleted requests, for Undo
-OPTS = {"slow": 0, "cut": 0, "hang": 0, "online": 1, "owner": 1, "mixes": 0, "wishes": 0, "edits": 0, "finds": 1}
+OPTS = {"slow": 0, "cut": 0, "hang": 0, "online": 1, "owner": 1, "mixes": 0, "wishes": 0, "edits": 0, "finds": 1, "home": 0}
+CLOSED = set()
 SAVES, SENT = [], {}
 WISHES, NEWS = {}, [{"id": "4", "name": "Sunday Morning", "kind": "ready", "reason": "", "playlist": "0"}]
 FETCH = {"on": True, "paused": False, "format": "mp3", "problem": "", "until": 0}
@@ -354,7 +356,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send({})
         if what == "scans": return self.send(SCAN)
         if what == "log": return self.send({"requests": LOG[-200:], "plays": PLAYS})
-        key, name = {"slow": ("slow", "kb"), "cut": ("cut", "after"), "lyrics": ("hang", "hang"), "online": ("online", "on"), "owner": ("owner", "on"), "mixes": ("mixes", "on"), "wishes": ("wishes", "on"), "edits": ("edits", "on"), "finds": ("finds", "on")}[what]
+        key, name = {"slow": ("slow", "kb"), "cut": ("cut", "after"), "lyrics": ("hang", "hang"), "online": ("online", "on"), "owner": ("owner", "on"), "mixes": ("mixes", "on"), "wishes": ("wishes", "on"), "edits": ("edits", "on"), "finds": ("finds", "on"), "home": ("home", "on")}[what]
         OPTS[key] = int(q[name])
         self.send(OPTS)
 
@@ -377,25 +379,34 @@ class Handler(BaseHTTPRequestHandler):
         match method, *path:
             case "POST", "signout": TOKENS.discard(token)
             case "GET", "qualities": return self.send(["original"])
+            case "GET", "autos", key:
+                return self.send({"key": key, "title": "Mix 1", "sub": "Mara Voss, Ilse Brandt and more", "count": 12, "color": 0, "covers": list(ALB)[:4], "songs": songs(list(SONGS.values())[:12])})
             case "GET", "autos":
                 made = [("mix1", "Mix 1", "Mara Voss, Ilse Brandt and more")] * (OPTS["mixes"] > 1)
                 made += [("lang:English", "English", "34 songs in your library"), ("genre:Dance", "Dance", "28 songs in your library"),
                          ("decade:2010", "2010s", "25 songs in your library")] * (OPTS["mixes"] > 0)
-                return self.send([{"key": k, "title": t, "sub": s, "count": 30, "covers": [str(101 + (n * 3 + i) % len(ALB)) for i in range(4)]}
+                return self.send([{"key": k, "title": t, "sub": s, "count": 30, "covers": [str(101 + (n * 3 + i) % len(ALB)) for i in range(4)], **({"color": n} if OPTS["home"] else {})}
                                   for n, (k, t, s) in enumerate(made)])
             case "GET", "requests": return self.send([wish(w) for w in WISHES.values()] if OPTS["wishes"] and OPTS["owner"] else [])
             case "GET", "requests", "mine": return self.send([wish(w) for w in WISHES.values() if w["by"] == "demo"] if OPTS["wishes"] else [])
             case "POST", "requests", "look": return self.look(body["text"])
             case "GET", "requests", "picture": return self.picture(q["u"])
             case _, ("requests" | "downloads"), *rest if OPTS["wishes"]: return self.wishes(method, path[0], rest, body)
+            case "GET", "home" if OPTS["home"]: return self.home(OPTS["home"])
+            case ("PUT" | "DELETE"), "tips", key: (CLOSED.add if method == "PUT" else CLOSED.discard)(key)
+            case "POST", "artists", "likes":
+                for id in body["on"]: LIKED.add(("artists", id))
+                for id in body["off"]: LIKED.discard(("artists", id))
             case "GET", "history": return self.send([{"id": str(i), "at": 0, "song": s} for i, s in enumerate(songs(SONGS[_s[n]] for n in (0, 1, 15, 21)))])
             case "GET", "songs":
-                l = [s for s in SONGS.values() if ("songs", s["id"]) in LIKED] if by == "liked" else list(SONGS.values())[5:12]
+                l = [s for s in SONGS.values() if ("songs", s["id"]) in LIKED] if by in ("liked", "likedrandom") else list(SONGS.values()) if by == "random" else list(SONGS.values())[5:12]
                 if by == "plays": l = [s | {"plays": 9 - i} for i, s in enumerate(l)]
                 return self.send(songs(l[skip:skip + limit]))
             case "GET", ("albums" | "artists") as kind:
                 l = list((ALB if kind == "albums" else ART).values())
                 l.sort(key=(lambda x: -x["_added"]) if by == "new" else (lambda x: -x["year"]) if by == "year" else (lambda x: x["name"].lower()))
+                if by == "liked": l = [x for x in l if (kind, x["id"]) in LIKED]
+                if q.get("q"): l = [x for x in l if q["q"].lower() in x["name"].lower()]
                 return self.send([show(x, kind) for x in l[skip:skip + limit]])
             case ("PUT" | "DELETE"), ("songs" | "albums" | "artists") as kind, id, "like":
                 (LIKED.add if method == "PUT" else LIKED.discard)((kind, id))
@@ -454,6 +465,26 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send({k: SCAN[k] for k in ("running", "done", "all")})
             case _: return self.no(404, "There is nothing here.")
         self.send({})
+
+    def home(self, n):
+        stage = ("new", "start", "regular", "away", "off", "guest", "empty")[n - 1]
+        song = lambda i: show(SONGS[_s[i]], "songs")
+        alb, art = list(ALB.values()), list(ART.values())
+        cov = [a["id"] for a in alb[:4]]
+        played = [
+            {"kind": "mix", "id": "mix1", "title": "Mix 1", "sub": "Made by Grooly", "covers": cov, "color": 0},
+            {"kind": "artist", "id": art[0]["id"], "title": art[0]["name"], "sub": "Artist", "covers": [], "color": 0, "artist": show(art[0], "artists")},
+            {"kind": "song", "id": song(3)["id"], "title": song(3)["title"], "sub": "Song", "covers": [song(3)["albumId"]], "color": 0, "song": song(3)},
+            {"kind": "album", "id": alb[1]["id"], "title": alb[1]["name"], "sub": alb[1]["artist"], "covers": [alb[1]["id"]], "color": 0},
+            {"kind": "liked", "id": "", "title": "Favourites", "sub": "Your songs", "covers": cov[:1], "color": 0},
+            {"kind": "album", "id": alb[2]["id"], "title": alb[2]["name"], "sub": alb[2]["artist"], "covers": [alb[2]["id"]], "color": 0},
+            {"kind": "tape", "id": "1", "title": "From a newer server", "sub": "", "covers": [], "color": 0},
+        ] if stage in ("start", "regular", "away") else []
+        self.send({"stage": stage, "songs": 0 if stage == "empty" else 5200, "favourites": len([1 for k, _ in LIKED if k == "songs"]),
+                   "artists": len([1 for k, _ in LIKED if k == "artists"]), "closed": sorted(CLOSED), "recent": played,
+                   **({"last": {"at": int(time.time() * 1000) - 60000, "song": song(0)}} if played else {}),
+                   "growing": stage == "start", "soon": False, "plays": 14, "by": 11 if stage == "regular" else 6,
+                   "needPlays": 100, "needArtists": 10, "scanning": False, "links": True})
 
     def wishes(self, method, kind, path, body):
         me = "demo"

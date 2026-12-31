@@ -19,6 +19,7 @@ import '../widgets/cover.dart' show forgetCover;
 import 'api.dart';
 import 'disk.dart';
 import 'earlier.dart';
+import 'home.dart';
 import 'journal.dart';
 import 'kept_lyrics.dart';
 import 'models.dart';
@@ -330,6 +331,13 @@ class App with WidgetsBindingObserver {
     return (left: left, now: await namesChanged([id]));
   }
 
+  /// Changes several favourite artists at once.
+  Future<void> likeArtists(List<String> on, List<String> off) async {
+    await api.likeArtists(on, off);
+    favorites.value = {...favorites.value, for (final id in on) id: true, for (final id in off) id: false};
+    library.value++;
+  }
+
   final _turns = Turns();
 
   /// Since when each song that was taken out had been a favourite.
@@ -437,12 +445,27 @@ final busyProvider = _watch<bool>((a) => a.player.busy);
 final castProvider = _watch<CastState>((a) => a.player.cast);
 final positionProvider = StreamProvider<Duration>((ref) => ref.watch(appProvider).player.positions());
 
+/// Goes up when the server has taken in plays.
+final countedProvider = _watch((a) => a.plays.counted);
+
+/// What the home page is to show this listener. Null on older servers.
+final homeInfoProvider = FutureProvider<HomeInfo?>((ref) {
+  ref.watch(libraryProvider);
+  ref.watch(listsProvider);
+  ref.watch(reachableProvider);
+  ref.watch(countedProvider);
+  ref.watch(sessionProvider.select((s) => (s?.base, s?.user)));
+  return ref.watch(appProvider).api.homeInfo();
+});
+
 /// Reloads by itself when the server comes back.
-final homeProvider = FutureProvider<List<HomeRow>>((ref) {
+final homeProvider = FutureProvider<List<HomeRow>>((ref) async {
   ref.watch(libraryProvider);
   ref.watch(reachableProvider);
   ref.watch(sessionProvider.select((s) => s?.base));
-  return ref.watch(appProvider).api.home();
+  final api = ref.watch(appProvider).api;
+  // Asked for again only when the server turns out to be another kind, not after every play.
+  return api.home(yours: await ref.watch(homeInfoProvider.selectAsync((h) => h != null)));
 });
 final albumProvider = FutureProvider.autoDispose.family<AlbumPage, String>((ref, id) {
   ref.watch(libraryProvider);

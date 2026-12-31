@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 
 import 'answers.dart';
 import 'disk.dart';
+import 'home.dart';
 import 'models.dart';
 import 'quality.dart';
 import 'requests.dart';
@@ -226,7 +227,38 @@ class Api {
     throw const ServerSaid(401, 'Your sign-in has expired');
   }
 
-  Future<List<HomeRow>> home() async {
+  /// What the home page is to show this listener. Null when the server is older than that, or
+  /// is out of reach and never said.
+  Future<HomeInfo?> homeInfo() async {
+    try {
+      return HomeInfo.of(await _saved('home', '/home', query: _zone));
+    } on Unreachable {
+      return null;
+    } on ServerSaid catch (e) {
+      if (e.status == 404) return null;
+      rethrow;
+    }
+  }
+
+  /// Puts a card of the home page away on every device, or brings it back.
+  Future<void> closeCard(String key, bool closed) => _json(closed ? 'PUT' : 'DELETE', '/tips/$key');
+
+  /// Songs in any order, from everything or only from favourites.
+  Future<List<Track>> anySongs({bool liked = false}) async =>
+      readSongs(await _json('GET', '/songs', query: {'by': liked ? 'likedrandom' : 'random', 'limit': 500}));
+
+  /// Artists to choose from: found by name, or all of them with the most fitting first.
+  Future<List<Artist>> someArtists({String find = '', int skip = 0, int limit = 60}) async => maps(await _json('GET', '/artists',
+          query: find.isEmpty ? {'by': 'yours', 'skip': skip, 'limit': limit} : {'q': find, 'limit': limit}))
+      .map(readArtist)
+      .toList();
+  Future<List<Artist>> likedArtists() async =>
+      maps(await _json('GET', '/artists', query: {'by': 'liked', 'limit': 200})).map(readArtist).toList();
+  Future<void> likeArtists(List<String> on, List<String> off) =>
+      _json('POST', '/artists/likes', body: {'on': on, 'off': off});
+
+  /// [yours] asks for the artists that fit the listener best, which older servers do not know.
+  Future<List<HomeRow>> home({bool yours = false}) async {
     // Guests have no history and no plays, and the server says so.
     Future<Object?> mine(String key, String path, Map<String, dynamic> query) async {
       try {
@@ -241,7 +273,7 @@ class Api {
       _saved('autos', '/autos', query: _zone),
       mine('home_history', '/history', {'limit': 80}),
       mine('home_often', '/songs', {'by': 'plays', 'limit': 12}),
-      _saved('home_artists', '/artists', query: {'by': 'plays', 'limit': 12}),
+      _saved('home_artists', '/artists', query: {'by': yours ? 'yours' : 'plays', 'limit': 12}),
       _saved('home_new', '/albums', query: {'by': 'new', 'limit': 16}),
     ]);
     final seen = <String>{};
@@ -733,7 +765,7 @@ const jumpBackMost = 6, jumpBackLeast = 2;
 
 /// Whether a list the server makes comes from what somebody played. The others are
 /// groups of the whole library, by language, genre or decade, and what is new.
-bool fromPlays(String id) => RegExp('^$autoMark(mix\\d+|top|repeat|back|best)\$').hasMatch(id);
+bool fromPlays(String id) => RegExp('^$autoMark(mix\\d+|top|repeat|back|best|liked)\$').hasMatch(id);
 
 /// The home page, top first: where to go back to, then what else there is to play.
 /// Rows with nothing in them are left out.

@@ -172,6 +172,7 @@ class Playlist {
     this.images = const [],
     this.pinned = false,
     this.note = '',
+    this.color,
   });
 
   /// A number, or a name such as "recentlyadded" for lists the server makes by itself.
@@ -181,6 +182,9 @@ class Playlist {
 
   /// What a list made by the server is about.
   final String note;
+
+  /// Which colour goes with a list made by the server. Null for all others, and on older servers.
+  final int? color;
 
   /// Up to four album covers.
   final List<String> images;

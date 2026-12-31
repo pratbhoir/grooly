@@ -7,6 +7,7 @@ import '../core/app.dart';
 import '../core/models.dart';
 import '../core/theme.dart';
 import '../nav.dart';
+import '../widgets/bars.dart';
 import '../widgets/common.dart';
 import '../widgets/download.dart';
 import '../widgets/page.dart';
@@ -228,7 +229,7 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen> {
           decoration: const BoxDecoration(
             boxShadow: [BoxShadow(color: Color(0x73000000), blurRadius: 44, offset: Offset(0, 18))],
           ),
-          child: PlaylistArt(list.images, size: 208, radius: 8),
+          child: artOf(list, size: 208, radius: 8),
         ),
       ),
       Padding(

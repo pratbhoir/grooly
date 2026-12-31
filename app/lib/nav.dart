@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'core/api.dart';
 import 'core/app.dart';
+import 'core/home.dart';
 import 'core/models.dart';
 import 'core/requests.dart';
 import 'core/session.dart';
@@ -69,7 +70,8 @@ void _openPhone(BuildContext context, String kind, String id, bool fromPlayer) =
 void openPhoneFolder(BuildContext context, String path, {bool fromPlayer = false}) =>
     _openPhone(context, 'folder', path, fromPlayer);
 
-void openPlaylist(BuildContext context, String id) => openPage(context, 'playlist/${Uri.encodeComponent(id)}');
+void openPlaylist(BuildContext context, String id) =>
+    openPage(context, id == favouritesList ? 'favourites' : 'playlist/${Uri.encodeComponent(id)}');
 
 /// Opens one request for music. With [review] the owner chooses songs at once.
 void openRequest(BuildContext context, String id, {bool review = false}) =>

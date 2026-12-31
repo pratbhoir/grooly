@@ -26,7 +26,8 @@ type Auto struct {
 
 type autoCache struct {
 	sync.Mutex
-	made map[int64]autoDay
+	made  map[int64]autoDay
+	turns int // how often the lists were cleared
 }
 type autoDay struct {
 	day string
@@ -34,7 +35,21 @@ type autoDay struct {
 	l   []Auto
 }
 
-func (c *autoCache) clear() { c.Lock(); c.made = nil; c.Unlock() }
+func (c *autoCache) clear() { c.Lock(); c.made = nil; c.turns++; c.Unlock() }
+
+// keep stores lists that were begun at the given turn. Lists that something changed under
+// meanwhile are out of date already, so they are not kept.
+func (c *autoCache) keep(uid int64, d autoDay, turn int) {
+	c.Lock()
+	defer c.Unlock()
+	if c.turns != turn {
+		return
+	}
+	if c.made == nil {
+		c.made = map[int64]autoDay{}
+	}
+	c.made[uid] = d
+}
 
 const dayMs = int64(24 * time.Hour / time.Millisecond)
 
@@ -44,6 +59,7 @@ func (s *Store) Autos(uid int64, now time.Time) ([]Auto, error) {
 	day := now.Format("2006-01-02")
 	s.auto.Lock()
 	c, ok := s.auto.made[uid]
+	turn := s.auto.turns
 	s.auto.Unlock()
 	if ok && c.day == day && now.Sub(c.at) < 10*time.Minute {
 		return c.l, nil
@@ -52,12 +68,7 @@ func (s *Store) Autos(uid int64, now time.Time) ([]Auto, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.auto.Lock()
-	if s.auto.made == nil {
-		s.auto.made = map[int64]autoDay{}
-	}
-	s.auto.made[uid] = autoDay{day, now, l}
-	s.auto.Unlock()
+	s.auto.keep(uid, autoDay{day, now, l}, turn)
 	return l, nil
 }
 
@@ -121,14 +132,18 @@ func (s *Store) makeAutos(uid int64, now time.Time, day string) (out []Auto, err
 	for _, p := range plays {
 		by[p.artist] = true
 	}
-	if len(plays) >= mixPlays && len(by) >= mixArtists {
-		mixes, err := s.mixes(uid, plays, morning, day)
+	for most := mixesFor(len(plays), len(by)); most > 0; most-- {
+		mixes, err := s.mixes(uid, plays, morning, day, most)
 		if err != nil {
 			return nil, err
 		}
-		for i, m := range mixes {
-			add(fmt.Sprintf("mix%d", i+1), fmt.Sprintf("Mix %d", i+1), m.names, 20, m.songs)
+		if len(mixes) == 0 {
+			continue // too few songs to share out: fewer mixes, with more artists in each
 		}
+		for i, m := range mixes {
+			add(fmt.Sprintf("mix%d", i+1), fmt.Sprintf("Mix %d", i+1), m.names, mixLeast, m.songs)
+		}
+		break
 	}
 
 	most := func(days int64, least, limit int) ([]Song, error) {
@@ -333,7 +348,7 @@ type mix struct {
 	songs []Song
 }
 
-func (s *Store) mixes(uid int64, plays []sat, now int64, day string) ([]mix, error) {
+func (s *Store) mixes(uid int64, plays []sat, now int64, day string, most int) ([]mix, error) {
 	// How much each artist matters now, and which are played in the same sitting.
 	score, together := map[int64]float64{}, map[[2]int64]float64{}
 	var sitting []int64
@@ -385,8 +400,8 @@ func (s *Store) mixes(uid int64, plays []sat, now int64, day string) ([]mix, err
 	}
 	used := map[int64]bool{}
 	var out []mix
-	size := min(10, max(4, len(played)/3))
-	for range 3 {
+	size := min(10, max(4, len(played)/most))
+	for range most {
 		i := slices.IndexFunc(played, func(a about) bool { return !used[a.id] })
 		if i < 0 {
 			break
@@ -438,7 +453,7 @@ func (s *Store) mixes(uid int64, plays []sat, now int64, day string) ([]mix, err
 			weight[x.ID] = r.Float64() * float64(1+min(x.Plays, 20))
 		}
 		slices.SortFunc(known, func(a, b Song) int { return cmp.Compare(weight[b.ID], weight[a.ID]) })
-		take := slices.Concat(spread(known, 30, 5), spread(back, 13, 5), spread(fresh, 7, 2))
+		take := slices.Concat(spread(known, 30, mixEach), spread(back, 13, mixEach), spread(fresh, 7, 2))
 		have := map[int64]bool{}
 		for _, x := range take {
 			have[x.ID] = true
@@ -449,9 +464,9 @@ func (s *Store) mixes(uid int64, plays []sat, now int64, day string) ([]mix, err
 				take = append(take, x)
 			}
 		}
-		take = spread(take, 50, 5)
+		take = spread(take, 50, mixEach)
 		r.Shuffle(len(take), func(i, j int) { take[i], take[j] = take[j], take[i] })
-		if take = spread(take, 50, 5); len(take) < 20 {
+		if take = spread(take, 50, mixEach); len(take) < mixLeast {
 			continue
 		}
 		names := lead.name

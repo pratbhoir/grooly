@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -72,17 +73,17 @@ func TestHomeStages(t *testing.T) {
 	by := func(n int) Song {
 		return all[slices.IndexFunc(all, func(x Song) bool { return x.Artist == fmt.Sprintf("Artist %d", n) })]
 	}
-	for i := range 98 {
-		play(u, by(i%9), now.Add(-time.Duration(i)*time.Minute))
+	for i := range 28 {
+		play(u, by(i%4), now.Add(-time.Duration(i)*time.Minute))
 	}
-	if h = is(u, true, now, "start"); h.Plays != 99 || h.Soon {
+	if h = is(u, true, now, "start"); h.Plays != 29 || h.Soon || h.NeedPlays != 30 || h.NeedArtists != 5 {
 		t.Fatalf("%+v", h)
 	}
 	play(u, by(0), now)
-	if h = is(u, true, now, "start"); h.Plays != 100 || h.By != 9 || h.Soon {
-		t.Fatalf("100 plays of 9 artists: %+v", h)
+	if h = is(u, true, now, "start"); h.Plays != 30 || h.By != 4 || h.Soon {
+		t.Fatalf("30 plays of 4 artists: %+v", h)
 	}
-	play(u, by(9), now)
+	play(u, by(4), now)
 	if h = is(u, true, now, "start"); !h.Soon || !h.Growing {
 		t.Fatalf("%+v", h)
 	}
@@ -101,7 +102,7 @@ func TestHomeStages(t *testing.T) {
 func TestSmallLibraryIsNotPromisedMixes(t *testing.T) {
 	l := newLib(t)
 	u := l.user("U", "member")
-	all := l.fill(9, 4)
+	all := l.fill(9, 2) // 18 songs, and a mix has 20
 	now := time.Now()
 	no(t, l.Played(u.ID, all[0].ID, now.UnixMilli(), all[0].Ms, "Web"))
 	if h, err := l.Home(u, true, now); err != nil || h.Stage != "start" || h.Growing {
@@ -229,5 +230,61 @@ func TestChosenArtistsAndChance(t *testing.T) {
 	g, _ := l.Home(other, true, now)
 	if !slices.Equal(h.Closed, []string{"bring"}) || len(g.Closed) != 0 {
 		t.Fatal(h.Closed, g.Closed)
+	}
+}
+
+func TestMixesComeOneByOne(t *testing.T) {
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	for _, c := range []struct{ artists, each, plays, by, want int }{
+		{12, 8, 29, 12, 0},
+		{12, 8, 30, 4, 0},
+		{12, 8, 30, 5, 1},
+		{12, 8, 30, 12, 1},
+		{12, 8, 59, 12, 1},
+		{12, 8, 60, 7, 1},
+		{12, 8, 60, 8, 2},
+		{12, 8, 99, 12, 2},
+		{12, 8, 100, 12, 3},
+		{5, 4, 30, 5, 1},  // every song there is
+		{8, 3, 100, 8, 1}, // too few songs for two, so all in one
+	} {
+		t.Run(fmt.Sprint(c), func(t *testing.T) {
+			l := newLib(t)
+			u := l.user("U", "member")
+			of := map[string]Song{}
+			for _, x := range l.fill(c.artists, c.each) {
+				of[x.Artist] = x
+			}
+			for i := range c.plays {
+				x := of[fmt.Sprintf("Artist %d", i%c.by)]
+				no(t, l.Played(u.ID, x.ID, now.AddDate(0, 0, -1).Add(-time.Duration(i)*time.Minute).UnixMilli(), x.Ms, "Web"))
+			}
+			l.auto.clear()
+			autos, err := l.Autos(u.ID, now)
+			no(t, err)
+			n, seen := 0, map[int64]bool{}
+			for _, a := range autos {
+				if !strings.HasPrefix(a.Key, "mix") {
+					continue
+				}
+				n++
+				if a.Key != fmt.Sprintf("mix%d", n) || a.Count < 20 {
+					t.Fatal(a.Key, a.Count)
+				}
+				for _, x := range a.Songs {
+					if seen[x.ID] {
+						t.Fatal("a song is in two mixes")
+					}
+					seen[x.ID] = true
+				}
+			}
+			if n != c.want {
+				t.Fatalf("%d mixes, not %d", n, c.want)
+			}
+			h, err := l.Home(u, true, now)
+			if err != nil || (h.Stage == "regular") != (n > 0) || n > 0 && h.Growing {
+				t.Fatalf("%+v %v", h, err)
+			}
+		})
 	}
 }

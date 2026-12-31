@@ -23,8 +23,12 @@ class PlayCounter {
 
   final _watch = Stopwatch();
   final waiting = ValueNotifier<int>(0);
+
+  /// Goes up after the server has taken in plays.
+  final counted = ValueNotifier<int>(0);
   final _pending = <Map<String, dynamic>>[];
   Track? _track;
+  Map<String, String>? _from;
   int _started = 0;
   bool _sending = false;
 
@@ -58,11 +62,12 @@ class PlayCounter {
     onHeard?.call(t, DateTime.fromMillisecondsSinceEpoch(_started * 1000));
   }
 
-  /// Ends the current play and begins timing [track].
-  void begin(Track? track) {
+  /// Ends the current play and begins timing [track]. [from] says what it was started from.
+  void begin(Track? track, [Map<String, String>? from]) {
     finish(_watch.elapsed.inSeconds);
     _watch.reset();
     _track = track;
+    _from = from;
     _started = _now().millisecondsSinceEpoch ~/ 1000;
     _told = false;
     _arm();
@@ -75,7 +80,7 @@ class PlayCounter {
     _tell();
     // The server knows nothing of files that are only on the phone.
     if (t.onPhone) return;
-    _pending.add({'song': t.id, 'at': _started * 1000, 'ms': seconds * 1000});
+    _pending.add({'song': t.id, 'at': _started * 1000, 'ms': seconds * 1000, 'from': ?_from});
     _changed();
     unawaited(send());
   }
@@ -88,11 +93,13 @@ class PlayCounter {
   Future<void> send() async {
     if (_sending || _api.session == null) return;
     _sending = true;
+    var sent = false;
     try {
       while (_pending.isNotEmpty) {
         final play = _pending.first;
         try {
           await _api.logPlay(play);
+          sent = true;
         } on ServerSaid catch (e) {
           // 400 and 404 will never succeed: the song is gone or the entry is bad.
           if (e.status != 400 && e.status != 404) return;
@@ -104,6 +111,7 @@ class PlayCounter {
       // Tried again when the server is back.
     } finally {
       _sending = false;
+      if (sent) counted.value++;
     }
   }
 

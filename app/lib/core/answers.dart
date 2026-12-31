@@ -53,14 +53,15 @@ Album readAlbum(Map<String, dynamic> j, {int seconds = 0}) => Album(
 Artist readArtist(Map<String, dynamic> j) =>
     Artist(id: text(j['id']), name: text(j['name']), image: whole(j['picture']) > 0 ? 'artists/${text(j['id'])}?v=${whole(j['picture'])}' : coverId(j['cover']), trackCount: whole(j['songs']), favorite: j['liked'] == true);
 
-List<String> _covers(Map<String, dynamic> j) =>
+/// The covers named in an answer.
+List<String> coversOf(Map<String, dynamic> j) =>
     j['covers'] is List ? [for (final c in j['covers'] as List) if (coverId(c).isNotEmpty) text(c)] : const [];
 
 Playlist readList(Map<String, dynamic> j) => Playlist(
       id: text(j['id']),
       name: text(j['name']),
       count: whole(j['songs']),
-      images: _covers(j),
+      images: coversOf(j),
       pinned: j['pinned'] == true,
     );
 
@@ -69,7 +70,8 @@ Playlist readAuto(Map<String, dynamic> j) => Playlist(
       name: text(j['title']),
       note: text(j['sub']),
       count: whole(j['count']),
-      images: _covers(j),
+      images: coversOf(j),
+      color: j['color'] is num ? whole(j['color']) : null,
     );
 
 /// Turns the text of an .lrc file into the lines the lyrics page shows, in the shape in

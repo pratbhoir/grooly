@@ -11,6 +11,7 @@ import '../cast/cast.dart';
 import '../cast/finder.dart';
 import '../cast/relay.dart';
 import '../core/api.dart';
+import '../core/answers.dart';
 import '../core/disk.dart';
 import '../core/journal.dart';
 import '../core/models.dart';
@@ -27,23 +28,44 @@ import 'sound.dart';
 /// song can appear twice and each can be dragged on its own.
 @immutable
 class Entry {
-  const Entry(this.id, this.track);
+  const Entry(this.id, this.track, {this.via = ''});
   final int id;
   final Track track;
+
+  /// Set for a song that was put in the queue on its own: its own ID.
+  final String via;
 }
 
 /// Where the queue came from.
 @immutable
 class PlaySource {
-  const PlaySource(this.code, this.kind, this.name);
+  const PlaySource(this.code, this.kind, this.name, {this.first = ''});
 
   /// Says which album, playlist or folder it was, such as `album:<id>`.
   final String code;
   final String kind, name;
+
+  /// The song that was started, which stands for lists that have no name of their own.
+  final String first;
   static const none = PlaySource('', '', '');
 
-  Map<String, dynamic> toJson() => {'code': code, 'kind': kind, 'name': name};
-  factory PlaySource.of(Object? j) => j is Map ? PlaySource('${j['code']}', '${j['kind']}', '${j['name']}') : none;
+  Map<String, dynamic> toJson() => {'code': code, 'kind': kind, 'name': name, if (first.isNotEmpty) 'first': first};
+  factory PlaySource.of(Object? j) => j is Map ? PlaySource('${j['code']}', '${j['kind']}', '${j['name']}', first: '${j['first'] ?? ''}') : none;
+
+  PlaySource startingWith(Track t) => PlaySource(code, kind, name, first: t.id);
+
+  /// How the server is told what a play was started from. Searches, folders and the like are not
+  /// named: they go by the song that was started. Null when nothing is known.
+  Map<String, String>? get told {
+    final at = code.indexOf(':');
+    final what = at < 0 ? code : code.substring(0, at), id = at < 0 ? '' : code.substring(at + 1);
+    if (what == 'favourites') return const {'kind': 'liked', 'id': ''};
+    if (what == 'playlist' && id.startsWith(autoMark)) return {'kind': 'mix', 'id': id.substring(autoMark.length)};
+    if (const ['album', 'artist', 'playlist'].contains(what) && int.tryParse(id) != null) return {'kind': what, 'id': id};
+    return ofSong(first);
+  }
+
+  static Map<String, String>? ofSong(String id) => int.tryParse(id) == null ? null : {'kind': 'song', 'id': id};
 }
 
 enum Repeat { off, all, one }
@@ -191,7 +213,7 @@ class GroolyPlayer extends BaseAudioHandler with SeekHandler {
         unawaited(pause());
       }
       // Repeating one song does not change the index, but it is a new play.
-      if (d.previousEvent.currentIndex == d.event.currentIndex) _plays.begin(now.value.track);
+      if (d.previousEvent.currentIndex == d.event.currentIndex) _count();
     });
     audio.playerStateStream.listen((s) {
       if (_deck != null) return;
@@ -269,7 +291,8 @@ class GroolyPlayer extends BaseAudioHandler with SeekHandler {
     if (j is! Map) return;
     final tracks = maps(j['tracks']).map(Track.of).toList();
     if (tracks.isEmpty) return;
-    final entries = [for (final t in tracks) Entry(_nextId++, t)];
+    final via = j['via'] is List ? j['via'] as List : const [];
+    final entries = [for (final (i, t) in tracks.indexed) Entry(_nextId++, t, via: i < via.length ? '${via[i]}' : '')];
     final order = [for (final i in j['original'] as List? ?? const []) if (i is int && i >= 0 && i < entries.length) entries[i].id];
     _original = order.length == entries.length ? order : [for (final e in entries) e.id];
     final index = (j['index'] as int? ?? 0).clamp(0, entries.length - 1);
@@ -294,6 +317,7 @@ class GroolyPlayer extends BaseAudioHandler with SeekHandler {
       final places = {for (final (i, e) in n.queue.indexed) e.id: i};
       _disk.write('queue.json', {
         'tracks': [for (final e in n.queue) e.track.toJson()],
+        if (n.queue.any((e) => e.via.isNotEmpty)) 'via': [for (final e in n.queue) e.via],
         'original': [for (final id in _original) if (places[id] != null) places[id]],
         'index': n.index,
         'position': position.inMilliseconds,
@@ -355,11 +379,17 @@ class GroolyPlayer extends BaseAudioHandler with SeekHandler {
     );
   }
 
+  /// Begins timing the current song.
+  void _count() {
+    final e = now.value.entry;
+    _plays.begin(e?.track, e == null ? null : e.via.isEmpty ? now.value.source.told : PlaySource.ofSong(e.via));
+  }
+
   void _arrive(int i) {
     final n = now.value;
     if (i == n.index || i < 0 || i >= n.queue.length) return;
     now.value = n.copyWith(index: i);
-    _plays.begin(now.value.track);
+    _count();
     _announce();
     _remember(soon: true);
   }
@@ -552,8 +582,8 @@ class GroolyPlayer extends BaseAudioHandler with SeekHandler {
     }
     problem.value = null;
     _failures = 0;
-    now.value = NowPlaying(queue: entries, index: index, source: source, shuffled: shuffle, repeat: now.value.repeat);
-    _plays.begin(now.value.track);
+    now.value = NowPlaying(queue: entries, index: index, source: source.startingWith(entries[index].track), shuffled: shuffle, repeat: now.value.repeat);
+    _count();
     _announce();
     _journal.add('Play ${plural(entries.length, 'song')} from ${source.name.isEmpty ? 'a list' : source.name}');
     // Loading waits for play(), so a paused older song is never heard in between.
@@ -572,7 +602,7 @@ class GroolyPlayer extends BaseAudioHandler with SeekHandler {
   Future<void> _insert(Track t, int at) async {
     if (now.value.queue.isEmpty) return playAll([t], PlaySource('', '', t.title));
     await _edit(() async {
-      final e = Entry(_nextId++, t);
+      final e = Entry(_nextId++, t, via: t.id);
       final spot = min(at, now.value.queue.length);
       final before = spot > 0 ? _original.indexOf(now.value.queue[spot - 1].id) + 1 : 0;
       _original = [..._original]..insert(before, e.id);
@@ -671,7 +701,7 @@ class GroolyPlayer extends BaseAudioHandler with SeekHandler {
   void setFavorite(String id, bool on) {
     now.value = now.value.copyWith(queue: [
       for (final e in now.value.queue)
-        e.track.id == id ? Entry(e.id, Track.of({...e.track.toJson(), 'liked': on})) : e,
+        e.track.id == id ? Entry(e.id, Track.of({...e.track.toJson(), 'liked': on}), via: e.via) : e,
     ]);
     _remember(soon: true);
   }
@@ -681,12 +711,12 @@ class GroolyPlayer extends BaseAudioHandler with SeekHandler {
     if (!now.value.queue.any((e) => names.containsKey(e.track.id))) return;
     await _edit(() async {
       final n = now.value;
-      final next = [for (final e in n.queue) if (names[e.track.id] case final t?) Entry(e.id, e.track.named(t)) else e];
+      final next = [for (final e in n.queue) if (names[e.track.id] case final t?) Entry(e.id, e.track.named(t), via: e.via) else e];
       // An album that is played may have a new name, or be another album now.
       final of = {for (final (i, e) in n.queue.indexed) if ('album:${e.track.albumId}' == n.source.code) next[i].track.albumId: next[i].track.album};
       now.value = n.copyWith(
         queue: next,
-        source: of.length == 1 ? PlaySource('album:${of.keys.first}', n.source.kind, of.values.first) : null,
+        source: of.length == 1 ? PlaySource('album:${of.keys.first}', n.source.kind, of.values.first, first: n.source.first) : null,
       );
     });
     _announce();
@@ -863,12 +893,12 @@ class GroolyPlayer extends BaseAudioHandler with SeekHandler {
     if (!identical(d, _deck)) return;
     final n = now.value, sleep = atEndOfSong.value;
     if (n.repeat == Repeat.one) {
-      _plays.begin(n.track);
+      _count();
     } else if (n.index + 1 < n.queue.length) {
       _arrive(n.index + 1);
     } else if (n.repeat == Repeat.all) {
       _arrive(0);
-      if (n.queue.length == 1) _plays.begin(n.track);
+      if (n.queue.length == 1) _count();
     } else {
       unawaited(_ended());
       return;
@@ -940,7 +970,7 @@ class GroolyPlayer extends BaseAudioHandler with SeekHandler {
   @override
   Future<void> play() async {
     if (now.value.queue.isEmpty) return;
-    if (_plays.idle) _plays.begin(now.value.track);
+    if (_plays.idle) _count();
     final d = _deck;
     if (d != null) return d.loaded ? d.play() : _send(d.position);
     if (audio.processingState == ProcessingState.idle) {

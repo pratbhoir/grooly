@@ -356,6 +356,7 @@ void main() {
         ..finish(42);
       await Future<void>.delayed(const Duration(milliseconds: 150));
       expect(p.waiting.value, 1);
+      expect(p.counted.value, 0);
       playStatus = 200;
       // A new counter reads what the old one saved, as after a restart.
       final again = PlayCounter(Disk(dir), api);
@@ -365,6 +366,14 @@ void main() {
         {'song': 't', 'at': 1000000, 'ms': 42000},
       ]);
       expect(again.waiting.value, 0);
+      expect(again.counted.value, 1);
+      // What it was started from goes along.
+      again
+        ..begin(song('t'), const {'kind': 'mix', 'id': 'mix1'})
+        ..finish(30);
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      expect(plays.last['from'], {'kind': 'mix', 'id': 'mix1'});
+      expect(again.counted.value, 2);
     });
   });
 }
