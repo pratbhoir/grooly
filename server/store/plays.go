@@ -10,7 +10,8 @@ import (
 // Counts says whether a play was long enough: half the song or 4 minutes.
 func Counts(heard, length int64) bool { return heard > 0 && heard >= min(max(length, 2)/2, 240_000) }
 
-func (s *Store) Played(uid, song, at, heard int64, device string) error {
+// Played keeps one play, and what it was started from when that is known.
+func (s *Store) Played(uid, song, at, heard int64, device string, from ...Source) error {
 	x, err := s.Song(uid, song)
 	if err != nil {
 		return err
@@ -21,13 +22,20 @@ func (s *Store) Played(uid, song, at, heard int64, device string) error {
 	heard = max(heard, 0)
 	counted := Counts(heard, x.Ms)
 	return s.tx(func(tx *sql.Tx) error {
-		if _, err := tx.Exec("insert into play(user_id,song_id,at,ms,counted,device) values(?,?,?,?,?,?)", uid, song, at, heard, counted, device); err != nil {
+		made, err := tx.Exec("insert into play(user_id,song_id,at,ms,counted,device) values(?,?,?,?,?,?)", uid, song, at, heard, counted, device)
+		if err != nil || !counted {
 			return err
 		}
-		if !counted {
-			return nil
+		if len(from) > 0 && from[0].known() {
+			id, err := made.LastInsertId()
+			if err != nil {
+				return err
+			}
+			if _, err = tx.Exec("insert into play_from(play_id,kind,ref) values(?,?,?)", id, from[0].Kind, from[0].ID); err != nil {
+				return err
+			}
 		}
-		_, err := tx.Exec("insert into user_song(user_id,song_id,plays,last) values(?,?,1,?) on conflict do update set plays=plays+1,last=max(last,excluded.last)", uid, song, at)
+		_, err = tx.Exec("insert into user_song(user_id,song_id,plays,last) values(?,?,1,?) on conflict do update set plays=plays+1,last=max(last,excluded.last)", uid, song, at)
 		return err
 	})
 }

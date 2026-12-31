@@ -1,7 +1,7 @@
-export type Song = { id: string; title: string; artist: string; artistId: string; album: string; albumId: string; disc: number; no: number; ms: number; year: number; genre: string; lang: string; plays: number; last: number; added: number; liked: boolean; playable: boolean; why?: string; path: string; kbps: number; gain?: number; albumGain?: number; peak?: number; head?: number; tail?: number }
+export type Song = { via?: { kind: string; id: string }; id: string; title: string; artist: string; artistId: string; album: string; albumId: string; disc: number; no: number; ms: number; year: number; genre: string; lang: string; plays: number; last: number; added: number; liked: boolean; playable: boolean; why?: string; path: string; kbps: number; gain?: number; albumGain?: number; peak?: number; head?: number; tail?: number }
 export type Album = { id: string; name: string; artist: string; artistId: string; year: number; songs: number; liked: boolean }
 export type Artist = { id: string; name: string; songs: number; cover: string; picture: number; liked: boolean } // picture: when it was added, 0 for none
-export type Auto = { key: string; title: string; sub: string; covers: string[]; count: number; songs?: Song[] }
+export type Auto = { key: string; title: string; sub: string; covers: string[]; color: number; count: number; songs?: Song[] }
 export type Playlist = { id: string; name: string; updated: number; songs: number; covers: string[]; pinned: boolean }
 export type Group = { name: string; songs: number }
 export type Item = { id: string; song: Song | null; title: string; artist: string }

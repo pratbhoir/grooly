@@ -15,7 +15,7 @@
 <Load path="/autos/{encodeURIComponent(key)}?tz={tz()}">{#snippet show(a: Auto)}
   {@const l = a.songs ?? []}{@const from = { title: a.title, href: '/mix/' + encodeURIComponent(key), kind: 'playlist' }}
   <Glow id={a.covers[0]} />
-  <header class="hero"><div class="pic"><Art keyName={key} covers={a.covers} r={12} /></div><div style="display:flex;flex-direction:column;gap:14px;min-width:0"><p>Made for {me.user?.name}</p><h1 class="big">{a.title}</h1><p style="color:#ddd">{many(l.length, 'song')}, {long(l.reduce((n, s) => n + s.ms, 0))}{about(a, l.length)}</p>
+  <header class="hero"><div class="pic"><Art keyName={key} covers={a.covers} color={a.color} r={12} /></div><div style="display:flex;flex-direction:column;gap:14px;min-width:0"><p>Made for {me.user?.name}</p><h1 class="big">{a.title}</h1><p style="color:#ddd">{many(l.length, 'song')}, {long(l.reduce((n, s) => n + s.ms, 0))}{about(a, l.length)}</p>
     <div class="row" style="gap:10px"><button type="button" class="p solid" onclick={() => player.start(l, 0, from, false)}><Icon name="play" size={22} />Play</button><button type="button" class="p" onclick={() => player.shuffled(l, from)}><Icon name="shuffle" size={22} />Shuffle</button>{#if !me.guest}<button type="button" class="p" onclick={() => keep(a)}><Icon name="save" size={22} />Keep as a playlist</button>{/if}</div></div></header>
   <Songs songs={l} {from} album why={l.some((s) => s.why)} />
 {/snippet}</Load>

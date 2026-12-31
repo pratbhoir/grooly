@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf16"
 )
 
 // Auto is a playlist that makes itself. The numbers in this file are starting values.
@@ -18,6 +19,7 @@ type Auto struct {
 	Title  string `json:"title"`
 	Sub    string `json:"sub"`
 	Covers IDs    `json:"covers"`
+	Color  int    `json:"color"` // one of autoColors, so that neighbours never share one
 	Count  int    `json:"count"`
 	Songs  []Song `json:"songs,omitempty"`
 }
@@ -69,6 +71,22 @@ func (s *Store) Auto(uid int64, key string, now time.Time) (Auto, error) {
 	return Auto{}, cmp.Or(err, say(404, "This playlist is not ready today."))
 }
 
+const autoColors = 8
+
+// autoColor is the colour that the key asks for, or the next one that none of the seven lists before it has:
+// a row shows up to seven. The players work the first one out in the same way.
+func autoColor(key string, before []Auto) int {
+	n := uint32(7)
+	for _, c := range utf16.Encode([]rune(key)) {
+		n = n*31 + uint32(c)
+	}
+	c := int(n % autoColors)
+	for slices.ContainsFunc(before[max(0, len(before)-(autoColors-1)):], func(a Auto) bool { return a.Color == c }) {
+		c = (c + 1) % autoColors
+	}
+	return c
+}
+
 type sat struct{ at, song, artist int64 }
 
 func (s *Store) makeAutos(uid int64, now time.Time, day string) (out []Auto, err error) {
@@ -78,11 +96,16 @@ func (s *Store) makeAutos(uid int64, now time.Time, day string) (out []Auto, err
 			return
 		}
 		a := Auto{Key: key, Title: title, Sub: sub, Count: len(l), Songs: l, Covers: IDs{}}
-		for _, x := range l {
-			if len(a.Covers) < 4 && !slices.Contains(a.Covers, x.AlbumID) {
-				a.Covers = append(a.Covers, x.AlbumID)
+		// Four artists if there are as many: two albums of one artist often have the same picture.
+		of := map[int64]bool{}
+		for _, any := range []bool{false, true} {
+			for _, x := range l {
+				if len(a.Covers) < 4 && !slices.Contains(a.Covers, x.AlbumID) && (any || !of[x.ArtistID]) {
+					a.Covers, of[x.ArtistID] = append(a.Covers, x.AlbumID), true
+				}
 			}
 		}
+		a.Color = autoColor(key, out)
 		out = append(out, a)
 	}
 	out = []Auto{}
@@ -90,7 +113,7 @@ func (s *Store) makeAutos(uid int64, now time.Time, day string) (out []Auto, err
 	// Songs people play, with the first moment of the day as the edge, so mixes hold still.
 	morning := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).UnixMilli()
 	plays, err := list(s.r, func(r *sql.Rows, p *sat) error { return r.Scan(&p.at, &p.song, &p.artist) },
-		"select p.at,p.song_id,s.artist_id from play p join song s on s.id=p.song_id where p.user_id=? and p.counted=1 and p.at>=? and p.at<? order by p.at", uid, ms-90*dayMs, morning)
+		"select p.at,p.song_id,s.artist_id from play p join song s on s.id=p.song_id where p.user_id=? and p.counted=1 and p.at>=? and p.at<? and "+can(uid)+" order by p.at", uid, ms-mixDays*dayMs, morning)
 	if err != nil {
 		return nil, err
 	}
@@ -98,7 +121,7 @@ func (s *Store) makeAutos(uid int64, now time.Time, day string) (out []Auto, err
 	for _, p := range plays {
 		by[p.artist] = true
 	}
-	if len(plays) >= 100 && len(by) >= 10 {
+	if len(plays) >= mixPlays && len(by) >= mixArtists {
 		mixes, err := s.mixes(uid, plays, morning, day)
 		if err != nil {
 			return nil, err
@@ -161,12 +184,37 @@ func (s *Store) makeAutos(uid int64, now time.Time, day string) (out []Auto, err
 	}
 	add("best", fmt.Sprintf("Best of %d", now.Year()), "Your Top 100 of the year", 100, l)
 
+	// Songs of the artists somebody chose. With few artists, each may have more songs in it.
+	chosen, err := s.artists(uid, "ar.id in (select artist_id from user_artist where user_id=?) group by ar.id order by (select liked from user_artist where user_id=? and artist_id=ar.id) desc,ar.id limit 200", uid, uid)
+	if err != nil {
+		return nil, err
+	}
+	if len(chosen) > 0 {
+		if l, err = s.songs(uid, can(uid)+" and s.id in (select song_id from song_artist where artist_id in (select artist_id from user_artist where user_id=?)) order by coalesce(us.plays,0) desc,(s.id*?)%1000003 limit 2000", uid, seed(uid, day, "liked")%99991+1); err != nil {
+			return nil, err
+		}
+		names := chosen[0].Name
+		if len(chosen) > 1 {
+			names += ", " + chosen[1].Name
+		}
+		if len(chosen) > 2 {
+			names += " and more"
+		}
+		r := rand.New(rand.NewPCG(uint64(uid), uint64(seed(uid, day, "liked"))))
+		add("liked", "Artists you like", names, 5, spread(shuffleTop(l, r), 50, max(5, (50+len(chosen)-1)/len(chosen))))
+	}
+
 	// Groups of 25 songs or more: the ones played most come first in the list of groups.
+	type group struct {
+		key, title, sub string
+		songs           []Song
+	}
+	var groups [3][]group
 	var all int
 	if err := s.r.QueryRow("select count(*) from song s" + from(uid) + "where " + can(uid)).Scan(&all); err != nil {
 		return nil, err
 	}
-	for _, g := range []struct{ key, col, where string }{
+	for kind, g := range []struct{ key, col, where string }{
 		{"lang", "s.lang", "s.lang<>''"}, {"genre", "s.genre", "s.genre<>''"}, {"decade", "al.year/10*10", "al.year>=1920"}} {
 		names, err := list(s.r, func(r *sql.Rows, x *Group) error { var n int; return r.Scan(&x.Name, &x.Songs, &n) },
 			"select "+g.col+",count(*) n,sum(coalesce(us.plays,0)) p from song s"+from(uid)+"where "+g.where+" and "+can(uid)+" group by 1 having n>=25 order by p desc,n desc limit 8", nil...)
@@ -186,7 +234,15 @@ func (s *Store) makeAutos(uid int64, now time.Time, day string) (out []Auto, err
 				title += "s"
 			}
 			r := rand.New(rand.NewPCG(uint64(uid), uint64(seed(uid, day, title))))
-			add(g.key+":"+n.Name, title, fmt.Sprintf("%d songs in your library", n.Songs), 25, spread(shuffleTop(l, r), 50, 5))
+			groups[kind] = append(groups[kind], group{g.key + ":" + n.Name, title, fmt.Sprintf("%d songs in your library", n.Songs), spread(shuffleTop(l, r), 50, 5)})
+		}
+	}
+	// A language, a genre and a decade in turn, so that a short row has something of each.
+	for i := range 8 {
+		for _, l := range groups {
+			if i < len(l) {
+				add(l[i].key, l[i].title, l[i].sub, 25, l[i].songs)
+			}
 		}
 	}
 	return out, nil

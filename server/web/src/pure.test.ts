@@ -1,6 +1,8 @@
 // Run with: npm test
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { rowOf, rowTitle, stageNow, tipsOf, unseen, type HomeInfo, type Recent } from './home.ts'
+import { sourceOf } from './source.ts'
 import { apartBy, chosen, inside, names, type Passable } from './choose.ts'
 import { apart } from './mix.ts'
 import { fits, movedTo, moves, rows, same, ticked, toSend, toWrite, type Edit, type Hit } from './editing.ts'
@@ -159,4 +161,32 @@ test('deleting a request says what ends and what stays', () => {
 test('old addresses lead to the pages that have moved', () => {
   assert.deepEqual(['/history', '/server?tab=Requests', '/server?tab=Requests&open=5', '/server?tab=Requests&view=settings', '/add?tab=mine', '/add?tab=mine&open=5', '/add', '/add?url=x', '/server?tab=Folders', '/requests?open=5'].map(moved),
     ['/library?tab=History', '/requests', '/requests?open=5', '/server?tab=Downloads', '/requests?whose=mine', '/requests?open=5', '', '', '', ''])
+})
+
+test('a play names what it was started from, but never a search or a folder', () => {
+  const of = (href: string) => { const s = sourceOf({ href }, '7'); return s.kind + ':' + s.id }
+  assert.equal(of('/album/12'), 'album:12')
+  assert.equal(of('/playlist/9'), 'playlist:9')
+  assert.equal(of('/mix/' + encodeURIComponent('genre:R&B / Soul')), 'mix:genre:R&B / Soul')
+  assert.equal(of('/library?tab=Songs&by=liked'), 'liked:')
+  for (const h of ['/search?q=secret', '/library?tab=Folders&path=C%3A%2Fsecret', '/library?tab=Songs', '/', '/mix/%E0%A4%A']) assert.equal(of(h), 'song:7')
+  assert.deepEqual(sourceOf(null, '7'), { kind: 'song', id: '7' })
+})
+
+test('the home page changes with what was played', () => {
+  const a = (key: string) => ({ key, title: key, sub: '', covers: [], color: 0, count: 1 })
+  const l = ['mix1', 'mix2', 'mix3', 'repeat', 'new', 'back', 'lang:Hindi', 'genre:Rock', 'decade:1990'].map(a)
+  assert.deepEqual(rowOf(l, 'regular').map((x) => x.key), ['mix1', 'mix2', 'mix3', 'repeat', 'back', 'lang:Hindi', 'genre:Rock'])
+  assert.equal(rowOf(l.slice(3), 'away')[0].key, 'back')
+  assert.equal(rowTitle(l.slice(6), 'new'), 'Start with a mood or language')
+  assert.equal(rowTitle([a('liked')], 'new'), 'Start here')
+  assert.equal(stageNow('new', true), 'start')
+  assert.equal(stageNow('off', true), 'off')
+  const h = { closed: [], artists: 0 } as unknown as HomeInfo
+  assert.deepEqual(tipsOf(h, 'new', true), ['bring', 'phone'])
+  assert.deepEqual(tipsOf(h, 'start', false), ['pick', 'bring', 'phone'])
+  assert.deepEqual(tipsOf({ ...h, closed: ['bring'], artists: 2 }, 'start', false), ['phone'])
+  for (const s of ['regular', 'away', 'guest', 'empty'] as const) assert.deepEqual(tipsOf(h, s, false), [])
+  const r = [{ kind: 'album', id: '1', covers: ['1'] }, { kind: 'playlist', id: '9', covers: ['2'] }, { kind: 'song', id: '8', covers: ['3'] }] as unknown as Recent[]
+  assert.deepEqual(unseen(['1', '2', '3', '4', '5'].map((id) => ({ id })), r, { albumId: '4' } as never, 7).map((x) => x.id), ['2', '5'])
 })

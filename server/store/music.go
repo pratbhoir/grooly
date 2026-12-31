@@ -172,6 +172,9 @@ func (s *Store) Artists(uid int64, by string, limit, skip int) ([]Artist, error)
 		where = fmt.Sprintf("ar.id in (select artist_id from user_artist where user_id=%d)", uid)
 	case "songs":
 		order = "n desc,ar.name"
+	case "yours": // the ones played most, then the ones with the most songs
+		where = "ar.key not in ('" + various + "','unknownartist')"
+		order = fmt.Sprintf("coalesce((select sum(us.plays) from song_artist x join user_song us on us.song_id=x.song_id and us.user_id=%d where x.artist_id=ar.id),0) desc,n desc,ar.name collate nocase,ar.id", uid)
 	case "plays", "last":
 		order = fmt.Sprintf("(select %s from song_artist x join user_song us on us.song_id=x.song_id and us.user_id=%d where x.artist_id=ar.id) desc,ar.name collate nocase,ar.id", heard[by], uid)
 	}
@@ -225,7 +228,7 @@ func (s *Store) FindAlbums(uid int64, q string, limit int) ([]Album, error) {
 }
 
 func (s *Store) FindArtists(uid int64, q string, limit int) ([]Artist, error) {
-	return s.artists(uid, `ar.name like ? escape '\' group by ar.id order by ar.name like ? escape '\' desc,n desc limit ?`, "%"+like(q)+"%", like(q)+"%", limit)
+	return s.artists(uid, `ar.key<>'unknownartist' and ar.name like ? escape '\' group by ar.id order by ar.name like ? escape '\' desc,n desc limit ?`, "%"+like(q)+"%", like(q)+"%", limit)
 }
 
 func like(q string) string {

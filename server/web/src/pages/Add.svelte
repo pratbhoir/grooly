@@ -12,7 +12,7 @@
   type T = 'Link' | 'File' | 'List' | 'Own'
   const query = $derived(new URLSearchParams(router.path.split('?')[1] ?? '')), own = $derived(query.get('tab') === 'files')
   let tab = $state<T>('Link'), note = $state(''), following = $state(false)
-  $effect(() => { if (own && me.owner) tab = 'Own' })
+  $effect(() => { if (own && me.owner) tab = 'Own'; else if (query.get('tab') === 'list') tab = 'List' })
   let link = $state(''), text = $state(''), look = $state<Look | null>(null), busy = $state(false), error = $state(''), playlist = $state(true), all = $state(false)
   let before = $state<Look | null>(null) // the artist whose album is open
   // Shared from another app: /add?url=… or /add?text=…

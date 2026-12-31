@@ -16,7 +16,7 @@
   {#if album}<span class="alb"><a class="cut small" href="/album/{song.albumId}">{song.album}</a></span>{/if}
   {#if note}<span class="num hide note cut">{note}</span>{/if}
   {#if plays}<span class="num hide" style="width:86px">{song.plays ? many(song.plays, 'play') : ''}</span>{/if}
-  {#if !simple && !me.guest}<button type="button" class="i hide" class:faint={!likes.is(song)} aria-label="{likes.is(song) ? 'Remove from favourites' : 'Add to favourites'}: {song.title}" aria-pressed={likes.is(song)} onclick={() => likes.toggle(song)}><Icon name={likes.is(song) ? 'heartf' : 'heart'} size={20} /></button>{/if}
+  {#if !simple && !me.guest}<button type="button" class="i hide heart" class:faint={!likes.is(song)} aria-label="{likes.is(song) ? 'Remove from favourites' : 'Add to favourites'}: {song.title}" aria-pressed={likes.is(song)} onclick={() => likes.toggle(song)}><Icon name={likes.is(song) ? 'heartf' : 'heart'} size={20} /></button>{/if}
   <span class="num len">{clock(song.ms)}</span>
   {#if !simple}<button type="button" class="i" aria-label="More for {song.title}" aria-haspopup="menu" onclick={(e) => over.open(e, songMenu(song, more))}><Icon name="more" size={20} /></button>{/if}
 </li>
@@ -39,4 +39,12 @@
   .faint { opacity: 0 }
   .r:hover .faint, .faint:focus-visible { opacity: 1 }
   @media (hover: none) { .faint { opacity: .55 } }
+  /* In a narrow row the name comes first: the heart takes the place of the length, only while the row is pointed at. */
+  li { position: relative; container-type: inline-size }
+  @container (max-width: 560px) {
+    .heart { position: absolute; z-index: 1; right: 64px; top: 50%; margin-top: -22px; opacity: 0 }
+    .r:hover .heart, .heart:focus-visible { opacity: 1 }
+    .r:hover .heart + .len, .heart:focus-visible + .len { opacity: 0 }
+  }
+  @media (hover: none) { @container (max-width: 560px) { .heart { display: none } } }
 </style>

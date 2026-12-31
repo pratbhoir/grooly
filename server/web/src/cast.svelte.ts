@@ -8,9 +8,9 @@ export type Remote = {
   playing: boolean; busy: boolean; ms: number; volume: number; fixed: boolean; key: string
   stopAfter: boolean; sleep: number; note: string; noted: number; repeat: 'off' | 'all' | 'one'
   ended?: { message: string; key: string; ms: number }
-  queue?: { key: string; song: Song }[]
+  queue?: { key: string; song: Song; from?: { kind: string; id: string } }[]
 }
-export type Told = { queue: { key: string; song: string }[]; key: string; repeat: string }
+export type Told = { queue: { key: string; song: string; from: { kind: string; id: string } }[]; key: string; repeat: string }
 
 type Hooks = {
   told(): Told // the queue as it is here

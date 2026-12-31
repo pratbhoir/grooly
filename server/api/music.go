@@ -57,6 +57,9 @@ func (s *Server) music(user, member route) {
 		return out, nil
 	})
 	user("GET /api/v1/songs", func(a *ask) (any, error) {
+		if by := a.q("by"); by == "random" || by == "likedrandom" {
+			return s.db.AnySongs(a.user.ID, by == "likedrandom", a.limit(100, 500))
+		}
 		return s.db.Songs(a.user.ID, a.q("by"), a.q("genre"), a.limit(100, 500), a.skip())
 	})
 	user("GET /api/v1/albums", func(a *ask) (any, error) { return s.db.Albums(a.user.ID, a.q("by"), a.limit(60, 200), a.skip()) })
@@ -64,7 +67,12 @@ func (s *Server) music(user, member route) {
 		al, l, err := s.db.Album(a.user.ID, a.id("id"))
 		return m{"album": al, "songs": l}, err
 	})
-	user("GET /api/v1/artists", func(a *ask) (any, error) { return s.db.Artists(a.user.ID, a.q("by"), a.limit(60, 200), a.skip()) })
+	user("GET /api/v1/artists", func(a *ask) (any, error) {
+		if q := strings.TrimSpace(a.q("q")); q != "" {
+			return s.db.FindArtists(a.user.ID, q, a.limit(60, 200))
+		}
+		return s.db.Artists(a.user.ID, a.q("by"), a.limit(60, 200), a.skip())
+	})
 	user("GET /api/v1/artists/{id}", func(a *ask) (any, error) { return s.db.Artist(a.user.ID, a.id("id"), a.limit(100, 5000)) })
 	user("GET /api/v1/genres", func(a *ask) (any, error) { return s.db.Genres(a.user.ID) })
 	user("GET /api/v1/browse", func(a *ask) (any, error) {
@@ -129,6 +137,7 @@ func (s *Server) music(user, member route) {
 			Song int64 `json:"song,string"`
 			At   int64
 			Ms   int64
+			From store.Source
 		}
 		if err := a.body(&b); err != nil {
 			return nil, err
@@ -139,7 +148,7 @@ func (s *Server) music(user, member route) {
 		if s.db.Setting(keeps(a)) == "1" {
 			return m{}, nil
 		}
-		return m{}, s.db.Played(a.user.ID, b.Song, b.At, b.Ms, a.dev)
+		return m{}, s.db.Played(a.user.ID, b.Song, b.At, b.Ms, a.dev, b.From)
 	})
 	member("GET /api/v1/history", func(a *ask) (any, error) {
 		var before int64
@@ -157,12 +166,36 @@ func (s *Server) music(user, member route) {
 	member("DELETE /api/v1/history", func(a *ask) (any, error) { return m{}, s.db.Forget(a.user.ID, 0) })
 	member("GET /api/v1/stats", func(a *ask) (any, error) { return s.db.Stats(a.user.ID, a.q("period"), a.now()) })
 
+	user("GET /api/v1/home", func(a *ask) (any, error) {
+		h, err := s.db.Home(a.user, s.db.Setting(keeps(a)) != "1", a.now())
+		return struct {
+			store.Home
+			Scanning bool `json:"scanning"`
+			Links    bool `json:"links"` // songs of a pasted link can be listed
+		}{h, s.scan.state().Running, s.db.Setting("linkSongs") == "1"}, err
+	})
+	member("PUT /api/v1/tips/{key}", func(a *ask) (any, error) { return m{}, s.db.Tip(a.user.ID, a.PathValue("key"), true) })
+	member("DELETE /api/v1/tips/{key}", func(a *ask) (any, error) { return m{}, s.db.Tip(a.user.ID, a.PathValue("key"), false) })
+	member("POST /api/v1/artists/likes", func(a *ask) (any, error) {
+		var b struct{ On, Off []string }
+		if err := a.body(&b); err != nil {
+			return nil, err
+		}
+		if len(b.On)+len(b.Off) > 1000 {
+			return nil, bad(400, "These are too many artists at once.")
+		}
+		return m{}, s.db.LikeArtists(a.user.ID, ids(b.On), ids(b.Off), time.Now().UnixMilli())
+	})
+
 	user("GET /api/v1/autos", func(a *ask) (any, error) {
 		l, err := s.db.Autos(a.user.ID, a.now())
-		out := make([]store.Auto, len(l))
-		for i, x := range l {
+		out := []store.Auto{}
+		for _, x := range l {
+			if a.user.Role == "guest" && !strings.Contains(x.Key, ":") { // what they played while they were a member
+				continue
+			}
 			x.Songs = nil
-			out[i] = x
+			out = append(out, x)
 		}
 		return out, err
 	})

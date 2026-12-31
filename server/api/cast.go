@@ -51,8 +51,9 @@ type link struct {
 }
 
 type entry struct {
-	Key  string `json:"key"` // tells apart the same song standing twice in a queue
-	Song int64  `json:"song,string"`
+	Key  string       `json:"key"` // tells apart the same song standing twice in a queue
+	Song int64        `json:"song,string"`
+	From store.Source `json:"from"` // what it was started from, for the history
 }
 
 type farewell struct {
@@ -92,6 +93,7 @@ type session struct {
 
 	// What is heard of the song, for the history.
 	playing  int64 // the song being counted, 0 for none
+	from     store.Source
 	began    int64
 	listened time.Duration
 	since    time.Time
@@ -399,7 +401,7 @@ func (x *session) report() {
 	if song == 0 || ms < 5000 || x.user.Role == "guest" || x.s.db.Setting("nohistory:"+strconv.FormatInt(x.user.ID, 10)) == "1" {
 		return
 	}
-	if err := x.s.db.Played(x.user.ID, song, x.began, ms, x.device); err != nil {
+	if err := x.s.db.Played(x.user.ID, song, x.began, ms, x.device, x.from); err != nil {
 		log.Print("problem: ", err)
 	}
 }
@@ -456,7 +458,7 @@ func (x *session) send(ms int64, play bool) {
 	x.hand(key, song.ID)
 	if x.playing != song.ID {
 		x.report()
-		x.playing, x.began = song.ID, time.Now().UnixMilli()
+		x.playing, x.began, x.from = song.ID, time.Now().UnixMilli(), x.queue[i].From
 	}
 	x.moved = time.Now()
 	at := x.base + "/cast/" + key + "/"
@@ -654,8 +656,9 @@ type castState struct {
 }
 
 type queued struct {
-	Key  string     `json:"key"`
-	Song store.Song `json:"song"`
+	Key  string       `json:"key"`
+	Song store.Song   `json:"song"`
+	From store.Source `json:"from"`
 }
 
 func (c *casting) state(a *ask, whole bool) castState {
@@ -685,7 +688,7 @@ func (c *casting) state(a *ask, whole bool) castState {
 		v.Queue = []queued{}
 		for _, e := range x.queue {
 			if s, err := c.s.db.Song(a.user.ID, e.Song); err == nil {
-				v.Queue = append(v.Queue, queued{e.Key, s})
+				v.Queue = append(v.Queue, queued{e.Key, s, e.From})
 			}
 		}
 	}

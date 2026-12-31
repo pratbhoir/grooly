@@ -1,6 +1,7 @@
 import { base } from './editing'
 import { Caster, type Remote, type Speaker, type Told } from './cast.svelte'
 import { apart, mix } from './mix'
+import { sourceOf, type Source } from './source'
 import { Turns } from './turns'
 import { cover, get, post, put, del, type Album, type Artist, type Playlist, type Song, type User } from './api'
 
@@ -209,6 +210,7 @@ class Player {
   length = $derived(this.song?.ms ?? 0)
   sleep = $state<number | 'song' | null>(null) // minutes left, or: stop when this song ends
   #order: Song[] = [] // before shuffling
+  #source: Source = { kind: '', id: '' } // what was pressed play on; songs queued on their own carry theirs in “via”
   // Two players: one sounds, the other waits with the next song, so there is no gap between them.
   #a = new Audio()
   #b = new Audio()
@@ -281,7 +283,7 @@ class Player {
   #report() {
     const s = this.song, ms = Math.round(this.#heard)
     this.#heard = 0
-    if (s && ms >= 5000 && !me.guest && me.user) post('/plays', { song: s.id, at: this.#began, ms }, { keepalive: true }).catch(() => {})
+    if (s && ms >= 5000 && !me.guest && me.user) post('/plays', { song: s.id, at: this.#began, ms, from: s.via ?? this.#source }, { keepalive: true }).catch(() => {})
   }
 
   // ---------- Playing on a speaker
@@ -293,7 +295,7 @@ class Player {
   #find = (key: string) => this.queue.findIndex((s) => this.#key(s) === key)
   #told(): Told {
     const a = Math.max(0, this.index - 50)
-    return { queue: this.queue.slice(a, a + 1000).map((s) => ({ key: this.#key(s), song: s.id })), key: this.song ? this.#key(this.song) : '', repeat: this.repeat }
+    return { queue: this.queue.slice(a, a + 1000).map((s) => ({ key: this.#key(s), song: s.id, from: s.via ?? this.#source })), key: this.song ? this.#key(this.song) : '', repeat: this.repeat }
   }
   #place(ms: number) {
     this.time = this.#from = ms
@@ -338,7 +340,7 @@ class Player {
   }
   #adopt(v: Remote) {
     this.#hush()
-    const l = v.queue!.map((q) => { const s = { ...q.song }; this.#keys.set(s, q.key); return s })
+    const l = v.queue!.map((q) => { const s: Song = { ...q.song, ...(q.from?.kind ? { via: q.from } : {}) }; this.#keys.set(s, q.key); return s })
     this.queue = this.#order = l
     this.index = Math.max(0, this.#find(v.key))
     this.repeat = v.repeat
@@ -506,6 +508,7 @@ class Player {
     this.shuffle = shuffle
     this.from = from
     const i = Math.max(0, ok.indexOf(first))
+    this.#source = sourceOf(from, ok[i].id)
     this.queue = shuffle ? [ok[i], ...this.#mix(ok.filter((_, j) => j !== i), ok[i].artistId)] : ok
     this.index = shuffle ? 0 : i
     this.#load(true)
@@ -581,7 +584,7 @@ class Player {
 
   // ---------- The queue
   add(songs: Song[], next: boolean) {
-    const ok = songs.filter((s) => s.playable).map((s) => ({ ...s })) // a copy, so the same song can stand in the queue twice
+    const can = songs.filter((s) => s.playable), ok = can.map((s) => ({ ...s, via: { kind: 'song', id: can[0].id } })) // copies, so the same song can stand in the queue twice
     if (!ok.length) return notes.say('None of these songs can be played right now.')
     if (!this.song) return this.start(ok, 0, null, false)
     const at = next ? this.index + 1 : this.queue.length
@@ -620,7 +623,7 @@ class Player {
     if (!me.user) return
     try {
       const a = Math.max(0, this.index - 50)
-      localStorage.setItem('grooly.player.' + me.user.id, JSON.stringify({ queue: this.queue.slice(a, a + 500), index: this.index - a, time: this.time, volume: this.volume, shuffle: this.shuffle, repeat: this.repeat, from: this.from }))
+      localStorage.setItem('grooly.player.' + me.user.id, JSON.stringify({ queue: this.queue.slice(a, a + 500), index: this.index - a, time: this.time, volume: this.volume, shuffle: this.shuffle, repeat: this.repeat, from: this.from, source: this.#source }))
     } catch { /* storage can be full or switched off */ }
   }
   restore() {
@@ -634,6 +637,7 @@ class Player {
       this.shuffle = v.shuffle
       this.repeat = v.repeat
       this.from = v.from
+      this.#source = v.source ?? sourceOf(v.from, v.queue[v.index]?.id ?? '')
       this.setVolume(v.volume ?? 1)
     } catch { /* start empty */ } finally { if (!me.guest) this.cast.adopt() }
   }

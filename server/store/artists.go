@@ -226,6 +226,7 @@ func (s *Store) RenameArtist(id int64, name string) error {
 }
 
 func (s *Store) LikeArtist(uid, id int64, on bool, now int64) (err error) {
+	defer s.auto.clear() // they have a list of their own
 	id = s.realArtist(id)
 	l, err := s.artists(uid, "ar.id=? group by ar.id", id)
 	if err != nil {

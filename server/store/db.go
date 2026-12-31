@@ -181,7 +181,7 @@ func (s *Store) upgrade() error {
 			return fmt.Errorf("updating the library: %w", err)
 		}
 	}
-	for _, q := range []string{downloads, requestExtras, requestGone, savings} {
+	for _, q := range []string{downloads, requestExtras, requestGone, savings, homeExtras} {
 		if _, err := s.w.Exec(q); err != nil {
 			return fmt.Errorf("updating the library: %w", err)
 		}

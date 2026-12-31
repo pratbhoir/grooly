@@ -1,6 +1,6 @@
 <script lang="ts">
   import { day, del, get, post, put } from '../api'
-  import { me, notes, over, player, trying } from '../state.svelte'
+  import { me, notes, over, player, router, trying } from '../state.svelte'
   import Icon from '../parts/Icon.svelte'
   import Load from '../parts/Load.svelte'
   import Pair from '../parts/Pair.svelte'
@@ -8,7 +8,7 @@
   import Switch from '../parts/Switch.svelte'
   import Tabs from '../parts/Tabs.svelte'
   type D = { id: string; name: string; seen: number; this: boolean }
-  let tab = $state<'You' | 'Playback' | 'Devices'>('You'), again = $state(0), keep = $state(true)
+  let tab = $state<'You' | 'Playback' | 'Devices'>(new URLSearchParams(router.path.split('?')[1]).get('tab') === 'Devices' ? 'Devices' : 'You'), again = $state(0), keep = $state(true)
   if (!me.guest) get<{ history: boolean }>('/me').then((v) => (keep = v.history)).catch(() => {})
   const roles = { owner: 'Server owner', member: 'Member', child: 'Child', guest: 'Guest' }
   let old = $state(''), fresh = $state(''), error = $state(''), changing = $state(false)

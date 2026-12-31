@@ -402,8 +402,26 @@ func TestAutomaticPlaylists(t *testing.T) {
 	no(t, err)
 	got := map[string]Auto{}
 	mixArtists := map[int64]string{}
-	for _, a := range autos {
+	for i, a := range autos {
 		got[a.Key] = a
+		for _, b := range autos[max(0, i-6):i] {
+			if a.Color == b.Color {
+				t.Error(a.Key, "and", b.Key, "have the same colour in one row")
+			}
+		}
+		if by := map[int64]bool{}; true {
+			for _, c := range a.Covers {
+				i := slices.IndexFunc(a.Songs, func(x Song) bool { return x.AlbumID == c })
+				by[a.Songs[i].ArtistID] = true
+			}
+			all := map[int64]bool{}
+			for _, x := range a.Songs {
+				all[x.ArtistID] = true
+			}
+			if len(by) != min(4, len(all)) {
+				t.Error(a.Key, "shows an artist twice while there are others", a.Covers)
+			}
+		}
 		seen := map[int64]bool{}
 		per := map[int64]int{}
 		for i, x := range a.Songs {
@@ -508,6 +526,12 @@ func TestForThePhone(t *testing.T) {
 		if err != nil || err2 != nil || len(a) != 3 || a[0].Name != "Third" || len(b) != 3 || b[0].Name != "Cat" {
 			t.Fatal(by, a, b, err, err2)
 		}
+	}
+	// Yours: the one played most, and then the ones with the most songs, not the first names of the alphabet.
+	tone.Write(t, l.p("d.mp3"), 77, "Four", "Ben", "Second")
+	l.scan()
+	if b, err := l.Artists(me, "yours", 10, 0); err != nil || len(b) != 3 || b[0].Name != "Cat" || b[1].Name != "Ben" {
+		t.Fatal(b, err)
 	}
 	x, _ := l.NewPlaylist(me, "Old", nil)
 	l.NewPlaylist(me, "New", nil)

@@ -20,7 +20,7 @@ html{background:#000;color-scheme:dark;scrollbar-color:#555 #000}body{margin:0;b
 .i{border:0;background:transparent;color:#fff;border-radius:50%;padding:0;display:inline-flex;align-items:center;justify-content:center;flex:none;cursor:pointer}
 .p{border:0;height:48px;padding:0 22px 0 18px;border-radius:24px;font:500 15px Roboto,system-ui,sans-serif;display:inline-flex;align-items:center;gap:10px;text-decoration:none;cursor:pointer;white-space:nowrap}
 
-.m{display:inline-flex;align-items:center;gap:4px;height:44px;font-size:14px;font-weight:500;color:#d0d0d0;text-decoration:none}
+.m{flex:none;white-space:nowrap;display:inline-flex;align-items:center;gap:4px;height:44px;font-size:14px;font-weight:500;color:#d0d0d0;text-decoration:none}
 .c{display:flex;flex-direction:column;min-width:0;text-decoration:none}
 .w{position:relative;display:block}
 .o{position:absolute;right:10px;bottom:10px;width:48px;height:48px;border-radius:50%;background:#fff;color:#000;display:flex;align-items:center;justify-content:center;opacity:0;box-shadow:0 6px 20px rgba(0,0,0,.5);transition:opacity .15s}
@@ -71,9 +71,14 @@ html{background:#000;color-scheme:dark;scrollbar-color:#555 #000}body{margin:0;b
 .list{margin-inline:-6px!important}
 .f{padding:0 13px}
 .s{display:flex;overflow-x:auto;gap:14px;margin-inline:-16px;padding-inline:16px;scrollbar-width:none}
-.s>*{flex:0 0 148px}
+.s>*{flex:0 0 min(148px,39vw)}
 .hero{flex-direction:column;align-items:flex-start!important}
 .big{font-size:38px!important;line-height:44px!important}}
+/* Rows of the home page: whole rows only, one or two. */
+@media(min-width:761px) and (max-width:1180px){.g.a7{grid-template-columns:repeat(5,minmax(0,1fr))}.a7>:nth-child(n+11),.a7.one>:nth-child(n+6){display:none}}
+@media(min-width:761px) and (max-width:920px){.g.a7{grid-template-columns:repeat(4,minmax(0,1fr))}.a7>:nth-child(n+9),.a7.one>:nth-child(n+5){display:none}}
+/* What gets the keyboard focus does not hide behind the player. */
+html{scroll-padding-block:16px 130px}@media(max-width:760px){html{scroll-padding-bottom:200px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 h1{font-size:36px;line-height:44px;font-weight:700;letter-spacing:-.4px}
 h2{font-size:24px;line-height:32px;font-weight:700}
