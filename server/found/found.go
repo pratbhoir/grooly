@@ -70,6 +70,11 @@ func Named(song string, artists []string) bool {
 	})
 }
 
+// Same says whether two names stand for the same song.
+func Same(t, artist, other string, artists []string) bool {
+	return title(t, artist) == title(other, strings.Join(artists, ", ")) && Named(artist, artists)
+}
+
 func off(a, b int) int {
 	if a == 0 || b == 0 {
 		return -1

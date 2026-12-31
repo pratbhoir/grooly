@@ -44,13 +44,28 @@ type tubeRig struct {
 	asked []string
 	got   []string
 	fail  map[string]error
+
+	online  []string          // what was asked about lyrics and genres
+	answers map[string]string // by path; without one there is none
 }
 
 func newTube(t *testing.T) *tubeRig {
-	x := &tubeRig{rig: newRig(t), fail: map[string]error{}}
+	x := &tubeRig{rig: newRig(t), fail: map[string]error{}, answers: map[string]string{}}
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		if strings.HasPrefix(q.URL.Path, "/cover") {
 			png.Encode(w, image.NewGray(image.Rect(0, 0, 8, 8)))
+			return
+		}
+		if strings.HasPrefix(q.URL.Path, "/api/") || strings.HasPrefix(q.URL.Path, "/ws/2/") || q.URL.Path == "/search" {
+			x.mu.Lock()
+			defer x.mu.Unlock()
+			v := q.URL.Query()
+			x.online = append(x.online, q.URL.Path+" "+v.Get("track_name")+v.Get("query")+v.Get("term"))
+			if a := x.answers[q.URL.Path]; a != "" {
+				io.WriteString(w, a)
+			} else {
+				http.Error(w, "{}", 404)
+			}
 			return
 		}
 		var b struct{ Query, BrowseID string }
@@ -81,7 +96,8 @@ func newTube(t *testing.T) *tubeRig {
 		}
 	}))
 	t.Cleanup(fake.Close)
-	x.s.urls.music = fake.URL
+	x.s.urls.music, x.s.urls.lyrics, x.s.urls.albums, x.s.urls.apple = fake.URL, fake.URL, fake.URL, fake.URL
+	x.s.turn.gap, x.s.shop.gap = 0, 0
 	x.s.fetching.gap = 0
 	x.s.fetching.sound = func(ctx context.Context, video, format, dir string, at func(int)) (string, error) {
 		x.mu.Lock()

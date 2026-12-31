@@ -25,6 +25,12 @@ var genreNames = map[string]string{"soulandrb": "R&B", "rb": "R&B", "rnb": "R&B"
 
 var noGenre = map[string]bool{"": true, "other": true, "others": true, "unknown": true, "misc": true, "genre": true, "music": true, "none": true, "general": true}
 
+// Genre writes a genre the way Grooly does, or gives "" when it is none.
+func Genre(g string) string {
+	g, _, _ = kind(map[string][]string{"GENRE": {g}})
+	return g
+}
+
 // kind works out genre and language. Many files keep the language in the genre tag.
 func kind(tags map[string][]string) (genre, lang, src string) {
 	if l := langs[strings.ToLower(first(tags, "LANGUAGE"))]; l != "" {

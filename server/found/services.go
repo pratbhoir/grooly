@@ -98,6 +98,9 @@ func MusicBrainz(b []byte, album string) ([]store.Found, error) {
 	return out, nil
 }
 
+// IsID says whether this is a key of MusicBrainz.
+func IsID(s string) bool { return group.MatchString(s) }
+
 var group = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 
 func orLast(d string) string {

@@ -83,6 +83,7 @@ type fetchState struct {
 	Weekly    int       `json:"weekly"` // songs a week that a playlist may bring by itself
 	Archive   bool      `json:"archive"`
 	Tell      bool      `json:"tell"`
+	Extras    bool      `json:"extras"` // lyrics and genre go into the files
 }
 
 type fetcher struct {
@@ -110,12 +111,13 @@ type fetcher struct {
 	knows    map[string]string // versions of the programs that were found
 	broken   string            // the yt-dlp that could not be asked for its version
 	albums   map[string]reached
-	seen     map[string]offer // recordings that searches gave, by video
+	genres   map[string]string // by album, and by key of MusicBrainz
+	seen     map[string]offer  // recordings that searches gave, by video
 }
 
 func newFetcher(s *Server) *fetcher {
 	c := &fetcher{s: s, wake: make(chan struct{}, 1), gap: 4 * time.Second, hub: "https://github.com/yt-dlp/yt-dlp/releases/latest/download/",
-		knows: map[string]string{}, albums: map[string]reached{}, seen: map[string]offer{}}
+		knows: map[string]string{}, albums: map[string]reached{}, genres: map[string]string{}, seen: map[string]offer{}}
 	c.sound = c.ytdlp
 	c.ctx, c.stop = context.WithCancel(context.Background())
 	left, _ := filepath.Glob(filepath.Join(c.dir(), "song-*")) // from when the computer was switched off
@@ -298,6 +300,7 @@ func (c *fetcher) settle(all bool) {
 	}
 	if all {
 		clear(c.albums)
+		clear(c.genres)
 	}
 	c.mu.Unlock()
 	if due && ok && c.ctx.Err() == nil {
@@ -535,6 +538,12 @@ func (c *fetcher) bring(ctx context.Context, o offer, d store.Download, folder s
 		return "", err
 	}
 	defer os.RemoveAll(dir)
+	album, no := c.album(ctx, o)
+	w := o.Want
+	w.Album = cmp.Or(album.name, o.Album)
+	looking, enough := context.WithCancel(ctx)
+	defer enough()
+	genre := c.genreSoon(looking, w, o.disc)
 	c.step("downloading", 0)
 	at, err := c.sound(ctx, o.Video, store.DownloadFormat(c.s.db.Setting("downloadFormat")), dir, func(p int) { c.step("downloading", p) })
 	if err != nil {
@@ -542,7 +551,6 @@ func (c *fetcher) bring(ctx context.Context, o offer, d store.Download, folder s
 	}
 	c.step("adding", 100)
 	tags := map[string][]string{"TITLE": {o.Title}, "ARTIST": {cmp.Or(o.Artist, "Unknown artist")}}
-	album, no := c.album(ctx, o)
 	if name := cmp.Or(album.name, o.Album); name != "" {
 		tags["ALBUM"] = []string{name}
 	}
@@ -554,6 +562,15 @@ func (c *fetcher) bring(ctx context.Context, o offer, d store.Download, folder s
 	}
 	if no > 0 {
 		tags["TRACKNUMBER"] = []string{strconv.Itoa(no)}
+	}
+	if p, err := taglib.ReadProperties(at); err == nil && p.Length > 0 { // tells the words of two versions apart
+		w.Ms = p.Length.Milliseconds()
+	}
+	if words := c.lyrics(ctx, w); words != "" {
+		tags["LYRICS"] = []string{words}
+	}
+	if g := <-genre; g != "" {
+		tags["GENRE"] = []string{g}
 	}
 	if err := taglib.WriteTags(at, tags, taglib.Clear); err != nil {
 		return "", err
@@ -867,6 +884,7 @@ func (c *fetcher) state() (x fetchState, err error) {
 	}
 	x.Paused, x.Moving, x.Hours, x.Weekly = c.paused(), c.moving.now(), c.s.every(), c.s.weekly()
 	x.Archive, x.Tell = c.s.db.Setting("archiveDone") != "0", c.s.db.Setting("tellPeople") != "0"
+	x.Extras = c.extras()
 	if x.On {
 		_, x.Problem = c.ready()
 	}
@@ -902,6 +920,7 @@ func (s *Server) downloading(owner route) {
 			Paused         *bool
 			Hours, Weekly  *int
 			Archive, Tell  *bool
+			Extras         *bool
 		}
 		if err := a.body(&b); err != nil {
 			return nil, err
@@ -923,7 +942,7 @@ func (s *Server) downloading(owner route) {
 			}
 			set["downloadFolder"] = *b.Folder
 		}
-		for k, v := range map[string]*bool{"download": b.On, "downloadPaused": b.Paused, "archiveDone": b.Archive, "tellPeople": b.Tell} {
+		for k, v := range map[string]*bool{"download": b.On, "downloadPaused": b.Paused, "archiveDone": b.Archive, "tellPeople": b.Tell, "downloadExtras": b.Extras} {
 			if v != nil {
 				set[k] = map[bool]string{true: "1", false: "0"}[*v]
 			}

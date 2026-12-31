@@ -69,6 +69,7 @@
     <div class="set wrap"><span class="words"><b>File name</b></span>{@render pills('File name', names, s.names, 'names')}</div>
     <div class="set wrap"><span class="words"><b>Folders inside</b></span>{@render pills('Folders inside', trees, s.tree, 'tree')}</div>
     <div class="set wrap"><span class="words"><b>Kind of file</b><span class="small soft">{formats.find(([k]) => k === s.format)?.[2]}</span></span>{@render pills('Kind of file', formats, s.format, 'format')}</div>
+    <Switch title="Put lyrics and genre in the files" sub="So other players show them too. Grooly sends the song’s name and artist to LRCLIB and MusicBrainz, and not every song has them" on={s.extras} set={(extras) => set({ extras })} />
     {#if goes}<p class="panel like"><span class="small soft">It will look like this</span><span>{example(s, s.root)}</span></p>{/if}</section>
   <section class="block"><div><h3>Playlists that grow</h3><p class="small soft">Grooly can look at a requested playlist again and get the songs that were added. You switch it on for each request.</p></div>
     <div class="set wrap"><span class="words"><b>Look for new songs</b><span class="small soft">{everyHours(s.hours).replace(/^e/, 'E').replace(/^o/, 'O')}. Looking more often could get this server blocked</span></span>{@render pills('Look for new songs', [[1, 'Every hour'], [6, 'Every 6 hours'], [24, 'Once a day']], s.hours, 'hours')}</div>
