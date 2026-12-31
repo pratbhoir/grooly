@@ -19,7 +19,7 @@ import (
 	"grooly/store"
 )
 
-// How new files are named and where they go. In a folder only for requests they are called "Main artist - Title",
+// How new files are named and where they go. In a downloads folder they are called "Main artist - Title",
 // without folders. In the owner's own collection they are filed under artist and album. Both can be changed.
 
 var (

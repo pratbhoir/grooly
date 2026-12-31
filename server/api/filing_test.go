@@ -72,7 +72,7 @@ func TestFolderForRequests(t *testing.T) {
 	}
 	song := d.Songs[0].Song.ID
 
-	// A folder only for requests, with other names. The song that is here already moves, and stays the same song.
+	// A downloads folder, with other names. The song that is here already moves, and stays the same song.
 	apart := filepath.Join(filepath.Dir(x.music), "requests")
 	if err := os.MkdirAll(apart, 0o755); err != nil {
 		t.Fatal(err)

@@ -73,7 +73,7 @@ type fetchState struct {
 
 	Names     string    `json:"names"`
 	Tree      string    `json:"tree"`
-	Apart     string    `json:"apart"`     // the folder only for requests, if there is one
+	Apart     string    `json:"apart"`     // the downloads folder, if there is one
 	Offered   string    `json:"offered"`   // a folder on this computer that could become it
 	Elsewhere int       `json:"elsewhere"` // downloaded songs in other folders than the chosen one
 	Moving    moveState `json:"moving"`
@@ -281,7 +281,7 @@ func (c *fetcher) step(what string, percent int) {
 	c.mu.Unlock()
 }
 
-// settle has the library read songs that were added. A folder only for requests is small, so there every song can be
+// settle has the library read songs that were added. A downloads folder is small, so there every song can be
 // played at once. In a large collection it waits for a few.
 func (c *fetcher) settle(all bool) {
 	f, ok := c.folder()
@@ -853,8 +853,10 @@ func (c *fetcher) state() (x fetchState, err error) {
 				x.Apart = strconv.FormatInt(f.ID, 10)
 			}
 		}
-		if st, err := os.Stat(usualFolder); x.Apart == "" && err == nil && st.IsDir() {
-			x.Offered = usualFolder
+		for _, p := range usualFolders {
+			if st, err := os.Stat(p); x.Apart == "" && x.Offered == "" && err == nil && st.IsDir() {
+				x.Offered = p
+			}
 		}
 	}
 	x.Paused, x.Moving, x.Hours, x.Weekly = c.paused(), c.moving.now(), c.s.every(), c.s.weekly()
@@ -878,7 +880,8 @@ func (c *fetcher) state() (x fetchState, err error) {
 	return
 }
 
-const usualFolder = "/requests" // where the documentation says to put a folder only for requests
+// Where the documentation says to put a downloads folder, and where it said so at first.
+var usualFolders = []string{"/downloads", "/requests"}
 
 func (s *Server) downloading(owner route) {
 	c := s.fetching
@@ -888,7 +891,7 @@ func (s *Server) downloading(owner route) {
 			On             *bool
 			Format, Folder *string
 			Names, Tree    *string
-			Apart          *string // the path of a folder only for requests
+			Apart          *string // the path of a downloads folder
 			Paused         *bool
 			Hours, Weekly  *int
 			Archive, Tell  *bool

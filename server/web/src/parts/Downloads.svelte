@@ -23,7 +23,7 @@
     try { d = await put<Fetching>('/downloads', { apart: p }); choosing = false; disk = null; notes.say('New songs go to ' + p); changed() } catch (e) { perr = (e as Error).message }
   }
   const browse = (p: string) => get<Disk>('/disk?path=' + encodeURIComponent(p)).then((x) => { disk = x; path = x.path; perr = '' }).catch((e) => (perr = e.message))
-  function requests() { if (apart) set({ folder: apart.id }); else { choosing = true; path = d?.offered ?? '' } }
+  function downloads() { if (apart) set({ folder: apart.id }); else { choosing = true; path = d?.offered ?? '' } }
   async function move() { const s = await trying(() => post<Fetching>('/downloads/move')); if (s) d = s }
   async function update() {
     updating = true
@@ -43,10 +43,10 @@
   {#if s.on && s.problem && !s.until}<p class="panel row" role="status" style="flex-wrap:nowrap;margin:14px 0;line-height:24px"><Icon name="alert" size={26} /><span>{s.problem}</span></p>{/if}
   <section class="block"><div><h3>Where new songs go</h3><p class="small soft">Downloads, and files you add for a request</p></div>
     <div class="ways" role="group" aria-label="Where new songs go">
-      <button type="button" class="way" aria-pressed={separate} onclick={requests}><Icon name="into" size={26} /><span><b>A folder only for requests</b><span class="small soft">{apart ? apart.path : 'Kept apart from your own collection, which can stay read-only'}</span></span></button>
+      <button type="button" class="way" aria-pressed={separate} onclick={downloads}><Icon name="into" size={26} /><span><b>A downloads folder</b><span class="small soft">{apart ? apart.path : 'Kept apart from your own collection, which can stay read-only'}</span></span></button>
       <button type="button" class="way" aria-pressed={!separate && !!goes} disabled={!others.length} onclick={() => { choosing = false; if (separate) set({ folder: others[0].id }) }}><Icon name="folder" size={26} /><span><b>My own collection</b><span class="small soft">{!separate && goes ? goes.path : others[0]?.path ?? 'No other music folder'}</span></span></button></div>
     {#if choosing}<form class="panel make" onsubmit={(e) => { e.preventDefault(); make(path) }}><p class="small" style="color:#ddd">Choose an empty folder beside your collection, not inside it. With Docker or CasaOS, first add the folder to the app’s volumes, for example as /requests, and let Grooly write to it.</p>
-        <label for="apart">Folder</label><div class="row" style="flex-wrap:nowrap;gap:10px"><input id="apart" class="in" required placeholder="/requests" autocomplete="off" bind:value={path}><button type="button" class="f" onclick={() => browse(path)}>Browse</button></div>
+        <label for="apart">Folder</label><div class="row" style="flex-wrap:nowrap;gap:10px"><input id="apart" class="in" required placeholder="/downloads" autocomplete="off" bind:value={path}><button type="button" class="f" onclick={() => browse(path)}>Browse</button></div>
         {#if disk}<div class="disk"><button type="button" class="r pick" disabled={!disk.path} onclick={() => browse(disk!.up)}><Icon name="back" />Up</button>{#each disk.folders as x (x.path)}<button type="button" class="r pick" onclick={() => browse(x.path)}><Icon name="folder" /><span class="cut">{x.name}</span></button>{/each}</div>{/if}
         {#if perr}<p class="err" role="alert">{perr}</p>{/if}<div class="row" style="gap:10px"><button class="p solid" disabled={!path.trim()}>Use this folder</button><button type="button" class="p" onclick={() => { choosing = false; disk = null }}>Cancel</button></div></form>{/if}
     {#if !separate && others.length > 1}<div class="row small"><label for="dlf">Put them in</label><select id="dlf" class="in" style="height:44px;width:auto;max-width:100%" value={s.folder} onchange={(e) => set({ folder: e.currentTarget.value })}>{#each others as f (f.id)}<option value={f.id}>{f.path}</option>{/each}</select></div>{/if}
@@ -63,7 +63,7 @@
     <div class="set wrap"><span class="words"><b>Look for new songs</b><span class="small soft">{everyHours(s.hours).replace(/^e/, 'E').replace(/^o/, 'O')}. Looking more often could get this server blocked</span></span>{@render pills('Look for new songs', [[1, 'Every hour'], [6, 'Every 6 hours'], [24, 'Once a day']], s.hours, 'hours')}</div>
     <div class="set wrap"><span class="words"><b>Most songs a week</b><span class="small soft">For each automatic playlist. More than that waits for you</span></span>{@render pills('Most songs a week', [[20, '20'], [50, '50'], [100, '100'], [500, '500']], s.weekly, 'weekly')}</div></section>
   <section class="block"><h3>People and requests</h3><div>
-    <div class="set wrap"><span class="words"><b>Who can play these songs</b><span class="small soft">Everyone. {separate ? 'To hide this folder from somebody, untick it for them on the People page' : 'With a folder only for requests you can choose people'}</span></span><a class="f open" href="/server?tab=People">People</a></div>
+    <div class="set wrap"><span class="words"><b>Who can play these songs</b><span class="small soft">Everyone. {separate ? 'To hide this folder from somebody, untick it for them on the People page' : 'With a downloads folder you can choose people'}</span></span><a class="f open" href="/server?tab=People">People</a></div>
     <Switch title="Tell people when something changes" sub="A short message when their request is approved, rejected or ready" on={s.tell} set={(tell) => set({ tell })} />
     <Switch title="Archive finished requests" sub="After 7 days. Songs and playlists stay" on={s.archive} set={(archive) => set({ archive })} /></div></section>
   <section class="block"><h3>The program that downloads</h3><div class="set wrap"><span class="words"><b>yt-dlp{s.version ? ' ' + s.version : ''}</b><span class="small soft">Free. YouTube changes often: update it when downloads stop working</span></span><button type="button" class="f" disabled={updating || s.updating} onclick={update}>{updating || s.updating ? 'Updating…' : 'Update'}</button></div></section>
