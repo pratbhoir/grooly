@@ -45,7 +45,7 @@ On the Requests tab, "List the songs of links" (off at first) reads song names, 
 
 It needs yt-dlp, ffmpeg and a JavaScript engine (QuickJS, Deno or Node); the Docker image has them. The music folder must be writable. YouTube changes often, so the page has a button that gets the newest yt-dlp from its makers and checks it before use. **YouTube's terms do not allow downloading without permission, and copying music can be against the law where you live. Use it only for music you may copy.**
 
-"Settings for requests" says where new songs go: a downloads folder (files are called `Main artist - Title`) or the owner's own collection (Artist/Album folders). Names and folders can be changed for new songs, and songs downloaded earlier can be moved. Everyone who may play a folder sees its songs; the People page can hide it from somebody.
+"Settings for requests" says where new songs go: a folder inside the music folder or a separate one (files are called `Main artist - Title`) or among the owner's own songs (Artist/Album folders). Names and folders can be changed for new songs, and songs downloaded earlier can be moved. Everyone who may play a folder sees its songs; the People page can hide it from somebody.
 
 Every request has a page of its own that shows who asked, what has come, what is being downloaded and what needs the owner. The owner can approve only some songs, reject with a reason, pause, stop, reopen and archive. Finished requests go to the archive after 7 days, unless that is switched off.
 

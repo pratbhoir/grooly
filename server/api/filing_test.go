@@ -32,7 +32,7 @@ func TestNamesOfFiles(t *testing.T) {
 		"Added by the owner/04 Suit":         filing{names: "number", tree: "request", no: 4},
 		"Guru Randhawa/Guru Randhawa - Suit": filing{names: "artist", tree: "artist"},
 	} {
-		x.folder.Path = root
+		x.root = root
 		dir, file := x.place(n)
 		if got, _ := filepath.Rel(root, filepath.Join(dir, file)); filepath.ToSlash(got) != want {
 			t.Errorf("%q, not %q", got, want)
@@ -49,6 +49,7 @@ type detail struct {
 	Events    []store.Event
 	Still     string
 	CanFollow bool
+	Folder    string
 }
 
 func (x *tubeRig) detail(who string, id int64) (d detail) {
@@ -136,6 +137,66 @@ func TestFolderForRequests(t *testing.T) {
 	if !exists(filepath.Join(apart, "The Local Train - Odd One.mp3")) {
 		l, _ := os.ReadDir(apart)
 		t.Fatal(l)
+	}
+}
+
+// New songs can go to a folder inside the collection. It stays one music folder.
+func TestFolderInside(t *testing.T) {
+	x := newTube(t)
+	x.get(x.owner, "PUT", "/api/v1/downloads", m{"on": true}, nil)
+	x.get(x.owner, "POST", "/api/v1/requests", m{"name": "One", "source": "List", "songs": []m{{"title": "Khudi", "artist": "The Local Train", "ms": 1000, "song": "0"}}}, nil)
+	x.until("the song", func() bool { return x.mine()[0].Here == 1 })
+	was := filepath.Join(x.music, "The Local Train", "Vaaqif", "02 Khudi.mp3")
+	if s := x.state(); s.Inside != "" || s.Root != x.music || s.Elsewhere != 0 {
+		t.Fatalf("%+v", s)
+	}
+	for _, bad := range []string{"..", "a/b", `a\b`, ".hidden", "@eaDir", "con"} {
+		if c, _, _ := x.do(x.owner, "PUT", "/api/v1/downloads", m{"inside": bad}); c != 400 {
+			t.Fatal(bad, c)
+		}
+	}
+	var s fetchState
+	x.get(x.owner, "PUT", "/api/v1/downloads", m{"inside": " Downloads "}, &s)
+	in := filepath.Join(x.music, "Downloads")
+	if s.Inside != "Downloads" || s.Root != in || s.Names != "artist" || s.Tree != "none" || s.Elsewhere != 1 || s.Apart != "" || s.Problem != "" {
+		t.Fatalf("%+v", s)
+	}
+	x.settle()
+	song := x.detail(x.owner, x.mine()[0].ID).Songs[0].Song.ID
+	x.get(x.owner, "POST", "/api/v1/downloads/move", nil, nil)
+	x.until("the move", func() bool { s := x.state(); return !s.Moving.Running && s.Elsewhere == 0 })
+	x.settle()
+	to := filepath.Join(in, "The Local Train - Khudi.mp3")
+	d := x.detail(x.owner, x.mine()[0].ID)
+	if !exists(to) || exists(was) || d.Songs[0].Song == nil || d.Songs[0].Song.ID != song || d.Songs[0].Path != to || d.Folder != in {
+		t.Fatalf("%+v", d)
+	}
+	if l, _ := x.s.db.Folders(); len(l) != 1 {
+		t.Fatal("it became a music folder of its own", l)
+	}
+
+	// The next one goes there too, also when the folder was deleted.
+	if err := os.RemoveAll(in); err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(t.TempDir(), "The Local Train - Odd One.mp3")
+	tone.Write(t, f, 77)
+	raw, _ := os.ReadFile(f)
+	var body bytes.Buffer
+	w := multipart.NewWriter(&body)
+	part, _ := w.CreateFormFile("file", filepath.Base(f))
+	part.Write(raw)
+	w.Close()
+	if c, a, _ := x.do(x.owner, "POST", "/api/v1/add", io.Reader(&body), "Content-Type", w.FormDataContentType()); c != 200 {
+		t.Fatal(c, string(a))
+	}
+	if !exists(filepath.Join(in, "The Local Train - Odd One.mp3")) {
+		t.Fatal("not in the folder inside")
+	}
+
+	x.get(x.owner, "PUT", "/api/v1/downloads", m{"inside": ""}, &s)
+	if s.Inside != "" || s.Root != x.music || s.Names != "number" || s.Tree != "album" {
+		t.Fatalf("%+v", s)
 	}
 }
 

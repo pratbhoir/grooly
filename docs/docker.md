@@ -48,7 +48,15 @@ Keep `DATA` on a drive inside the computer. The database can break on a network 
 
 ## A downloads folder
 
-Downloaded songs, and files you add for a request, can stay apart from your own music. Your music can then stay read-only.
+Downloaded songs, and files you add for a request, can stay apart from your own songs. This server, Requests, Settings
+for requests has two ways:
+
+- **A folder inside my music folder**, such as `/music/Downloads`. The simplest: nothing to add, but Grooly must be
+  allowed to write to your music (`MUSIC_READ_ONLY=false`).
+- **A separate folder**. It needs a volume of its own. Your music can then stay read-only, and on the People page you can
+  hide the folder from somebody.
+
+For a separate folder:
 
 1. Make a folder beside your music, not inside it. The user of `PUID` and `PGID` must be allowed to write there.
 2. Put [`compose.downloads.yaml`](../compose.downloads.yaml) beside `compose.yaml`, and add this to `.env`:
@@ -57,7 +65,7 @@ Downloaded songs, and files you add for a request, can stay apart from your own 
        DOWNLOADS=/home/me/Downloads
 
 3. Run `docker compose up -d`.
-4. Open This server, Requests, Settings for requests, and choose **A downloads folder**.
+4. Open This server, Requests, Settings for requests, and choose **A separate folder**.
 
 Songs that were downloaded into your own music before can be moved there on the same page. Grooly must still be
 allowed to write to your music while it moves them.

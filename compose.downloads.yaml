@@ -5,7 +5,7 @@
 #   DOWNLOADS=/home/me/Downloads
 #
 # then run:  docker compose up -d
-# and choose "A downloads folder" under This server, Requests, Settings for requests.
+# and choose "A separate folder" under This server, Requests, Settings for requests.
 # The user of PUID and PGID must be allowed to write there. Do not put it inside your music folder.
 
 services:

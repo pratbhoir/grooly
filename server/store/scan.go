@@ -30,6 +30,9 @@ var AudioTypes = map[string]bool{".mp3": true, ".flac": true, ".m4a": true, ".og
 // Folders that network drives keep for themselves.
 var nasDirs = map[string]bool{"@eaDir": true, "#recycle": true, "$RECYCLE.BIN": true, "System Volume Information": true}
 
+// Hidden says if a scan leaves out files and folders with this name.
+func Hidden(name string) bool { return strings.HasPrefix(name, ".") || nasDirs[name] }
+
 type found struct {
 	path        string
 	size, mtime int64
@@ -49,7 +52,7 @@ func walk(root string, workers int) (files []found, bad []string) {
 		var mine []found
 		var broken bool
 		for _, e := range list {
-			if strings.HasPrefix(e.Name(), ".") || nasDirs[e.Name()] || e.Type()&fs.ModeSymlink != 0 {
+			if Hidden(e.Name()) || e.Type()&fs.ModeSymlink != 0 {
 				continue
 			}
 			p := filepath.Join(dir, e.Name())

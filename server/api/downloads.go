@@ -74,6 +74,8 @@ type fetchState struct {
 	Names     string    `json:"names"`
 	Tree      string    `json:"tree"`
 	Apart     string    `json:"apart"`     // the downloads folder, if there is one
+	Inside    string    `json:"inside"`    // the folder inside the collection that new songs go to, if they do
+	Root      string    `json:"root"`      // the whole path that new songs go to
 	Offered   string    `json:"offered"`   // a folder on this computer that could become it
 	Elsewhere int       `json:"elsewhere"` // downloaded songs in other folders than the chosen one
 	Moving    moveState `json:"moving"`
@@ -329,10 +331,11 @@ func (c *fetcher) ready() (folder store.Folder, problem string) {
 	if !ok {
 		return folder, "Add a music folder first, so that there is a place for the songs."
 	}
-	if p := writable(f.Path); p != "" {
+	x := c.s.filing(f)
+	if p := x.problem(); p != "" {
 		return folder, p
 	}
-	for _, p := range []string{f.Path, c.s.Data} {
+	for _, p := range []string{x.root, f.Path, c.s.Data} {
 		if n, err := room(p); err == nil && n < roomLeast {
 			return folder, "Less than 1 GB is free on the drive of " + p + ". Downloads go on when there is room."
 		}
@@ -842,7 +845,10 @@ func (c *fetcher) state() (x fetchState, err error) {
 	if f, ok := c.folder(); ok {
 		x.Folder = strconv.FormatInt(f.ID, 10)
 		n := c.s.filing(f)
-		x.Names, x.Tree = n.names, n.tree
+		x.Names, x.Tree, x.Root = n.names, n.tree, n.root
+		if n.root != f.Path {
+			x.Inside = filepath.Base(n.root)
+		}
 		l, folders, err := c.s.elsewhere(f)
 		if err != nil {
 			return x, err
@@ -892,6 +898,7 @@ func (s *Server) downloading(owner route) {
 			Format, Folder *string
 			Names, Tree    *string
 			Apart          *string // the path of a downloads folder
+			Inside         *string // the name of a folder inside the collection, or ""
 			Paused         *bool
 			Hours, Weekly  *int
 			Archive, Tell  *bool
@@ -951,6 +958,13 @@ func (s *Server) downloading(owner route) {
 				return nil, err
 			}
 			set["requestsFolder"], set["downloadFolder"] = id, id
+		}
+		if b.Inside != nil {
+			in := strings.TrimSpace(*b.Inside)
+			if in != "" && (in != safeName(in) || store.Hidden(in)) {
+				return nil, bad(400, "Choose a simple name for the folder, such as Downloads.")
+			}
+			set["downloadInside"] = in
 		}
 		for k, v := range set {
 			if err := s.db.Set(k, v); err != nil {

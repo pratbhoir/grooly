@@ -225,7 +225,7 @@ func (s *Server) oneRequest(a *ask) (any, error) {
 	}
 	folder := ""
 	if f, ok := s.fetching.folder(); ok {
-		folder = f.Path
+		folder = s.filing(f).root
 	}
 	_, can := followable(q.Source, q.Link)
 	return m{"request": q, "songs": l, "events": e, "still": still, "folder": folder, "canFollow": can, "hours": s.every(), "weekly": s.weekly()}, nil
@@ -552,7 +552,7 @@ func (s *Server) upload(a *ask) (any, error) {
 			}
 		}
 		if one.Title, one.By = k.title, k.by; err != nil {
-			said := store.Said{Text: cmp.Or(writable(to.Path), "Grooly could not write to the music folder.")}
+			said := store.Said{Text: cmp.Or(x.problem(), "Grooly could not write to the music folder.")}
 			errors.As(err, &said)
 			one.Error = said.Text
 		} else {

@@ -20,7 +20,7 @@ import (
 )
 
 // How new files are named and where they go. In a downloads folder they are called "Main artist - Title",
-// without folders. In the owner's own collection they are filed under artist and album. Both can be changed.
+// without folders, and so they are in a folder inside the collection. In the owner's own collection they are filed under artist and album. Both can be changed.
 
 var (
 	nameStyles = []string{"artist", "artists", "number"}
@@ -29,6 +29,7 @@ var (
 
 type filing struct {
 	folder      store.Folder
+	root        string // the folder, or one inside it that is only for new songs
 	names, tree string
 	by, request string // who asked, and the request's name
 	no          int    // place in the request
@@ -40,8 +41,13 @@ func (s *Server) apart(f store.Folder) bool {
 }
 
 func (s *Server) filing(f store.Folder) filing {
-	x := filing{folder: f, names: s.db.Setting("downloadNames"), tree: s.db.Setting("downloadTree")}
+	x := filing{folder: f, root: f.Path, names: s.db.Setting("downloadNames"), tree: s.db.Setting("downloadTree")}
 	apart := s.apart(f)
+	if in := s.db.Setting("downloadInside"); in != "" && !apart {
+		if to, ok := s.fetching.folder(); ok && to.ID == f.ID {
+			x.root, apart = filepath.Join(f.Path, in), true
+		}
+	}
 	if !slices.Contains(nameStyles, x.names) {
 		x.names = map[bool]string{true: "artist", false: "number"}[apart]
 	}
@@ -49,6 +55,18 @@ func (s *Server) filing(f store.Folder) filing {
 		x.tree = map[bool]string{true: "none", false: "album"}[apart]
 	}
 	return x
+}
+
+// problem says why nothing can be saved there, or "". The folder inside is made with the first song.
+func (x filing) problem() string {
+	if x.root == x.folder.Path || !exists(x.root) {
+		return writable(x.folder.Path)
+	}
+	p := writable(x.root)
+	if p != "" { // most often the whole music folder is read-only, and that is what has to change
+		p = cmp.Or(writable(x.folder.Path), p)
+	}
+	return p
 }
 
 func (x filing) of(by, request string, no int) filing {
@@ -66,7 +84,7 @@ func namesIn(tags map[string][]string) named {
 // place gives the folder and the name without its ending.
 func (x filing) place(n named) (dir, file string) {
 	main := store.MainArtist(n.by)
-	dir = x.folder.Path
+	dir = x.root
 	switch x.tree {
 	case "person":
 		dir = filepath.Join(dir, safeName(cmp.Or(x.by, "Added by the owner")))
@@ -130,7 +148,10 @@ func (x filing) keep(name string, from io.Reader) (k kept, err error) {
 	if !store.AudioTypes[ext] {
 		return k, bad(400, "This is not a music file.")
 	}
-	tmp, err := os.CreateTemp(x.folder.Path, ".grooly-*"+ext)
+	if err = os.MkdirAll(x.root, 0o755); err != nil {
+		return
+	}
+	tmp, err := os.CreateTemp(x.root, ".grooly-*"+ext)
 	if err != nil {
 		return
 	}
@@ -243,7 +264,7 @@ func within(root, p string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// elsewhere lists downloaded files in other music folders than this one.
+// elsewhere lists downloaded files in other places than where new ones go.
 func (s *Server) elsewhere(to store.Folder) (l []store.Placed, folders []store.Folder, err error) {
 	all, err := s.db.PlacedFiles()
 	if err != nil {
@@ -252,8 +273,9 @@ func (s *Server) elsewhere(to store.Folder) (l []store.Placed, folders []store.F
 	if folders, err = s.db.Folders(); err != nil {
 		return
 	}
+	root := s.filing(to).root
 	for _, p := range all {
-		if !within(to.Path, p.Path) && slices.ContainsFunc(folders, func(f store.Folder) bool { return within(f.Path, p.Path) }) {
+		if !within(root, p.Path) && slices.ContainsFunc(folders, func(f store.Folder) bool { return within(f.Path, p.Path) }) {
 			l = append(l, p)
 		}
 	}
@@ -265,7 +287,7 @@ func (c *fetcher) moveAll() error {
 	if !ok {
 		return bad(409, "Add a music folder first.")
 	}
-	if p := writable(to.Path); p != "" {
+	if p := c.s.filing(to).problem(); p != "" {
 		return bad(409, p)
 	}
 	l, folders, err := c.s.elsewhere(to)
@@ -300,7 +322,7 @@ func (c *fetcher) moveAll() error {
 			c.moving.state.Problem = fmt.Sprintf("%d of %d songs could not be moved and stay where they are. %s", left, len(l), why)
 		}
 		c.moving.mu.Unlock()
-		log.Printf("moving: %d songs moved to %s, %d stayed", len(l)-left, to.Path, left)
+		log.Printf("moving: %d songs moved to %s, %d stayed", len(l)-left, c.s.filing(to).root, left)
 		c.s.scan.only(to.ID, true)
 	})
 	return nil
