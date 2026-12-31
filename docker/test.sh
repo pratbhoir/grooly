@@ -88,11 +88,11 @@ if docker exec grooly sh -c 'command -v deno' >/dev/null; then
   [ "$got" = 42 ] || fail "Deno does not run: $got"
 fi
 got=$(call "$at/downloads")
-jq -e '.on == false and .ready and (.version | test("^20[0-9][0-9][.]"))' >/dev/null <<<"$got" || fail "downloads are not ready, or are on by themselves: $got"
-got=$(call -X PUT -d '{"on":true}' "$at/downloads")
+jq -e '.on and .ready and (.version | test("^20[0-9][0-9][.]"))' >/dev/null <<<"$got" || fail "downloads are not ready, or not on at first: $got"
+call "$at/server" | jq -e .linkSongs >/dev/null || fail "links are not listed at first"
 jq -e '.problem | contains("MUSIC_READ_ONLY=false")' >/dev/null <<<"$got" || fail "it does not say that the music folder is read-only: $got"
 call -X PUT -d '{"on":false}' "$at/downloads" >/dev/null
-ok "has all that downloads need, keeps them off, and says when the music folder is read-only"
+ok "has all that downloads need, has them on at first, and says when the music folder is read-only"
 
 begin=$(date +%s)
 dc stop --timeout 30
@@ -100,9 +100,10 @@ dc stop --timeout 30
 dc up -d --force-recreate
 healthy
 [ "$(call "$at/songs?limit=5" | jq -r '.[0].id')" = "$song" ] || fail "the library was lost"
+call "$at/downloads" | jq -e '.on == false' >/dev/null || fail "downloads that were switched off came back on"
 password=$(docker exec grooly grooly -reset-password Test | sed -n 's/^New password for Test: //p')
 [ -n "$password" ] || fail "no new password"
-ok "stops cleanly, and a new container keeps accounts and library"
+ok "stops cleanly, and a new container keeps accounts, library and settings"
 
 # As the documentation says to: the files beside a .env that names them.
 mkdir "$work/host" "$work/downloads" && chmod 777 "$work/downloads"
