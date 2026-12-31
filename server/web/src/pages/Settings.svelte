@@ -37,7 +37,7 @@
   </div>
 {:else if tab === 'Playback'}<Playback />
 {:else}
-  <div class="two"><section class="sec"><h2>Phone app</h2><Pair joined={() => again++} /></section>
+  <div class="two"><section class="sec"><h2>Phone app</h2><Pair {again} joined={() => again++} /></section>
   <section class="sec"><h2>Signed in</h2>  <Load path="/devices" {again}>{#snippet show(l: D[])}<div>{#each l as d (d.id)}<div class="set"><Icon name={/Android|iPhone/.test(d.name) ? 'phone' : 'web'} size={26} /><span class="t"><b>{d.name}</b><span class="small soft">{d.this ? 'This device' : 'Last used ' + day(d.seen)}</span></span>{#if !d.this}<button type="button" class="f" onclick={async () => { await trying(() => del('/devices/' + d.id), 'Signed out'); again++ }}>Sign out</button>{/if}</div>{/each}</div>{/snippet}</Load></section></div>
 {/if}
 

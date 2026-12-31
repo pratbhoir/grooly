@@ -9,10 +9,17 @@ import (
 )
 
 // What a play was started from, and the cards on the home page that a person has closed.
+// A card also closes by itself, and stays closed, once somebody has done what it offers: signed in
+// with the app, or brought in a list, which always makes a request.
 // These stand beside the older tables, so an older Grooly can still open the library.
 const homeExtras = `
 create table if not exists play_from(play_id integer primary key references play(id) on delete cascade, kind text not null, ref text not null);
-create table if not exists user_tip(user_id int not null references user(id) on delete cascade, key text not null, primary key(user_id, key)) without rowid;`
+create table if not exists user_tip(user_id int not null references user(id) on delete cascade, key text not null, primary key(user_id, key)) without rowid;
+create trigger if not exists tip_phone after insert on session when new.device like 'Grooly app%' begin
+  insert or ignore into user_tip(user_id,key) values(new.user_id,'phone'); end;
+create trigger if not exists tip_bring after insert on request begin
+  insert or ignore into user_tip(user_id,key) values(new.user_id,'bring'); end;
+insert or ignore into user_tip(user_id,key) select user_id,'phone' from session where device like 'Grooly app%' union select user_id,'bring' from request;`
 
 // Source is what somebody pressed play on. Searches and folders are never kept: those plays name their first song.
 type Source struct {

@@ -1,19 +1,26 @@
 <script lang="ts">
   // Shows a code that signs in the phone app without typing anything.
-  import { onDestroy } from 'svelte'
+  import { onDestroy, untrack } from 'svelte'
   import { get, post } from '../api'
   import { notes } from '../state.svelte'
   import Icon from './Icon.svelte'
   type Spot = { address: string; size: number; qr: string }
-  type D = { id: string }
-  let { joined }: { joined: () => void } = $props()
-  let spots = $state.raw<Spot[]>([]), at = $state(0), left = $state(0), error = $state('')
+  type D = { id: string; name: string }
+  // Counts up when the list of devices has changed.
+  let { joined, again }: { joined: () => void; again: number } = $props()
+  let spots = $state.raw<Spot[]>([]), at = $state(0), left = $state(0), error = $state(''), one = $state(false)
   let ends = 0, known = new Set<string>(), clock: ReturnType<typeof setInterval> | undefined, n = 0
   const spot = $derived(spots[at])
+  async function devices() {
+    const l = await get<D[]>('/devices')
+    one = l.some((d) => d.name.startsWith('Grooly app'))
+    return l
+  }
+  $effect(() => { again; untrack(() => devices().catch(() => {})) })
   async function show() {
     error = ''
     try {
-      known = new Set((await get<D[]>('/devices')).map((d) => d.id))
+      known = new Set((await devices()).map((d) => d.id))
       const v = await post<{ addresses: Spot[]; seconds: number }>('/pair', { address: location.origin })
       spots = v.addresses
       at = 0
@@ -27,7 +34,7 @@
     left = Math.max(0, Math.ceil((ends - Date.now()) / 1000))
     if (!left) return stop()
     if (++n % 3) return
-    const l = await get<D[]>('/devices').catch(() => [])
+    const l = await devices().catch(() => [] as D[])
     if (spots.length && l.some((d) => !known.has(d.id))) { stop(); notes.say('Your phone is connected'); joined() }
   }
   function stop() { clearInterval(clock); spots = [] }
@@ -45,7 +52,7 @@
     </div>
   {:else}
     <Icon name="phone" size={36} />
-    <div class="say"><h2>Connect your phone</h2><p class="soft">Signs in the Grooly app as you, without typing an address or password.</p>{#if error}<p class="err" role="alert">{error}</p>{/if}</div>
+    <div class="say"><h2>{one ? 'Connect another phone' : 'Connect your phone'}</h2><p class="soft">Signs in the Grooly app as you, without typing an address or password.</p>{#if error}<p class="err" role="alert">{error}</p>{/if}</div>
     <button type="button" class="p solid" onclick={show}>Show code</button>
   {/if}
 </section>

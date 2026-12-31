@@ -288,3 +288,47 @@ func TestMixesComeOneByOne(t *testing.T) {
 		})
 	}
 }
+
+func TestCardsCloseOnceTheyAreDone(t *testing.T) {
+	l := newLib(t)
+	u, other := l.user("U", "member"), l.user("O", "member")
+	l.fill(1, 2)
+	closed := func(who User, want ...string) {
+		t.Helper()
+		h, err := l.Home(who, true, time.Now())
+		if no(t, err); !slices.Equal(h.Closed, want) {
+			t.Fatalf("closed are %v, not %v", h.Closed, want)
+		}
+	}
+	_, err := l.SignIn(u.ID, "Chrome on Android") // the web page on a phone is not the app
+	no(t, err)
+	closed(u)
+	_, err = l.SignIn(u.ID, "Grooly app on Android")
+	no(t, err)
+	closed(u, "phone")
+	_, err = l.SignIn(u.ID, "Grooly app on Android")
+	no(t, err)
+
+	// Also a list with every song here, and it stays closed when the request is gone.
+	q, err := l.AskFor(u, "Mine", "list", "", []Want{{Title: "Song 1", Artist: "Artist 0"}}, false, Asking{})
+	no(t, err)
+	closed(u, "bring", "phone")
+	_, err = l.w.Exec("delete from request where id=?", q.ID)
+	no(t, err)
+	_, err = l.w.Exec("delete from session where user_id=?", u.ID)
+	no(t, err)
+	closed(u, "bring", "phone")
+	closed(other)
+
+	// Phones and requests from before this rule count when the server starts.
+	_, err = l.w.Exec("drop trigger tip_phone; drop trigger tip_bring")
+	no(t, err)
+	_, err = l.SignIn(other.ID, "Grooly app on Android")
+	no(t, err)
+	_, err = l.AskFor(other, "Mine", "list", "", []Want{{Title: "Nowhere", Artist: "Nobody"}}, false, Asking{})
+	no(t, err)
+	closed(other)
+	no(t, l.upgrade())
+	no(t, l.upgrade())
+	closed(other, "bring", "phone")
+}
