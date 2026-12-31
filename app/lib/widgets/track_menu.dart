@@ -6,6 +6,7 @@ import '../core/models.dart';
 import '../core/theme.dart';
 import '../downloads/downloads.dart';
 import '../nav.dart';
+import '../screens/edit_songs.dart';
 import 'common.dart';
 import 'cover.dart';
 import 'download.dart';
@@ -63,7 +64,7 @@ class _TrackMenu extends ConsumerWidget {
             child: Row(children: [
               Expanded(
                 child: MenuHead(
-                  art: Cover(image: track.image, albumId: track.albumId, title: track.album, size: 54),
+                  art: Cover(image: track.image, albumId: track.albumId, size: 54),
                   title: track.title,
                   subtitle: track.artistLine,
                 ),
@@ -108,6 +109,8 @@ class _TrackMenu extends ConsumerWidget {
             MenuItem(Icons.playlist_remove_rounded, removeText, () => close(onRemove)),
           if (!track.onPhone)
             MenuItem(Icons.info_outline_rounded, 'Song details', () => close(() => openSongDetails(page, track.id, fromPlayer: inPlayer)), note: about),
+          if (!track.onPhone && ref.watch(mayEditProvider))
+            MenuItem(Icons.edit_outlined, 'Edit details', () => close(() => editSong(page, track))),
           MenuItem(Icons.album_outlined, 'Go to album', () => close(() => openAlbum(page, track.albumId, fromPlayer: inPlayer)), note: track.album),
           for (final a in track.artists.take(4))
             MenuItem(Icons.person_outline_rounded, 'Go to artist', () => close(() => openArtist(page, a.id, fromPlayer: inPlayer)), note: a.name),
@@ -237,8 +240,29 @@ class FavoriteButton extends ConsumerWidget {
         tooltip: on ? 'Remove from favourites' : 'Add to favourites',
         icon: const Icon(Icons.favorite_border_rounded, size: 25),
         selectedIcon: const Icon(Icons.favorite_rounded, size: 25),
-        onPressed: () => toggleFavorite(context, ref, 'track', track.id, !on),
+        onPressed: () => toggleSong(context, ref, track, !on),
       );
+}
+
+/// Changes whether a song is a favourite. Taking it out can be undone for a while.
+Future<void> toggleSong(BuildContext context, WidgetRef ref, Track track, bool on) async {
+  final app = ref.read(appProvider);
+  Future<void> save(bool on, {bool back = false}) async {
+    try {
+      await app.setFavorite('track', track.id, on, back: back);
+    } on Exception catch (e) {
+      if (context.mounted) say(context, 'Favourite not changed. $e');
+    }
+  }
+
+  if (on) {
+    ScaffoldMessenger.of(context).hideCurrentSnackBar(); // It may still offer to undo the opposite.
+  } else {
+    say(context, 'Removed “${track.title}” from favourites', action: 'Undo', seconds: 5, onAction: () {
+      if (!(app.favorites.value[track.id] ?? false)) save(true, back: true);
+    });
+  }
+  await save(on);
 }
 
 Future<void> toggleFavorite(BuildContext context, WidgetRef ref, String type, String id, bool on) async {

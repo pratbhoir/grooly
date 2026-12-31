@@ -13,6 +13,7 @@ import '../widgets/rows.dart';
 
 /// Songs the server saw on any device. It has nothing to show before the first play.
 final _serverProvider = FutureProvider.autoDispose<List<Track>>((ref) async {
+  ref.watch(libraryProvider);
   ref.watch(reachableProvider);
   try {
     return (await ref.watch(appProvider).api.playlist(recentList)).tracks;

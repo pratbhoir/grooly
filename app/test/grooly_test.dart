@@ -12,6 +12,7 @@ import 'package:grooly/core/api.dart';
 import 'package:grooly/core/models.dart';
 import 'package:grooly/core/quality.dart';
 import 'package:grooly/core/requests.dart';
+import 'package:grooly/core/session.dart';
 import 'package:grooly/main.dart';
 import 'package:grooly/player/levels.dart';
 import 'package:grooly/player/player.dart';
@@ -224,6 +225,38 @@ void main() {
       expect((mine.name, mine.pinned, mine.count), ('Road trip', true, 4));
       app.lists.value++;
       await h.press(find.byTooltip('Back').hitTestable(), 'back');
+
+      // Correcting names, which only the owner may do.
+      {
+        final salt = low.tracks.firstWhere((t) => t.title == 'Salt');
+        await expectLater(api.edit([salt.id], {'title': 'No'}), throwsA(isA<ServerSaid>().having((e) => e.status, 'status', 403)));
+        final member = api.session!;
+        api.session = Session(base: member.base, token: owner, user: 'Owner', server: member.server);
+        final one = await api.editSong(salt.id);
+        expect((one.values['title'], one.values['album'], one.files['title'], one.mixed.length), ('Salt', 'Blue Hour', 'Salt', 0));
+        await expectLater(api.edit([salt.id], {'year': '9999'}), throwsA(isA<ServerSaid>().having((e) => e.status, 'status', 400)));
+        var done = await api.edit([salt.id], {'title': 'Salt Water', 'year': '', 'genre': 'Folk'});
+        expect(done.songs, 1);
+        expect((await app.namesChanged([salt.id])).single.title, 'Salt Water');
+        expect((await api.editSong(salt.id)).files['title'], 'Salt');
+        await api.undoEdit(done.id);
+        expect((await api.songsById([salt.id])).single.title, 'Salt');
+        // A whole album keeps its place when it is renamed; into another one, it is gone until that is undone.
+        final id = low.album.id, blue = await api.editAlbum(id);
+        expect((blue.ids.length, blue.values['album'], blue.values['albumArtist']), (4, 'Blue Hour', 'Mira Vale'));
+        done = await api.edit(blue.ids, {'album': 'Late Hour'});
+        expect(((await api.album(id)).album.title, done.songs), ('Late Hour', 4));
+        await api.undoEdit(done.id);
+        final other = mira.sections['Albums']!.firstWhere((a) => a.id != id);
+        done = await api.edit(blue.ids, {'album': other.title});
+        await expectLater(api.album(id), throwsA(isA<ServerSaid>().having((e) => e.status, 'status', 404)));
+        expect({for (final t in await api.songsById(blue.ids)) t.albumId}, {other.id});
+        await api.undoEdit(done.id);
+        final again = await api.songsById(blue.ids);
+        expect({for (final t in again) t.album}, {'Blue Hour'});
+        expect((await api.album(again.first.albumId)).tracks.length, 4);
+        api.session = member;
+      }
 
       // Search forgives a typing mistake.
       await h.press(find.text('Search').last, 'Search tab');

@@ -5,6 +5,7 @@ import { apartBy, chosen, inside, names, type Passable } from './choose.ts'
 import { apart } from './mix.ts'
 import { lines, written } from './words.ts'
 import { group, inTracked, isTracked } from './tracking.ts'
+import { Turns } from './turns.ts'
 
 test('words typed in English letters are paired by time when the lines differ', () => {
   const was = lines('[00:10.00]एक\n[00:20.00]दो\n[00:30.00]तीन', true)
@@ -70,4 +71,24 @@ test('a request is tracked only after the owner said yes', () => {
   assert.ok(isTracked(r({ follow: 'auto' })) && inTracked(r({ wanted: true })) && !inTracked(r({})) && !isTracked(r({ state: 'declined', follow: 'ask' })))
   assert.equal(group(r({ wanted: true })), 'Open')
   assert.equal(group(r({ follow: 'ask' })), 'Ready')
+})
+test('favourites are saved in the order they were chosen', async () => {
+  const t = new Turns(), sent: string[] = []
+  let shown = false, busy = 0
+  const later = (what: string, fail = false) => async () => { assert.equal(++busy, 1); await new Promise((r) => setTimeout(r, 5)); busy--; sent.push(what); if (fail) throw new Error('away') }
+  const show = (on: boolean) => { shown = on }
+  const soon = () => new Promise((r) => setTimeout(r, 1))
+  const first = t.set('a', true, later('put'), show)
+  await soon()
+  await Promise.all([first, t.set('a', false, later('skipped'), show), t.set('a', true, later('put again'), show)])
+  assert.deepEqual([sent, shown], [['put', 'put again'], true])
+  await assert.rejects(t.set('a', false, later('del', true), show), /away/)
+  assert.equal(shown, true, 'goes back to what the server has')
+  // The first fails, but the listener has already chosen again: no message, and the last choice stands.
+  const failing = t.set('a', false, later('del', true), show)
+  await soon()
+  await Promise.all([failing, t.set('a', true, later('put'), show)])
+  assert.equal(shown, true)
+  await assert.rejects(Promise.all([t.set('b', true, later('put', true), show), t.set('b', false, later('del', true), show)]), /away/)
+  assert.equal(shown, false)
 })

@@ -42,7 +42,7 @@ class LyricsScreen extends ConsumerWidget {
             Padding(
               padding: const EdgeInsets.fromLTRB(24, 6, 12, 0),
               child: Row(children: [
-                Cover(image: track.image, albumId: track.albumId, title: track.album, size: 44),
+                Cover(image: track.image, albumId: track.albumId, size: 44),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

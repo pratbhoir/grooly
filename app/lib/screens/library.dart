@@ -155,7 +155,7 @@ class _Overview extends ConsumerWidget {
         onTap: () => ref.read(libraryFilterProvider.notifier).set(LibraryFilter.phone),
       ),
       ItemRow(
-        art: const PlaylistArt([], title: ''),
+        art: const PlaylistArt([]),
         title: 'Playlists',
         subtitle: lists == null ? 'Your own mixes' : plural(lists, 'playlist'),
         onTap: () => ref.read(libraryFilterProvider.notifier).set(LibraryFilter.playlists),
@@ -350,7 +350,7 @@ class _AllArtistsState extends ConsumerState<_AllArtists> {
             grid: false,
             load: (start) => ref.read(appProvider).api.artists(start, sort: _sort),
             item: (a, _) => ItemRow(
-              art: ArtistPhoto(image: a.image, name: a.name),
+              art: ArtistPhoto(image: a.image, name: a.name, id: a.id),
               title: a.name,
               subtitle: plural(a.trackCount, 'song'),
               onTap: () => openArtist(context, a.id),

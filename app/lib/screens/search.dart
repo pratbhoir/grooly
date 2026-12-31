@@ -17,6 +17,7 @@ import '../widgets/rows.dart';
 /// Results for one query and type. An empty type means everything.
 final _resultsProvider = FutureProvider.autoDispose.family<Object, (String, String)>((ref, key) async {
   final app = ref.watch(appProvider);
+  ref.watch(libraryProvider);
   ref.watch(reachableProvider);
   final (q, type) = key;
   if (type == 'phone') return <Object>[];
@@ -351,21 +352,21 @@ class _Top extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final (Widget art, String title, String sub, String id, String image) = switch (item) {
       final Track t => (
-          Cover(image: t.image, albumId: t.albumId, title: t.album, size: 76, radius: 6),
+          Cover(image: t.image, albumId: t.albumId, size: 76, radius: 6),
           t.title,
           'Song, ${t.artistLine}',
           t.albumId,
           t.image
         ),
       final Album a => (
-          Cover(image: a.image, albumId: a.id, title: a.title, size: 76, radius: 6),
+          Cover(image: a.image, albumId: a.id, size: 76, radius: 6),
           a.title,
           'Album, ${a.artistLine}',
           a.id,
           a.image
         ),
       final Artist a => (
-          ArtistPhoto(image: a.image, name: a.name, size: 76),
+          ArtistPhoto(image: a.image, name: a.name, id: a.id, size: 76),
           a.name,
           a.trackCount > 0 ? 'Artist, ${plural(a.trackCount, 'song')}' : 'Artist',
           '',

@@ -120,7 +120,7 @@ func TestClosedFolderIsClosedEverywhere(t *testing.T) {
 	if _, _, err := l.Browse(u, l.p(".."), true); err == nil {
 		t.Error("a folder outside the music opens")
 	}
-	if l.Played(u, song.ID, 1, 5000, "") == nil || l.LikeSong(u, song.ID, true, 1) == nil {
+	if l.Played(u, song.ID, 1, 5000, "") == nil || l.LikeSong(u, song.ID, 1) == nil {
 		t.Error("it can be liked or counted")
 	}
 	if sure, m, _ := l.Match(u, Want{Title: "Secret Song", Artist: "Secret Artist"}); sure || len(m) > 0 {
@@ -217,10 +217,37 @@ func TestPlaysAndStats(t *testing.T) {
 	if l.Forget(other, h[1].ID) == nil {
 		t.Error("someone else could change the history")
 	}
-	no(t, l.LikeSong(u, a.ID, true, 5))
+	no(t, l.LikeSong(u, a.ID, 5))
 	no(t, l.Forget(u, 0))
 	if x, _ := l.Song(u, a.ID); x.Plays != 0 || !x.Liked {
 		t.Error("clearing the history", x)
+	}
+}
+
+func TestUndoKeepsAFavouritesPlace(t *testing.T) {
+	l := newLib(t)
+	for i, n := range []string{"Alpha", "Beta", "Gamma"} {
+		tone.Write(t, l.p(n+".mp3"), byte(i+1), n, "X", "Y")
+	}
+	l.scan()
+	u := l.user("U", "member").ID
+	alpha, beta := l.find("alpha").ID, l.find("beta").ID
+	no(t, l.LikeSong(u, alpha, 100))
+	no(t, l.LikeSong(u, beta, 200))
+	no(t, l.LikeSong(u, alpha, 300)) // said twice: it stays where it is
+	was, err := l.UnlikeSong(u, alpha)
+	if no(t, err); was != 100 {
+		t.Fatal("was a favourite since", was)
+	}
+	if again, err := l.UnlikeSong(u, alpha); err != nil || again != 0 {
+		t.Fatal(again, err)
+	}
+	if none, err := l.UnlikeSong(u, l.find("gamma").ID); err != nil || none != 0 {
+		t.Fatal(none, err)
+	}
+	no(t, l.LikeSong(u, alpha, was))
+	if w, _ := l.UnlikeSong(u, alpha); w != 100 {
+		t.Fatal("did not get its place back", w)
 	}
 }
 

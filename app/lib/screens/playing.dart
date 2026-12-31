@@ -13,6 +13,7 @@ import '../widgets/cast.dart';
 import '../widgets/common.dart';
 import '../widgets/controls.dart';
 import '../widgets/cover.dart';
+import '../widgets/heart.dart';
 import '../widgets/track_menu.dart';
 
 const playerEnd = Color(0xFF0D0A12);
@@ -84,51 +85,76 @@ class PlayingScreen extends ConsumerWidget {
     final next = n.upNext.firstOrNull;
     final speaker = ref.watch(castProvider.select((c) => c.on ? c.speaker!.name : null));
 
-    final cover = GestureDetector(
-      onHorizontalDragEnd: (d) {
-        final v = d.primaryVelocity ?? 0;
-        if (v < -250) player.skipToNext();
-        if (v > 250) player.skipToPrevious();
-      },
-      child: DecoratedBox(
-        decoration: const BoxDecoration(
-          boxShadow: [BoxShadow(color: Color(0x6B000000), blurRadius: 50, offset: Offset(0, 22))],
-        ),
-        child: AnimatedSwitcher(
-          duration: const Duration(milliseconds: 260),
-          transitionBuilder: fading,
-          child: Cover(
-            key: ValueKey(entry.id),
-            image: track.image,
-            albumId: track.albumId,
-            title: track.album,
-            radius: 8,
+    // A favourite, by tapping the cover twice. The button does the same.
+    void twice(BuildContext context, Offset at) {
+      if (track.onPhone) return say(context, 'This song can’t be a favourite');
+      final on = !app.isFavorite(track);
+      feel(on);
+      HeartStage.of(context).play(at, on: on);
+      if (!app.settings.value.heartTip) app.settings.change((s) => s.copyWith(heartTip: true));
+      toggleSong(context, ref, track, on);
+    }
+
+    void press() {
+      toggleSong(context, ref, track, !fav);
+      if (fav || app.settings.value.heartTip) return;
+      app.settings.change((s) => s.copyWith(heartTip: true));
+      say(context, 'Tip: double-tap the cover to do this', seconds: 4);
+    }
+
+    final cover = Builder(
+      builder: (context) => HeartCover(
+        onTwice: (at) => twice(context, at),
+        onSwipe: (next) => next ? player.skipToNext() : player.skipToPrevious(),
+        child: DecoratedBox(
+          decoration: const BoxDecoration(
+            boxShadow: [BoxShadow(color: Color(0x6B000000), blurRadius: 50, offset: Offset(0, 22))],
+          ),
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 260),
+            transitionBuilder: fading,
+            child: Cover(
+              key: ValueKey(entry.id),
+              image: track.image,
+              albumId: track.albumId,
+              radius: 10,
+            ),
           ),
         ),
       ),
     );
 
     final details = Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-      _Tappable(
-        onTap: () => openAlbum(context, track.albumId, fromPlayer: true),
-        hint: 'Opens the album',
-        child: Text(
-          track.title,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 25, height: 30 / 25, fontWeight: FontWeight.w700),
+      Row(children: [
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            _Tappable(
+              onTap: () => openAlbum(context, track.albumId, fromPlayer: true),
+              hint: 'Opens the album',
+              at: Alignment.bottomLeft,
+              child: Text(
+                track.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 25, height: 30 / 25, fontWeight: FontWeight.w700),
+              ),
+            ),
+            _Tappable(
+              onTap: track.artists.isEmpty ? null : () => openArtist(context, track.artists.first.id, fromPlayer: true),
+              hint: 'Opens the artist',
+              at: Alignment.topLeft,
+              child: Text(
+                track.artistLine,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 16, color: Color(0xFFD2CBD0)),
+              ),
+            ),
+          ]),
         ),
-      ),
-      _Tappable(
-        onTap: track.artists.isEmpty ? null : () => openArtist(context, track.artists.first.id, fromPlayer: true),
-        hint: 'Opens the artist',
-        child: Text(
-          track.artistLine,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 16, color: Color(0xFFD2CBD0)),
-        ),
-      ),
+        if (!track.onPhone)
+          Padding(padding: const EdgeInsets.only(right: 12), child: HeartButton(key: ValueKey(track.id), on: fav, onPressed: press)),
+      ]),
       if (problem != null)
         Padding(
           padding: const EdgeInsets.fromLTRB(24, 0, 24, 6),
@@ -139,12 +165,6 @@ class PlayingScreen extends ConsumerWidget {
         ),
       const SizedBox(height: 6),
       PillStrip(padding: 24, [
-        if (!track.onPhone) Pill(
-          'Favourite',
-          round: true,
-          icon: fav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-          onTap: () => toggleFavorite(context, ref, 'track', track.id, !fav),
-        ),
         Pill('Lyrics', round: true, icon: Icons.lyrics_outlined, onTap: () => context.push('/playing/lyrics')),
         if (!track.onPhone) switch (saved?.state) {
           null => Pill('Download', round: true, icon: Icons.download_rounded, onTap: () => app.downloads.addSong(track)),
@@ -185,7 +205,7 @@ class PlayingScreen extends ConsumerWidget {
             maxScaleFactor: 1.4,
             child: Column(children: [
               Text(
-                speaker != null ? 'Playing on' : n.source.kind.isEmpty ? 'Now playing' : 'Playing from ${n.source.kind}',
+                speaker != null ? 'Playing on' : playingFrom(n.source.kind, n.source.name),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontSize: 13, height: 18 / 13, color: Color(0xFFD8D0D4)),
@@ -250,48 +270,58 @@ class PlayingScreen extends ConsumerWidget {
             image: track.image,
             end: playerEnd,
             reach: .88,
-            child: SafeArea(
-              child: LayoutBuilder(builder: (context, c) {
-                if (c.maxWidth > c.maxHeight) {
-                  return Row(children: [
-                    Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: AspectRatio(aspectRatio: 1, child: cover),
-                    ),
-                    Expanded(child: SingleChildScrollView(child: Column(children: [header, details, footer]))),
-                  ]);
-                }
-                // The cover gives way first when large text needs the room.
-                return CustomScrollView(
-                  physics: const ClampingScrollPhysics(),
-                  slivers: [
-                    SliverFillRemaining(
-                      hasScrollBody: false,
-                      child: Column(children: [
-                        header,
-                        Expanded(
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(minHeight: 200),
-                            child: Padding(
-                              padding: const EdgeInsets.fromLTRB(24, 14, 24, 14),
-                              child: _SquareCover(cover),
+            child: HeartStage(
+              song: entry.id,
+              child: SafeArea(
+                child: LayoutBuilder(builder: (context, c) {
+                  if (c.maxWidth > c.maxHeight) {
+                    return Row(children: [
+                      Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: AspectRatio(aspectRatio: 1, child: cover),
+                      ),
+                      Expanded(child: SingleChildScrollView(child: Column(children: [header, details, footer]))),
+                    ]);
+                  }
+                  // The cover gives way first when large text needs the room.
+                  return CustomScrollView(
+                    physics: const ClampingScrollPhysics(),
+                    slivers: [
+                      SliverFillRemaining(
+                        hasScrollBody: false,
+                        child: Column(children: [
+                          header,
+                          Expanded(
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(minHeight: 200),
+                              child: Padding(
+                                padding: const EdgeInsets.fromLTRB(24, 14, 24, 14),
+                                child: _SquareCover(cover),
+                              ),
                             ),
                           ),
-                        ),
-                        details,
-                        const SizedBox(height: 8),
-                        footer,
-                      ]),
-                    ),
-                  ],
-                );
-              }),
+                          details,
+                          const SizedBox(height: 8),
+                          footer,
+                        ]),
+                      ),
+                    ],
+                  );
+                }),
+              ),
             ),
           ),
         ),
       ),
     );
   }
+}
+
+/// Says where the music comes from, without repeating the name below it.
+String playingFrom(String kind, String name) {
+  final k = kind.toLowerCase();
+  if (k.isEmpty) return 'Now playing';
+  return k == name.toLowerCase() ? 'Playing from' : 'Playing from $k';
 }
 
 /// SliverFillRemaining measures its child first, which a plain AspectRatio does
@@ -304,9 +334,12 @@ class _SquareCover extends StatelessWidget {
 }
 
 class _Tappable extends StatelessWidget {
-  const _Tappable({required this.onTap, required this.hint, required this.child});
+  const _Tappable({required this.onTap, required this.hint, required this.at, required this.child});
   final VoidCallback? onTap;
   final String hint;
+
+  /// The two lines stand close together; the room for the finger is around them.
+  final Alignment at;
   final Widget child;
   @override
   Widget build(BuildContext context) => Semantics(
@@ -316,8 +349,8 @@ class _Tappable extends StatelessWidget {
           onTap: onTap,
           child: Container(
             constraints: const BoxConstraints(minHeight: 44),
-            alignment: Alignment.centerLeft,
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 2),
+            alignment: at,
+            padding: const EdgeInsets.fromLTRB(24, 1, 8, 1),
             child: child,
           ),
         ),

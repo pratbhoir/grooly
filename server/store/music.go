@@ -242,15 +242,27 @@ func (s *Store) Genres(uid int64) ([]Group, error) {
 		"select s.genre,count(*) n from song s where s.genre<>'' and "+can(uid)+" group by 1 order by n desc,1")
 }
 
-func (s *Store) LikeSong(uid, id int64, on bool, now int64) error {
+// LikeSong makes a song a favourite since at. One that already is keeps its place in the list.
+func (s *Store) LikeSong(uid, id, at int64) error {
 	if _, err := s.Song(uid, id); err != nil {
 		return err
 	}
-	if !on {
-		now = 0
-	}
-	_, err := s.w.Exec("insert into user_song(user_id,song_id,liked) values(?,?,?) on conflict do update set liked=excluded.liked", uid, id, now)
+	_, err := s.w.Exec("insert into user_song(user_id,song_id,liked) values(?,?,?) on conflict do update set liked=excluded.liked where liked=0", uid, id, at)
 	return err
+}
+
+// UnlikeSong says since when the song was a favourite, so that undoing it can give its place back.
+func (s *Store) UnlikeSong(uid, id int64) (was int64, err error) {
+	if _, err = s.Song(uid, id); err != nil {
+		return
+	}
+	if err = s.w.QueryRow("select liked from user_song where user_id=? and song_id=?", uid, id).Scan(&was); errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	} else if err != nil {
+		return
+	}
+	_, err = s.w.Exec("update user_song set liked=0 where user_id=? and song_id=?", uid, id)
+	return
 }
 
 func (s *Store) LikeAlbum(uid, id int64, on bool, now int64) (err error) {

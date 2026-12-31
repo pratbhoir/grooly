@@ -96,7 +96,7 @@ def build():
             id = str(1001 + len(songs))
             songs[id] = {
                 "id": id, "title": name, "album": title, "albumId": a["id"], "artist": artist, "artistId": who["id"],
-                "ms": 1000 * (14 if name in ("Salt", "Wire") else 95 + (n * 37 + i * 53) % 170), "kbps": 352, "disc": i // per + 1, "no": i % per + 1,
+                "ms": 1000 * (14 if name in ("Salt", "Wire") else 95 + (n * 37 + i * 53) % 170), "kbps": 352, "genre": "Indie", "lang": "English", "year": year, "disc": i // per + 1, "no": i % per + 1,
                 "path": f"/music/{artist}/{title}/{i + 1:02d} {name}.{'flac' if name == 'Paper' else 'wav'}", "playable": True,
             }
     return albums, songs, {a["id"]: a for a in artists.values()}
@@ -106,6 +106,40 @@ ALB, SONGS, ART = build()
 _s = list(SONGS)
 LISTS = {"1": {"name": "Sunday morning", "pinned": False, "items": []}, "2": {"name": "Late drive home", "pinned": True, "items": []}}
 _count = [2]
+
+
+EDITS = {}
+
+
+def details(s):
+    name = s["path"].split("/")[-1].rsplit(".", 1)[0]
+    has = {"title": s["title"], "artist": s["artist"], "album": s["album"], "albumArtist": ALB[s["albumId"]]["artist"], "year": s["year"], "no": s["no"], "disc": s["disc"], "genre": s["genre"], "lang": s["lang"]}
+    return {"fields": {k: {"value": str(v), "from": "file", "file": name[3:] if k == "title" else ""} for k, v in has.items()}, "ms": s["ms"], "size": 4000000, "kbps": s["kbps"], "format": "wav", "cover": "file", "words": "", "lines": 0}
+
+
+def edit(ids, set, numbers):
+    """Renames songs like the real server: a whole album keeps its id, a single song moves to another album."""
+    l = [SONGS[i] for i in ids]
+    before = [(s, dict(s)) for s in l], [(a, dict(a)) for a in ALB.values()], dict(ALB)
+    home = ALB[l[0]["albumId"]]
+    for s in l:
+        s.update({k: int(v or 0) if k in ("year", "no", "disc") else v for k, v in set.items() if k != "albumArtist"})
+        if numbers: s["no"] = int(s["path"].split("/")[-1][:2])
+    if "album" in set:
+        twin = next((a for a in ALB.values() if a["name"] == set["album"] and a is not home), None)
+        if len(l) == len(of_album(home["id"])) and not twin: home["name"] = set["album"]
+        else:
+            if not twin: twin = ALB[id] = home | {"id": (id := str(900 + len(EDITS))), "name": set["album"]}
+            for s in l: s["albumId"] = twin["id"]
+            if not of_album(home["id"]): del ALB[home["id"]]
+    EDITS[id := number()] = before
+    return {"id": id, "songs": len(l)}
+
+
+def unedit(id):
+    songs, albums, all = EDITS.pop(id)
+    for x, was in songs + albums: x.clear(); x.update(was)
+    ALB.clear(); ALB.update(all)
 
 
 def number():
@@ -294,6 +328,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send([show(x, kind) for x in l[skip:skip + limit]])
             case ("PUT" | "DELETE"), ("songs" | "albums" | "artists") as kind, id, "like":
                 (LIKED.add if method == "PUT" else LIKED.discard)((kind, id))
+            case "GET", "songs", id, "details" if id in SONGS: return self.send(details(SONGS[id]))
+            case "POST", "songs", "these": return self.send(songs(SONGS[i] for i in body["ids"] if i in SONGS))
+            case ("POST", "details") | ("POST", "changes", _, "undo") if not OPTS["owner"]: return self.no(403, "Only the owner of the server can do this.")
+            case "POST", "details":
+                if body["set"].get("year", "0") > "2200": return self.no(400, f'"{body["set"]["year"]}" is not a number Grooly can use here.')
+                return self.send(edit(body["ids"], body["set"], body["numbers"]))
+            case "POST", "changes", id, "undo" if id in EDITS: unedit(id)
             case "GET", "albums", id if id in ALB: return self.send({"album": show(ALB[id], "albums"), "songs": songs(of_album(id))})
             case "GET", "artists", id if id in ART:
                 theirs = [a for a in ALB.values() if a["artistId"] == id]

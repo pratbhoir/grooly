@@ -9,14 +9,14 @@ import '../player/player.dart';
 
 const gutter = 16.0;
 
-void say(BuildContext context, String text, {String? action, VoidCallback? onAction}) {
+void say(BuildContext context, String text, {String? action, VoidCallback? onAction, int seconds = 3}) {
   if (!context.mounted) return;
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
     ..showSnackBar(
       SnackBar(
         content: Text(text),
-        duration: const Duration(seconds: 3),
+        duration: Duration(seconds: seconds),
         persist: false,
         action: action == null ? null : SnackBarAction(label: action, onPressed: onAction!),
       ),

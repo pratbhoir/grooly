@@ -310,7 +310,7 @@ class GroupArt extends StatelessWidget {
         'folder' => const FolderArt(),
         'artist' => ArtistPhoto(image: group.image, name: group.title),
         'favourites' => const HeartArt(),
-        'playlist' => PlaylistArt([for (final i in group.image.split(' ')) if (i.isNotEmpty) i], title: group.title),
-        _ => Cover(image: group.image, albumId: group.key, title: group.title, size: 54),
+        'playlist' => PlaylistArt([for (final i in group.image.split(' ')) if (i.isNotEmpty) i]),
+        _ => Cover(image: group.image, albumId: group.key, size: 54),
       };
 }

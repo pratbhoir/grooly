@@ -6,6 +6,7 @@
   import CheckAgain from '../parts/CheckAgain.svelte'
   import Cover from '../parts/Cover.svelte'
   import Glow from '../parts/Glow.svelte'
+  import HeartCover from '../parts/HeartCover.svelte'
   import Icon from '../parts/Icon.svelte'
   import Seek from '../parts/Seek.svelte'
   import Script from '../parts/Script.svelte'
@@ -15,6 +16,15 @@
   let tab = $state<'Lyrics' | 'Next'>(location.search === '?next' ? 'Next' : 'Lyrics')
   const s = $derived(player.song)
   $effect(() => { if (s) lyrics.load(s.id); else router.go('/', true) })
+  let heart = $state<HTMLElement>(), flying = $state(false)
+  function press(s: Song) { // the button; the first time, it mentions the quicker way
+    likes.toggle(s)
+    if (!likes.is(s)) return
+    try { if (localStorage.getItem('grooly.twice')) return; localStorage.setItem('grooly.twice', '1') } catch { return }
+    notes.say(matchMedia('(pointer: coarse)').matches ? 'Tip: double-tap the cover to do this' : 'Tip: double-click the cover to do this')
+  }
+  // Where the music comes from, without saying anything twice.
+  const from = $derived.by(() => { const f = player.from; return f && { ...f, kind: f.kind === 'list' ? '' : f.kind, title: f.kind === 'search' ? f.title.replace(/^Search: /, '') : f.title } })
   let box = $state<HTMLElement>(), held = 0
   $effect(() => { // keep the sung line in view, unless the person is reading elsewhere
     const el = box?.querySelector<HTMLElement>(`[data-i="${lyrics.now}"]`)
@@ -77,13 +87,13 @@
 {#if s}
 <div class="app full">
   <Glow id={s.albumId} full />
-  <header><button type="button" class="i b" aria-label="Close the player" onclick={() => router.back()}><Icon name="down" size={28} /></button><div class="from">{#if player.from}<p>Playing from {player.from.kind}</p><a class="cut" href={player.from.href}>{player.from.title}</a>{/if}</div><div class="ends2"><Sleep wide size={24} box={48} /><CastButton size={24} box={48} /><button type="button" class="i b" aria-label="More" aria-haspopup="menu" onclick={(e) => over.open(e, songMenu(s))}><Icon name="more" /></button></div></header>
+  <header><button type="button" class="i b" aria-label="Close the player" onclick={() => router.back()}><Icon name="down" size={28} /></button><div class="from">{#if from}<p>Playing from {from.kind}</p><a class="cut" href={from.href}>{from.title}</a>{/if}</div><div class="ends2"><Sleep wide size={24} box={48} /><CastButton size={24} box={48} /><button type="button" class="i b" aria-label="More" aria-haspopup="menu" onclick={(e) => over.open(e, songMenu(s))}><Icon name="more" /></button></div></header>
   <main>
     <section class="left" aria-label="Player">
-      <div class="art"><Cover id={s.albumId} size="100%" r={12} lazy={false} shadow /></div>
-      <div class="row" style="flex-wrap:nowrap"><div style="flex:1;min-width:0"><h1 class="cut">{s.title}</h1><a class="cut by" href="/artist/{s.artistId}">{s.artist}</a></div>{#if !me.guest}<button type="button" class="i b" aria-label={likes.is(s) ? 'Remove from favourites' : 'Add to favourites'} onclick={() => likes.toggle(s)}><Icon name={likes.is(s) ? 'heartf' : 'heart'} size={28} /></button>{/if}</div>
+      <div class="art"><HeartCover of={s.id} on={likes.is(s)} toggle={me.guest ? undefined : () => likes.toggle(s)} button={heart} bind:flying><Cover id={s.albumId} size="100%" r={10} lazy={false} shadow /></HeartCover></div>
+      <div class="row" style="flex-wrap:nowrap"><div style="flex:1;min-width:0"><h1 class="cut">{s.title}</h1><a class="cut by" href="/artist/{s.artistId}">{s.artist}</a></div>{#if !me.guest}<button type="button" class="i b" aria-label={likes.is(s) ? 'Remove from favourites' : 'Add to favourites'} bind:this={heart} onclick={() => press(s)}><Icon name={likes.is(s) && !flying ? 'heartf' : 'heart'} size={28} /></button>{/if}</div>
       <div><Seek h={5} /><div class="ends"><span>{clock(player.time)}</span><span>{clock(player.length)}</span></div></div>
-      <div class="keys"><button type="button" class="i b" class:on={player.shuffle} aria-label="Shuffle" aria-pressed={player.shuffle} onclick={() => player.setShuffle(!player.shuffle)}><Icon name="shuffle" /></button><button type="button" class="i b" aria-label="Previous song" onclick={() => player.prev()}><Icon name="prev" size={32} /></button><button type="button" class="i solid" style="width:76px;height:76px" aria-label={player.playing ? 'Pause' : 'Play'} onclick={() => player.toggle()}><Icon name={player.playing ? 'pause' : 'play'} size={38} /></button><button type="button" class="i b" aria-label="Next song" onclick={() => player.next()}><Icon name="next" size={32} /></button><button type="button" class="i b" class:on={player.repeat !== 'off'} aria-label="Repeat: {player.repeat === 'one' ? 'this song' : player.repeat}" onclick={() => { player.repeat = repeats[player.repeat]; player.save() }}><Icon name={player.repeat === 'one' ? 'repeat1' : 'repeat'} /></button></div>
+      <div class="keys"><button type="button" class="i b" class:on={player.shuffle} aria-label="Shuffle" aria-pressed={player.shuffle} onclick={() => player.setShuffle(!player.shuffle)}><Icon name="shuffle" /></button><button type="button" class="i b" aria-label="Previous song" onclick={() => player.prev()}><Icon name="prev" size={32} /></button><button type="button" class="i solid" style="width:76px;height:76px" aria-label={player.playing ? 'Pause' : 'Play'} onclick={() => player.toggle()}><Icon name={player.playing ? 'pause' : 'play'} size={38} /></button><button type="button" class="i b" aria-label="Next song" disabled={player.ended} onclick={() => player.next()}><Icon name="next" size={32} /></button><button type="button" class="i b" class:on={player.repeat !== 'off'} aria-label="Repeat: {player.repeat === 'one' ? 'this song' : player.repeat}" onclick={() => { player.repeat = repeats[player.repeat]; player.save() }}><Icon name={player.repeat === 'one' ? 'repeat1' : 'repeat'} /></button></div>
       {#if player.cast.speaker}<button type="button" class="p there" aria-haspopup="dialog" onclick={() => (over.cast = true)}><Icon name={player.cast.speaker.kind} size={20} /><span class="cut">{player.cast.state === 'connecting' ? 'Connecting to' : 'Playing on'} {player.cast.speaker.name}</span></button>{/if}
     </section>
     <section class="right2">

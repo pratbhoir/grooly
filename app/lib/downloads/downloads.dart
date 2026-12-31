@@ -42,8 +42,8 @@ class Saved {
 
   String get fileName => '${track.id}.${kind.isNotEmpty ? kind : track.type.isEmpty ? 'audio' : track.type}';
 
-  Saved copyWith({SaveState? state, Set<String>? groups, int? size, double? progress, String? error, int? at, String? kind}) => Saved(
-        track: track,
+  Saved copyWith({Track? track, SaveState? state, Set<String>? groups, int? size, double? progress, String? error, int? at, String? kind}) => Saved(
+        track: track ?? this.track,
         state: state ?? this.state,
         groups: groups ?? this.groups,
         size: size ?? this.size,
@@ -276,6 +276,48 @@ class Downloads extends ValueNotifier<SavedState> {
   /// Downloads [tracks] under one name. Asking again adds only what is new or failed.
   Future<void> addGroup(String id, String title, String subtitle, String image, List<Track> tracks) =>
       _add(tracks, id, SavedGroup(id, title, subtitle, image, {for (final t in tracks) t.id}.toList()));
+
+  /// The albums that downloaded albums belong to once their songs are called [names].
+  Set<String> albumsOf(Map<String, Track> names) => {
+        for (final g in value.groups.values)
+          if (g.kind == 'album' && g.ids.any(names.containsKey)) ?_albumOf(g, names),
+      };
+
+  /// The one album all songs of [g] are in, or null when they are in several.
+  String? _albumOf(SavedGroup g, Map<String, Track> names) {
+    final all = {for (final id in g.ids) ?(names[id] ?? value.songs[id]?.track)?.albumId};
+    return all.length == 1 ? all.first : null;
+  }
+
+  /// Songs were renamed. The files stay as they are.
+  void learn(Map<String, Track> names, Map<String, Album> albums) {
+    if (!names.keys.any(value.songs.containsKey)) return;
+    final songs = {
+      for (final MapEntry(:key, value: s) in value.songs.entries)
+        key: names[key] == null ? s : s.copyWith(track: s.track.named(names[key]!)),
+    };
+    final groups = <String, SavedGroup>{};
+    for (final g in value.groups.values) {
+      final a = g.kind == 'album' && g.ids.any(names.containsKey) ? albums[_albumOf(g, names)] : null;
+      if (a == null) {
+        groups[g.id] ??= g;
+        continue;
+      }
+      // Two downloaded albums that became one are one download.
+      final id = 'album:${a.id}', other = groups[id] ?? (id == g.id ? null : value.groups[id]);
+      groups[id] = SavedGroup(id, a.title, a.artistLine, a.image, {...?other?.ids, ...g.ids}.toList());
+      if (id == g.id) continue;
+      for (final MapEntry(:key, value: s) in songs.entries.toList()) {
+        if (s.groups.contains(g.id)) songs[key] = s.copyWith(groups: {...s.groups.where((x) => x != g.id), id});
+      }
+    }
+    _set(songs, groups);
+    unawaited(() async {
+      for (final t in names.values) {
+        if (value.has(t.id) && !_covers.contains(t.albumId)) await _extras(value.songs[t.id]!.track);
+      }
+    }());
+  }
 
   /// Bytes left under the storage limit, or null when there is none.
   int? get room {

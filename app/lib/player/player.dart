@@ -570,7 +570,7 @@ class GroolyPlayer extends BaseAudioHandler with SeekHandler {
   Future<void> addToQueue(Track t) => _insert(t, now.value.queue.length);
 
   Future<void> _insert(Track t, int at) async {
-    if (now.value.queue.isEmpty) return playAll([t], PlaySource('', 'Song', t.title));
+    if (now.value.queue.isEmpty) return playAll([t], PlaySource('', '', t.title));
     await _edit(() async {
       final e = Entry(_nextId++, t);
       final spot = min(at, now.value.queue.length);
@@ -673,6 +673,23 @@ class GroolyPlayer extends BaseAudioHandler with SeekHandler {
       for (final e in now.value.queue)
         e.track.id == id ? Entry(e.id, Track.of({...e.track.toJson(), 'liked': on})) : e,
     ]);
+    _remember(soon: true);
+  }
+
+  /// Songs were renamed. The music goes on; the lock screen shows the new names.
+  Future<void> learn(Map<String, Track> names) async {
+    if (!now.value.queue.any((e) => names.containsKey(e.track.id))) return;
+    await _edit(() async {
+      final n = now.value;
+      final next = [for (final e in n.queue) if (names[e.track.id] case final t?) Entry(e.id, e.track.named(t)) else e];
+      // An album that is played may have a new name, or be another album now.
+      final of = {for (final (i, e) in n.queue.indexed) if ('album:${e.track.albumId}' == n.source.code) next[i].track.albumId: next[i].track.album};
+      now.value = n.copyWith(
+        queue: next,
+        source: of.length == 1 ? PlaySource('album:${of.keys.first}', n.source.kind, of.values.first) : null,
+      );
+    });
+    _announce();
     _remember(soon: true);
   }
 

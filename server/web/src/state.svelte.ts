@@ -1,5 +1,6 @@
 import { Caster, type Remote, type Speaker, type Told } from './cast.svelte'
 import { apart, mix } from './mix'
+import { Turns } from './turns'
 import { cover, get, post, put, del, type Album, type Artist, type Playlist, type Song, type User } from './api'
 
 // ---------- Where we are
@@ -45,8 +46,10 @@ class Notes {
   say(text: string, act?: { label: string; run: () => void }) {
     const id = ++this.#n
     this.list = [...this.list.slice(-1), { id, text, act }]
-    setTimeout(() => (this.list = this.list.filter((x) => x.id !== id)), act ? 8000 : 4500)
+    setTimeout(() => this.drop(id), act ? 8000 : 4500)
+    return id
   }
+  drop(id: number) { this.list = this.list.filter((x) => x.id !== id) }
 }
 export const notes = new Notes()
 export const trying = async <T>(f: () => Promise<T>, done?: string): Promise<T | undefined> => {
@@ -99,10 +102,24 @@ export const me = new Me()
 class Likes {
   set = $state<Record<string, boolean>>({})
   is(s: { id: string; liked: boolean }) { return this.set[s.id] ?? s.liked }
-  async toggle(s: { id: string; liked: boolean }, kind: 'songs' | 'albums' | 'artists' = 'songs') {
+  #turns = new Turns()
+  #said: Record<string, number> = {} // the message that offers Undo, which goes once the song is back
+  #was: Record<string, number> = {} // since when a song taken out was a favourite
+  toggle(s: { id: string; liked: boolean; title?: string }, kind: 'songs' | 'albums' | 'artists' = 'songs') {
     const on = !this.is(s)
-    this.set[s.id] = on
-    try { await (on ? put : del)(`/${kind}/${s.id}/like`) } catch (e) { this.set[s.id] = !on; notes.say((e as Error).message) }
+    if (!on && kind === 'songs') this.#said[s.id] = notes.say(`Removed “${s.title}” from favourites`, { label: 'Undo', run: () => { if (!this.is(s)) this.#save(s.id, kind, true, true) } })
+    return this.#save(s.id, kind, on)
+  }
+  // back: Undo gives a song its old place in the list.
+  async #save(id: string, kind: string, on: boolean, back = false) {
+    const path = `/${kind}/${id}/like`
+    if (on) notes.drop(this.#said[id])
+    try {
+      await this.#turns.set(kind + id, on, async () => {
+        if (on) await put(path + (back && this.#was[id] ? '?was=' + this.#was[id] : ''))
+        else this.#was[id] = (await del<{ was?: number }>(path)).was || this.#was[id]
+      }, (v) => (this.set[id] = v))
+    } catch (e) { notes.say('Favourite not changed. ' + (e as Error).message) }
   }
 }
 export const likes = new Likes()
@@ -499,6 +516,7 @@ class Player {
     } else if (this.repeat === 'one') this.jump(this.index)
     else this.next(true)
   }
+  ended = $derived(this.index >= this.queue.length - 1 && this.repeat !== 'all') // nothing comes next
   next(end = false) {
     if (this.index < this.queue.length - 1) this.jump(this.index + 1)
     else if (this.repeat === 'all' && this.queue.length) this.jump(0)

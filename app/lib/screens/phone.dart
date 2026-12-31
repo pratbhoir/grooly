@@ -315,7 +315,7 @@ class PhoneListScreen extends ConsumerWidget {
                   decoration: const BoxDecoration(
                     boxShadow: [BoxShadow(color: Color(0x73000000), blurRadius: 44, offset: Offset(0, 18))],
                   ),
-                  child: Cover(image: album.image, albumId: id, title: name, size: 208, radius: 8),
+                  child: Cover(image: album.image, albumId: id, size: 208, radius: 8),
                 ),
               ),
             if (kind == 'artist') Center(child: ArtistPhoto(image: '', name: name, size: 132)),

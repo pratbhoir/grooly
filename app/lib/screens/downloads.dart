@@ -179,7 +179,7 @@ class _Active extends ConsumerWidget {
 
     return Column(children: [
       ItemRow(
-        art: Cover(image: s.track.image, albumId: s.track.albumId, title: s.track.album, size: 54),
+        art: Cover(image: s.track.image, albumId: s.track.albumId, size: 54),
         title: s.track.title,
         subtitle: switch (s.state) {
           SaveState.waiting => wifi ? 'Waiting for its turn or Wi-Fi' : 'Waiting for its turn',

@@ -41,7 +41,7 @@ class MiniPlayer extends ConsumerWidget {
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(16, 9, 8, 9),
                     child: Row(children: [
-                      Cover(image: track.image, albumId: track.albumId, title: track.album, size: 46),
+                      Cover(image: track.image, albumId: track.albumId, size: 46),
                       const SizedBox(width: 14),
                       Expanded(
                         child: AnimatedSwitcher(

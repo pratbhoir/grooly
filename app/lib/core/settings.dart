@@ -5,7 +5,7 @@ import 'quality.dart';
 
 @immutable
 class Settings {
-  const Settings({this.wifiOnly = true, this.limitGb = 10, this.saveLyrics = true, this.letters = false, this.history = true, this.lyricSize = 27, this.recent = const [], this.hidden = const [], this.fade = false, this.fadeSeconds = 6, this.even = true, this.skip = false, this.apart = true, this.wifi = Quality.original, this.mobile = Quality.normal, this.keep = Quality.original});
+  const Settings({this.wifiOnly = true, this.limitGb = 10, this.saveLyrics = true, this.letters = false, this.history = true, this.lyricSize = 27, this.recent = const [], this.hidden = const [], this.fade = false, this.fadeSeconds = 6, this.even = true, this.skip = false, this.apart = true, this.heartTip = false, this.wifi = Quality.original, this.mobile = Quality.normal, this.keep = Quality.original});
   final bool wifiOnly, saveLyrics;
 
   /// Whether Punjabi, Hindi and Gujarati lyrics are written in English letters.
@@ -34,6 +34,9 @@ class Settings {
   /// Whether shuffling keeps songs of one artist apart.
   final bool apart;
 
+  /// Whether the player has mentioned tapping the cover twice.
+  final bool heartTip;
+
   /// What is streamed on Wi-Fi, on mobile data, and what new downloads are.
   final Quality wifi;
   final Quality mobile;
@@ -45,7 +48,7 @@ class Settings {
   /// Recent searches, newest first.
   final List<String> recent;
 
-  Settings copyWith({bool? wifiOnly, int? limitGb, bool? saveLyrics, bool? letters, bool? history, int? lyricSize, List<String>? recent, List<String>? hidden, bool? fade, int? fadeSeconds, bool? even, bool? skip, bool? apart, Quality? wifi, Quality? mobile, Quality? keep}) => Settings(
+  Settings copyWith({bool? wifiOnly, int? limitGb, bool? saveLyrics, bool? letters, bool? history, int? lyricSize, List<String>? recent, List<String>? hidden, bool? fade, int? fadeSeconds, bool? even, bool? skip, bool? apart, bool? heartTip, Quality? wifi, Quality? mobile, Quality? keep}) => Settings(
         wifiOnly: wifiOnly ?? this.wifiOnly,
         limitGb: limitGb ?? this.limitGb,
         saveLyrics: saveLyrics ?? this.saveLyrics,
@@ -59,6 +62,7 @@ class Settings {
         even: even ?? this.even,
         skip: skip ?? this.skip,
         apart: apart ?? this.apart,
+        heartTip: heartTip ?? this.heartTip,
         wifi: wifi ?? this.wifi,
         mobile: mobile ?? this.mobile,
         keep: keep ?? this.keep,
@@ -78,6 +82,7 @@ class Settings {
         'even': even,
         'skip': skip,
         'apart': apart,
+        'heartTip': heartTip,
         'wifi': wifi.name,
         'mobile': mobile.name,
         'keep': keep.name,
@@ -98,6 +103,7 @@ class Settings {
           even: j['even'] != false,
           skip: j['skip'] == true,
           apart: j['apart'] != false,
+          heartTip: j['heartTip'] == true,
           wifi: Quality.of(j['wifi'], Quality.original),
           mobile: Quality.of(j['mobile'], Quality.normal),
           keep: Quality.of(j['keep'], Quality.original),

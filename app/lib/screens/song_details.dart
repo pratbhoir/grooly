@@ -6,9 +6,13 @@ import '../core/models.dart';
 import '../core/theme.dart';
 import '../widgets/common.dart';
 import '../widgets/page.dart';
+import 'edit_songs.dart';
 
 final _detailsProvider = FutureProvider.autoDispose.family<Map<String, dynamic>, String>(
-  (ref, id) => ref.watch(appProvider).api.songDetails(id),
+  (ref, id) {
+    ref.watch(libraryProvider);
+    return ref.watch(appProvider).api.songDetails(id);
+  },
 );
 
 /// What the server knows about a song, and where each value came from.
@@ -94,13 +98,13 @@ List<(String, String, String)> detailRows(Map<String, dynamic> d) {
   ];
 }
 
-class _Sheet extends StatelessWidget {
+class _Sheet extends ConsumerWidget {
   const _Sheet(this.id, this.d);
   final String id;
   final Map<String, dynamic> d;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final fields = d['fields'] is Map ? d['fields'] as Map : const {};
     String value(String k) => fields[k] is Map ? '${(fields[k] as Map)['value'] ?? ''}' : '';
     final under = [value('artist'), value('album')].where((s) => s.isNotEmpty).join(' · ');
@@ -130,7 +134,21 @@ class _Sheet extends StatelessWidget {
             ),
           ),
         const SizedBox(height: 16),
-        Text('To correct these, the owner uses Grooly on the web.', style: Type.second.copyWith(fontSize: 13)),
+        if (ref.watch(mayEditProvider))
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Pill('Edit details', icon: Icons.edit_outlined, onTap: () async {
+              final app = ref.read(appProvider);
+              try {
+                final t = (await app.api.songsById([id])).firstOrNull;
+                if (t != null && context.mounted) editSong(context, t);
+              } on Exception catch (e) {
+                if (context.mounted) say(context, '$e');
+              }
+            }),
+          )
+        else
+          Text('Only the owner of the server can correct these.', style: Type.second.copyWith(fontSize: 13)),
       ]),
     );
   }

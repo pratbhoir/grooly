@@ -148,7 +148,7 @@ class _Hero extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final url = ref.watch(appProvider).api.artistUrl(artist.image, large: true);
-    final drawn = DrawnCover(seed: artist.name, title: artist.name);
+    final drawn = DrawnFace(artist.name, id: artist.id);
     return SizedBox(
       height: 360,
       child: Stack(fit: StackFit.expand, children: [

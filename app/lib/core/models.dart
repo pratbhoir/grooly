@@ -75,6 +75,25 @@ class Track {
         number: _i(j['no']),
       );
 
+  /// This song with the names and numbers of [n]. What belongs to this copy stays: its file, its
+  /// place in a list and whether it is a favourite.
+  Track named(Track n) => Track(
+        id: id,
+        title: n.title,
+        album: n.album,
+        albumId: n.albumId,
+        artists: n.artists,
+        seconds: seconds,
+        filepath: filepath,
+        image: n.image,
+        bitrate: bitrate,
+        favorite: favorite,
+        why: why,
+        disc: n.disc,
+        number: n.number,
+        item: item,
+      );
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'title': title,
@@ -89,6 +108,19 @@ class Track {
         'disc': disc,
         'no': number,
       };
+}
+
+/// The details of one song or of an album's songs, ready to be changed.
+class Editing {
+  const Editing(this.ids, this.values, {this.files = const {}, this.mixed = const {}});
+  final List<String> ids;
+  final Map<String, String> values;
+
+  /// What the file says, where that is known.
+  final Map<String, String> files;
+
+  /// The fields in which the songs differ.
+  final Set<String> mixed;
 }
 
 class Album {

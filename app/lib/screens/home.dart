@@ -372,7 +372,7 @@ class _JumpGrid extends StatelessWidget {
                 child: InkWell(
                   onTap: () => openAlbum(context, a.id),
                   child: Row(children: [
-                    Cover(image: a.image, albumId: a.id, title: a.title, size: height, radius: 0),
+                    Cover(image: a.image, albumId: a.id, size: height, radius: 0),
                     Expanded(
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -404,7 +404,7 @@ class _MixCard extends StatelessWidget {
           onTap: () => openPlaylist(context, list.id),
           onLongPress: () => showPlaylistMenu(context, list),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 2, children: [
-            PlaylistArt(list.images, title: list.name, size: 148, radius: 8),
+            PlaylistArt(list.images, size: 148, radius: 8),
             const SizedBox(height: 6),
             Text(list.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: Type.title),
             Text(list.note, maxLines: 2, overflow: TextOverflow.ellipsis, style: Type.second),

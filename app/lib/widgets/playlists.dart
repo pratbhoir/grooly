@@ -17,25 +17,19 @@ PlaySource playlistSource(Playlist p) => PlaySource('playlist:${p.id}', 'playlis
 
 /// The covers of its first four albums.
 class PlaylistArt extends StatelessWidget {
-  const PlaylistArt(this.images, {super.key, required this.title, this.size = 54, this.radius = 4});
+  const PlaylistArt(this.images, {super.key, this.size = 54, this.radius = 4});
   final List<String> images;
-  final String title;
   final double size, radius;
 
   @override
   Widget build(BuildContext context) {
     Widget cover(String image, double size) =>
-        Cover(image: image, albumId: image, title: title, size: size, radius: 0);
+        Cover(image: image, albumId: image, size: size, radius: 0);
     final half = size / 2;
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
       child: images.isEmpty
-          ? Container(
-              width: size,
-              height: size,
-              color: Shade.raised,
-              child: Icon(Icons.queue_music_rounded, size: size * .48, color: const Color(0xFFD8D8D8)),
-            )
+          ? SizedBox.square(dimension: size, child: const DrawnCover(''))
           : images.toSet().length == 1 || images.length < 4
               ? cover(images.first, size)
               : Column(mainAxisSize: MainAxisSize.min, children: [
@@ -57,7 +51,7 @@ class PlaylistRow extends ConsumerWidget {
       return (h.where(d.has).length, h.length);
     }));
     return ItemRow(
-      art: PlaylistArt(list.images, title: list.name),
+      art: PlaylistArt(list.images),
       title: list.name,
       subtitle: have < all
           ? '$have of $all on this phone'
@@ -145,7 +139,7 @@ class _PlaylistMenu extends ConsumerWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
             child: MenuHead(
-              art: PlaylistArt(list.images, title: list.name),
+              art: PlaylistArt(list.images),
               title: list.name,
               subtitle: plural(list.count, 'song'),
             ),
@@ -346,7 +340,7 @@ class _AddSheet extends ConsumerWidget {
               for (final l in all)
                 if (l.id != except)
                   ItemRow(
-                    art: PlaylistArt(l.images, title: l.name),
+                    art: PlaylistArt(l.images),
                     title: l.name,
                     subtitle: plural(l.count, 'song'),
                     onTap: () {

@@ -25,7 +25,7 @@
         <span class="hide"><button type="button" class="i" aria-label="Previous song" onclick={() => player.prev()}><Icon name="prev" /></button></span>
         {#if cast.on}<span class="phone"><CastButton /></span>{/if}
         <button type="button" class="i solid pp" class:waiting={player.waiting && player.playing} aria-label={player.playing ? 'Pause' : 'Play'} onclick={() => player.toggle()}><Icon name={player.playing ? 'pause' : 'play'} /></button>
-        <button type="button" class="i" aria-label="Next song" onclick={() => player.next()}><Icon name="next" /></button>
+        <button type="button" class="i" aria-label="Next song" disabled={player.ended} onclick={() => player.next()}><Icon name="next" /></button>
         <span class="hide"><button type="button" class="i" class:on={player.repeat !== 'off'} aria-label="Repeat: {player.repeat === 'one' ? 'this song' : player.repeat}" onclick={() => { player.repeat = repeats[player.repeat]; player.save() }}><Icon name={player.repeat === 'one' ? 'repeat1' : 'repeat'} size={20} /></button></span>
       </div>
       <div class="time"><span>{clock(player.time)}</span><Seek /><span>{clock(player.length)}</span></div>

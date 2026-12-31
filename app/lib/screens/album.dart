@@ -14,6 +14,7 @@ import '../widgets/page.dart';
 import '../widgets/playlists.dart';
 import '../widgets/rows.dart';
 import '../widgets/track_menu.dart';
+import 'edit_songs.dart';
 
 class AlbumScreen extends ConsumerWidget {
   const AlbumScreen(this.id, {super.key});
@@ -27,6 +28,24 @@ class AlbumScreen extends ConsumerWidget {
       title: page.value?.album.title ?? group?.title ?? '',
       tint: page.value == null ? null : (id, page.value!.album.image),
       showTitleAfter: 260,
+      actions: [
+        if (page.value case final a? when ref.watch(mayEditProvider))
+          PopupMenuButton<VoidCallback>(
+            tooltip: 'Album options',
+            color: Shade.raised,
+            icon: const Icon(Icons.more_vert_rounded),
+            onSelected: (f) => f(),
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                value: () => editAlbum(context, a.album),
+                child: const Row(mainAxisSize: MainAxisSize.min, spacing: 14, children: [
+                  Icon(Icons.edit_outlined, size: 22),
+                  Flexible(child: Text('Edit details')),
+                ]),
+              ),
+            ],
+          ),
+      ],
       slivers: [
         if (page.value case final a?)
           ..._content(context, ref, a)
@@ -62,7 +81,7 @@ class AlbumScreen extends ConsumerWidget {
               decoration: const BoxDecoration(
                 boxShadow: [BoxShadow(color: Color(0x73000000), blurRadius: 44, offset: Offset(0, 18))],
               ),
-              child: Cover(image: a.album.image, albumId: id, title: a.album.title, size: 208, radius: 8),
+              child: Cover(image: a.album.image, albumId: id, size: 208, radius: 8),
             ),
           ),
           Padding(
@@ -147,7 +166,7 @@ class AlbumScreen extends ConsumerWidget {
     return [
       SliverToBoxAdapter(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Center(child: Cover(image: g.image, albumId: id, title: g.title, size: 208, radius: 8)),
+          Center(child: Cover(image: g.image, albumId: id, size: 208, radius: 8)),
           Padding(padding: const EdgeInsets.fromLTRB(gutter, 20, gutter, 4), child: Text(g.title, style: Type.page)),
           Padding(padding: const EdgeInsets.symmetric(horizontal: gutter), child: Text(g.subtitle, style: Type.second)),
           ActionBar(tracks: tracks, source: source),

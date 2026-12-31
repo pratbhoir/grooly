@@ -16,6 +16,7 @@ const _months = [
 ];
 
 final _listeningProvider = FutureProvider.autoDispose.family<Listening, String>((ref, period) {
+  ref.watch(libraryProvider);
   ref.watch(reachableProvider);
   return ref.watch(appProvider).api.listening(period);
 });
@@ -261,7 +262,7 @@ class _TopRow extends StatelessWidget {
           if (round)
             ArtistPhoto(image: t.cover, name: t.name, size: 52)
           else
-            Cover(image: t.cover, albumId: t.cover, title: t.name, size: 52),
+            Cover(image: t.cover, albumId: t.cover, size: 52),
           const SizedBox(width: 14),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 2, children: [

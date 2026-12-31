@@ -98,8 +98,18 @@ func (s *Server) music(user, member route) {
 	like := func(f func(uid, id int64, on bool, now int64) error, on bool) func(*ask) (any, error) {
 		return func(a *ask) (any, error) { return m{}, f(a.user.ID, a.id("id"), on, time.Now().UnixMilli()) }
 	}
-	member("PUT /api/v1/songs/{id}/like", like(s.db.LikeSong, true))
-	member("DELETE /api/v1/songs/{id}/like", like(s.db.LikeSong, false))
+	// Undo sends back the time that taking the song out returned.
+	member("PUT /api/v1/songs/{id}/like", func(a *ask) (any, error) {
+		at := time.Now().UnixMilli()
+		if was, err := strconv.ParseInt(a.q("was"), 10, 64); err == nil && was > 0 && was < at {
+			at = was
+		}
+		return m{}, s.db.LikeSong(a.user.ID, a.id("id"), at)
+	})
+	member("DELETE /api/v1/songs/{id}/like", func(a *ask) (any, error) {
+		was, err := s.db.UnlikeSong(a.user.ID, a.id("id"))
+		return m{"was": was}, err
+	})
 	member("PUT /api/v1/artists/{id}/like", like(s.db.LikeArtist, true))
 	member("DELETE /api/v1/artists/{id}/like", like(s.db.LikeArtist, false))
 	member("PUT /api/v1/albums/{id}/like", like(s.db.LikeAlbum, true))

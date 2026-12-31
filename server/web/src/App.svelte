@@ -60,7 +60,7 @@
   }
   const listens = $derived(!!me.user && !me.guest && !first)
   $effect(() => { if (!listens) return; hear(); const t = setInterval(hear, 60000); return () => clearInterval(t) })
-  $effect(() => { const s = player.song; document.title = s && player.playing ? `${s.title} · ${s.artist}` : `${names[at] ? names[at] + ' · ' : ''}Grooly` })
+  $effect(() => { const s = player.song; document.title = s && (player.playing || at === 'playing' || at === 'sing') ? `${s.title} · ${s.artist}` : `${names[at] ? names[at] + ' · ' : ''}Grooly` })
 </script>
 
 <svelte:window onkeydown={keys} />

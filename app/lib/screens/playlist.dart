@@ -228,7 +228,7 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen> {
           decoration: const BoxDecoration(
             boxShadow: [BoxShadow(color: Color(0x73000000), blurRadius: 44, offset: Offset(0, 18))],
           ),
-          child: PlaylistArt(list.images, title: list.name, size: 208, radius: 8),
+          child: PlaylistArt(list.images, size: 208, radius: 8),
         ),
       ),
       Padding(

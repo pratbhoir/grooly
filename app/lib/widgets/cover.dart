@@ -43,8 +43,8 @@ CacheManager coverCache = CacheManager(Config('covers', maxNrOfCacheObjects: 300
 
 /// A song or album cover, always square.
 class Cover extends ConsumerWidget {
-  const Cover({super.key, required this.image, required this.albumId, required this.title, this.size, this.radius = 4});
-  final String image, albumId, title;
+  const Cover({super.key, required this.image, required this.albumId, this.size, this.radius = 4});
+  final String image, albumId;
 
   /// Null fills the available width.
   final double? size;
@@ -58,11 +58,11 @@ class Cover extends ConsumerWidget {
     final box = LayoutBuilder(builder: (context, c) {
       final px = (size ?? c.maxWidth) * MediaQuery.devicePixelRatioOf(context);
       if (image.startsWith(phoneMark)) {
-        return _PhoneCover(image, px.round(), DrawnCover(seed: albumId, title: title));
+        return _PhoneCover(image, px.round(), DrawnCover(albumId));
       }
       final local = app.downloads.coverFor(albumId);
       final url = app.api.coverUrl(image, serverSize(px));
-      final drawn = DrawnCover(seed: albumId, title: title);
+      final drawn = DrawnCover(albumId);
       if (local != null) {
         return Image.file(local, fit: BoxFit.cover, cacheWidth: px.round(), gaplessPlayback: true, errorBuilder: (_, _, _) => drawn);
       }
@@ -109,32 +109,79 @@ class _PhoneCover extends ConsumerWidget {
   }
 }
 
-/// Stands in for a missing cover. The same album always gets the same one.
+BoxDecoration _drawn(double hue, double end) => BoxDecoration(
+      gradient: LinearGradient(
+        begin: const Alignment(-.5, -.87),
+        end: const Alignment(.5, .87),
+        colors: [HSLColor.fromAHSL(1, hue, .26, .27).toColor(), HSLColor.fromAHSL(1, hue, .30, end).toColor()],
+      ),
+    );
+
+/// Stands in for a missing cover: sound bars, in a colour that belongs to the
+/// album. The web client draws the same one.
 class DrawnCover extends StatelessWidget {
-  const DrawnCover({super.key, required this.seed, required this.title});
-  final String seed, title;
+  const DrawnCover(this.album, {super.key});
+  final String album;
 
   @override
   Widget build(BuildContext context) {
-    final n = seed.codeUnits.fold(7, (a, c) => (a * 31 + c) & 0x3fffffff);
-    final hue = (n % 360).toDouble();
-    final letter = title.trim().isEmpty ? '' : title.trim().characters.first.toUpperCase();
+    final hue = hueOf(album);
     return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            HSLColor.fromAHSL(1, hue, .22, .34).toColor(),
-            HSLColor.fromAHSL(1, (hue + 40) % 360, .28, .16).toColor(),
-          ],
-        ),
-      ),
-      child: FractionallySizedBox(
-        widthFactor: .44,
-        heightFactor: .44,
-        child: FittedBox(
-          child: Text(letter, style: const TextStyle(color: Color(0xCCFFFFFF), fontWeight: FontWeight.w700)),
+      decoration: _drawn(hue, .11),
+      child: SizedBox.expand(child: CustomPaint(painter: _Bars(HSLColor.fromAHSL(1, hue, .24, .62).toColor()))),
+    );
+  }
+}
+
+class _Bars extends CustomPainter {
+  const _Bars(this.color);
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final unit = size.shortestSide * .38 / 24;
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 2.6 * unit
+      ..strokeCap = StrokeCap.round;
+    final c = size.center(Offset.zero);
+    for (final (x, top, end) in const [(6.0, 10.0, 14.0), (10.0, 7.0, 17.0), (14.0, 4.5, 19.5), (18.0, 9.0, 15.0)]) {
+      canvas.drawLine(c + Offset(x - 12, top - 12) * unit, c + Offset(x - 12, end - 12) * unit, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_Bars old) => old.color != color;
+}
+
+/// The first letters of up to two words of a name, without "The".
+String initials(String name) => [
+      for (final w in name.replaceFirst(RegExp('^the ', caseSensitive: false), '').split(RegExp(r'[\s-]+')))
+        ?RegExp(r'[\p{L}\p{N}]\p{M}*', unicode: true).stringMatch(w),
+    ].take(2).join().toUpperCase();
+
+/// Stands in for a missing picture of an artist. [id] gives the colour, as on
+/// the web; the name does where there is none.
+class DrawnFace extends StatelessWidget {
+  const DrawnFace(this.name, {super.key, this.id = ''});
+  final String name, id;
+
+  @override
+  Widget build(BuildContext context) {
+    final hue = hueOf(id.isEmpty ? name : id), text = initials(name);
+    return DecoratedBox(
+      decoration: _drawn(hue, .13),
+      child: Center(
+        child: FractionallySizedBox(
+          widthFactor: .56,
+          heightFactor: .4,
+          child: FittedBox(
+            child: Text(
+              text.isEmpty ? '?' : text,
+              textScaler: TextScaler.noScaling,
+              style: TextStyle(color: HSLColor.fromAHSL(1, hue, .30, .76).toColor(), fontWeight: FontWeight.w700),
+            ),
+          ),
         ),
       ),
     );
@@ -142,14 +189,14 @@ class DrawnCover extends StatelessWidget {
 }
 
 class ArtistPhoto extends ConsumerWidget {
-  const ArtistPhoto({super.key, required this.image, required this.name, this.size = 54});
-  final String image, name;
+  const ArtistPhoto({super.key, required this.image, required this.name, this.id = '', this.size = 54});
+  final String image, name, id;
   final double size;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final url = ref.watch(appProvider).api.artistUrl(image);
-    final drawn = DrawnCover(seed: name, title: name);
+    final drawn = DrawnFace(name, id: id);
     return ExcludeSemantics(
       child: ClipOval(
         child: SizedBox.square(
@@ -181,7 +228,7 @@ class LinkCover extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final api = ref.watch(appProvider).api;
     final url = api.linkPicture(picture);
-    final drawn = DrawnCover(seed: title, title: title);
+    final Widget drawn = round ? DrawnFace(title) : DrawnCover(picture);
     return ExcludeSemantics(
       child: ClipRRect(
         borderRadius: BorderRadius.circular(round ? size / 2 : 6),
@@ -208,16 +255,16 @@ class LinkCover extends ConsumerWidget {
 /// Colours are worked out once per cover and kept while the app is open.
 final tintProvider = FutureProvider.family<Tint, (String albumId, String image)>((ref, key) async {
   final app = ref.watch(appProvider);
-  final own = key.$2.startsWith(phoneMark);
+  final own = key.$2.startsWith(phoneMark), none = tintFor(key.$1);
   File? file = own ? await app.phone.cover(key.$2) : app.downloads.coverFor(key.$1);
-  if (own && file == null) return Tint.neutral;
+  if (own && file == null) return none;
   if (file == null) {
     final url = app.api.coverUrl(key.$2, 'medium');
-    if (url == null) return Tint.neutral;
+    if (url == null) return none;
     try {
       file = await coverCache.getSingleFile(url, headers: app.api.pictureHeaders);
     } on Exception {
-      return Tint.neutral;
+      return none;
     }
   }
   try {
@@ -228,7 +275,7 @@ final tintProvider = FutureProvider.family<Tint, (String albumId, String image)>
     codec.dispose();
     return tint;
   } on Exception {
-    return Tint.neutral;
+    return none;
   }
 });
 

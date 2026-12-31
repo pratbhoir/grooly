@@ -319,8 +319,14 @@ class Api {
     }
   }
 
-  Future<void> setFavorite(String type, String id, bool on) =>
-      _json(on ? 'PUT' : 'DELETE', '/${switch (type) { 'album' => 'albums', 'artist' => 'artists', _ => 'songs' }}/$id/like');
+  /// Taking a song out returns since when it was a favourite. Sent back as [was],
+  /// that gives it its old place in the list.
+  Future<int?> setFavorite(String type, String id, bool on, {int? was}) async {
+    final kind = switch (type) { 'album' => 'albums', 'artist' => 'artists', _ => 'songs' };
+    final r = await _json(on ? 'PUT' : 'DELETE', '/$kind/$id/like', query: was == null ? null : {'was': was});
+    final since = r is Map ? r['was'] : null;
+    return since is int && since > 0 ? since : null;
+  }
 
   // --- Search -------------------------------------------------------------
 
@@ -562,6 +568,52 @@ class Api {
       rethrow;
     }
   }
+
+  // --- Correcting names, for the owner ------------------------------------
+
+  Future<Editing> _editing(List<String> ids, {Map<String, Set<String>> have = const {}}) async {
+    if (ids.isEmpty) throw const ServerSaid(404, 'These songs are not here any more');
+    final Map<String, dynamic> d;
+    try {
+      d = _map(await _json('GET', '/songs/${ids.first}/details'));
+    } on ServerSaid catch (e) {
+      if (e.status == 404) throw const ServerSaid(404, 'This song is not here any more, or your Grooly server needs an update');
+      rethrow;
+    }
+    final values = <String, String>{}, files = <String, String>{}, mixed = <String>{};
+    if (d['fields'] case final Map<dynamic, dynamic> fields) {
+      for (final MapEntry(:key, :value) in fields.entries) {
+        if (value is! Map) continue;
+        final differs = (have['$key']?.length ?? 1) > 1;
+        if (differs) mixed.add('$key');
+        values['$key'] = differs ? '' : text(value['value']);
+        if (ids.length == 1) files['$key'] = text(value['file']);
+      }
+    }
+    return Editing(ids, values, files: files, mixed: mixed);
+  }
+
+  Future<Editing> editSong(String id) => _editing([id]);
+
+  Future<Editing> editAlbum(String id) async {
+    final songs = maps(_map(await _json('GET', '/albums/$id'))['songs']);
+    return _editing([for (final s in songs) text(s['id'])], have: {
+      for (final k in const ['artist', 'album', 'year', 'genre', 'lang']) k: {for (final s in songs) text(s[k])},
+    });
+  }
+
+  /// Changes the fields in [set]. The id takes the change back; it is "0" when nothing was different.
+  Future<({String id, int songs})> edit(List<String> ids, Map<String, String> set, {bool numbers = false}) async {
+    final j = _map(await _json('POST', '/details',
+        body: {'ids': ids, 'set': set, 'numbers': numbers}, patience: const Duration(seconds: 60)));
+    return (id: text(j['id']), songs: whole(j['songs']));
+  }
+
+  Future<void> undoEdit(String change) => _json('POST', '/changes/$change/undo', patience: const Duration(seconds: 60));
+
+  /// Songs by their ids, as they are called now.
+  Future<List<Track>> songsById(List<String> ids) async =>
+      maps(await _json('POST', '/songs/these', body: {'ids': ids})).map(readSong).toList();
 
   // --- Addresses ----------------------------------------------------------
 

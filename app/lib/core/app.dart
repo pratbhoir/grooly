@@ -28,6 +28,7 @@ import 'scan.dart';
 import 'session.dart';
 import 'settings.dart';
 import 'share.dart';
+import 'turns.dart';
 
 /// Everything that outlives a screen. Built once, before the first frame.
 class App with WidgetsBindingObserver {
@@ -270,20 +271,41 @@ class App with WidgetsBindingObserver {
 
   bool isFavorite(Track t) => favorites.value[t.id] ?? t.favorite;
 
-  Future<void> setFavorite(String type, String id, bool on) async {
-    void show(bool v) {
-      favorites.value = {...favorites.value, id: v};
-      if (type == 'track') player.setFavorite(id, v);
-    }
-
-    show(on);
+  /// Songs are called something else now. The queue, the downloads and the history learn the new
+  /// names, and every page reads its songs again. Gives the songs as they are now.
+  Future<List<Track>> namesChanged(List<String> ids) async {
     try {
-      await api.setFavorite(type, id, on);
+      final now = await api.songsById(ids);
+      final names = {for (final t in now) t.id: t};
+      await player.learn(names);
+      history.learn(names);
+      final albums = <String, Album>{};
+      for (final id in downloads.albumsOf(names)) {
+        albums[id] = (await api.album(id)).album;
+      }
+      downloads.learn(names, albums);
+      return now;
     } on Exception {
-      show(!on);
-      rethrow;
+      return const []; // The change itself is saved; the pages ask the server again.
+    } finally {
+      library.value++;
+      lists.value++;
     }
   }
+
+  final _turns = Turns();
+
+  /// Since when each song that was taken out had been a favourite.
+  final _was = <String, int>{};
+
+  /// [back] is for Undo: the song returns to its old place in the list.
+  Future<void> setFavorite(String type, String id, bool on, {bool back = false}) => _turns.set('$type/$id', on, () async {
+        final was = await api.setFavorite(type, id, on, was: back ? _was[id] : null);
+        if (!on && was != null) _was[id] = was;
+      }, (v) {
+        favorites.value = {...favorites.value, id: v};
+        if (type == 'track') player.setFavorite(id, v);
+      });
 }
 
 final appProvider = Provider<App>((_) => throw UnimplementedError('Set in main()'));
@@ -313,6 +335,9 @@ final adminProvider = FutureProvider<bool>((ref) {
   if (!ref.watch(reachableProvider)) throw const Unreachable();
   return ref.watch(appProvider).api.admin();
 });
+
+/// Whether to offer changes to what songs are called.
+final mayEditProvider = Provider<bool>((ref) => ref.watch(reachableProvider) && (ref.watch(adminProvider).value ?? false));
 
 /// Requests for music: the listener's own, and for the owner those that wait for an answer.
 final wishesProvider = FutureProvider.autoDispose<({List<Wish> mine, List<Wish> asked, List<Wish> all, bool owner})>((ref) async {
@@ -393,6 +418,7 @@ final folderProvider = FutureProvider.autoDispose.family<FolderPage, String>((re
   return ref.watch(appProvider).api.folder(path);
 });
 final favoriteSongsProvider = FutureProvider.autoDispose<List<Track>>((ref) {
+  ref.watch(libraryProvider);
   ref.watch(reachableProvider);
   return ref.watch(appProvider).api.favorites();
 });

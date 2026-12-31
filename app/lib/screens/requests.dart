@@ -482,7 +482,7 @@ class _RequestsScreenState extends ConsumerState<RequestsScreen> with Refreshing
             for (final t in w.found)
               ListTile(
                 contentPadding: const EdgeInsets.symmetric(horizontal: 20),
-                leading: Cover(image: t.image, albumId: t.albumId, title: t.album, size: 48),
+                leading: Cover(image: t.image, albumId: t.albumId, size: 48),
                 title: Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: Type.title),
                 subtitle: Text('${t.artistLine}, ${t.album}', maxLines: 1, overflow: TextOverflow.ellipsis, style: Type.second),
                 trailing: w.song == t.id ? const Icon(Icons.check_rounded) : null,
@@ -575,7 +575,7 @@ class _WantedRow extends StatelessWidget {
         padding: EdgeInsets.fromLTRB(gutter, 7, onOff == null ? gutter : 4, 7),
         child: Row(children: [
           if (hit != null)
-            Cover(image: hit.image, albumId: hit.albumId, title: hit.album, size: 48)
+            Cover(image: hit.image, albumId: hit.albumId, size: 48)
           else
             Container(
               width: 48,

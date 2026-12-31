@@ -38,7 +38,7 @@ class QueueScreen extends ConsumerWidget {
             Padding(
               padding: const EdgeInsets.fromLTRB(gutter, 6, 4, 10),
               child: Row(children: [
-                Cover(image: track.image, albumId: track.albumId, title: track.album, size: 46),
+                Cover(image: track.image, albumId: track.albumId, size: 46),
                 const SizedBox(width: 14),
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

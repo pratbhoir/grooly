@@ -31,6 +31,12 @@ class History extends ValueNotifier<List<Heard>> {
     set([Heard(t, at), ...rest.take(most - 1)]);
   }
 
+  /// Songs were renamed.
+  void learn(Map<String, Track> names) {
+    if (!value.any((h) => names.containsKey(h.track.id))) return;
+    set([for (final h in value) if (names[h.track.id] case final n?) Heard(h.track.named(n), h.at) else h]);
+  }
+
   void remove(Heard h) => set([for (final e in value) if (!identical(e, h)) e]);
 
   void set(List<Heard> all) {

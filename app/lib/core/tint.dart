@@ -21,6 +21,17 @@ class Tint {
   int get hashCode => Object.hash(main, glow);
 }
 
+/// The colour of an album or artist without a picture. The web client works it
+/// out the same way, so both show the same one.
+double hueOf(String id) => id.codeUnits.fold(217, (h, c) => (h * 31 + c) % 360).toDouble();
+
+/// What the page takes from an album without a cover.
+Tint tintFor(String album) {
+  if (album.isEmpty) return Tint.neutral;
+  final h = hueOf(album);
+  return Tint(readable(HSLColor.fromAHSL(1, h, .32, .24).toColor(), 7), readable(HSLColor.fromAHSL(1, h, .32, .34).toColor(), 4.5));
+}
+
 /// Reads the colours of [image] from a small copy.
 Future<Tint> tintOf(ui.Image image) async {
   final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);

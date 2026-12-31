@@ -106,7 +106,7 @@ class TrackRow extends ConsumerWidget {
       );
     } else {
       lead = Stack(alignment: Alignment.center, children: [
-        Cover(image: track.image, albumId: track.albumId, title: track.album, size: 54),
+        Cover(image: track.image, albumId: track.albumId, size: 54),
         if (current) ...[
           Positioned.fill(
             child: DecoratedBox(
@@ -224,14 +224,14 @@ class ObjectRow extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) => switch (item) {
         final Track t => TrackRow(t, onTap: () => onTrack?.call(t)),
         final Album a => ItemRow(
-            art: Cover(image: a.image, albumId: a.id, title: a.title, size: 54),
+            art: Cover(image: a.image, albumId: a.id, size: 54),
             title: a.title,
             subtitle: 'Album, ${a.artistLine}',
             saved: ref.watch(downloadsProvider.select((d) => d.groups.containsKey('album:${a.id}'))),
             onTap: () => openAlbum(context, a.id),
           ),
         final Artist a => ItemRow(
-            art: ArtistPhoto(image: a.image, name: a.name),
+            art: ArtistPhoto(image: a.image, name: a.name, id: a.id),
             title: a.name,
             subtitle: a.trackCount > 0 ? 'Artist, ${plural(a.trackCount, 'song')}' : 'Artist',
             onTap: () => openArtist(context, a.id),
@@ -286,7 +286,7 @@ class AlbumCard extends StatelessWidget {
           borderRadius: BorderRadius.circular(6),
           onTap: () => openAlbum(context, album.id),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 2, children: [
-            Cover(image: album.image, albumId: album.id, title: album.title, size: width, radius: 6),
+            Cover(image: album.image, albumId: album.id, size: width, radius: 6),
             const SizedBox(height: 6),
             Text(album.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: Type.title),
             Text(subtitle ?? album.artistLine, maxLines: 1, overflow: TextOverflow.ellipsis, style: Type.second),
@@ -305,7 +305,7 @@ class ArtistCard extends StatelessWidget {
           borderRadius: BorderRadius.circular(12),
           onTap: () => openArtist(context, artist.id),
           child: Column(children: [
-            ArtistPhoto(image: artist.image, name: artist.name, size: 112),
+            ArtistPhoto(image: artist.image, name: artist.name, id: artist.id, size: 112),
             const SizedBox(height: 8),
             Text(artist.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: Type.title),
           ]),

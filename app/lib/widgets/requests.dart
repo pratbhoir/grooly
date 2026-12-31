@@ -128,7 +128,7 @@ class WishArt extends StatelessWidget {
         borderRadius: BorderRadius.circular(radius),
         child: w.picture.isNotEmpty && w.covers.length < 4
             ? LinkCover(w.picture, title: w.name, size: size)
-            : PlaylistArt(w.covers, title: w.name, size: size, radius: radius),
+            : PlaylistArt(w.covers, size: size, radius: radius),
       );
 }
 
@@ -557,5 +557,5 @@ class PieceArt extends StatelessWidget {
           decoration: BoxDecoration(color: Shade.raised, borderRadius: BorderRadius.circular(4)),
           child: Icon(Icons.graphic_eq_rounded, size: size * .42, color: const Color(0xFF8F8F8F)),
         )
-      : Cover(image: p.song!.image, albumId: p.song!.albumId, title: p.song!.album, size: size);
+      : Cover(image: p.song!.image, albumId: p.song!.albumId, size: size);
 }
