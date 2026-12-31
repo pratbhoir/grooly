@@ -6,24 +6,22 @@ import 'package:material_ui/material_ui.dart';
 import '../core/api.dart';
 import '../core/app.dart';
 import '../core/models.dart';
+import '../core/song_edit.dart';
 import '../core/theme.dart';
 import '../widgets/common.dart';
 import '../widgets/cover.dart';
 import '../widgets/requests.dart';
 import '../widgets/track_menu.dart';
 
-/// Lets the owner correct what one song is called.
-void editSong(BuildContext context, Track t) => _open(
-      context,
-      EditSongsScreen(
-        title: t.title,
-        subtitle: t.artistLine,
-        art: Cover(image: t.image, albumId: t.albumId, size: 54),
-        load: (api) => api.editSong(t.id),
-      ),
+/// One song on a server from before [EditSongScreen].
+Widget editSongPlainly(Track t) => EditSongsScreen(
+      title: t.title,
+      subtitle: t.artistLine,
+      art: Cover(image: t.image, albumId: t.albumId, size: 54),
+      load: (api) => api.editSong(t.id),
     );
 
-/// The same for every song of an album at once.
+/// Lets the owner correct what every song of an album is called.
 void editAlbum(BuildContext context, Album a) => _open(
       context,
       EditSongsScreen(
@@ -137,16 +135,16 @@ class _EditSongsScreenState extends ConsumerState<EditSongsScreen> {
       if (done.id != '0') {
         say(nav.context, 'Changed ${plural(done.songs, 'song')}', action: 'Undo', seconds: 8, onAction: () async {
           try {
-            await app.api.undoEdit(done.id);
+            final left = await app.api.undoEdit(done.id);
             final back = await app.namesChanged(was.ids);
-            if (nav.mounted) say(nav.context, 'Undone');
-            await _follow(router, app, back);
+            if (nav.mounted) say(nav.context, undoneText(left));
+            await followAlbum(router, app, back);
           } on Exception catch (e) {
             if (nav.mounted) say(nav.context, 'Not undone. $e');
           }
         });
       }
-      await _follow(router, app, now);
+      await followAlbum(router, app, now);
     } on Exception catch (e) {
       if (!mounted) return;
       setState(() {
@@ -307,7 +305,7 @@ class _EditSongsScreenState extends ConsumerState<EditSongsScreen> {
 }
 
 /// An album whose songs all went to another one is gone. Its page then shows where they are.
-Future<void> _follow(GoRouter router, App app, List<Track> now) async {
+Future<void> followAlbum(GoRouter router, App app, List<Track> now) async {
   final path = router.state.uri.path;
   final id = RegExp(r'/album/([^/]+)$').firstMatch(path)?.group(1);
   if (id == null || now.isEmpty || now.any((t) => t.albumId == id)) return;

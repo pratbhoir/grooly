@@ -319,6 +319,13 @@ class Downloads extends ValueNotifier<SavedState> {
     }());
   }
 
+  /// Gets the cover of an album again, because it was changed.
+  Future<void> freshCover(String albumId) async {
+    if (!_covers.contains(albumId)) return;
+    final song = value.songs.values.where((s) => s.track.albumId == albumId).firstOrNull;
+    if (song != null) await _picture(song.track, again: true);
+  }
+
   /// Bytes left under the storage limit, or null when there is none.
   int? get room {
     final limit = _settings.value.limitGb;
@@ -649,9 +656,9 @@ class Downloads extends ValueNotifier<SavedState> {
     responseType: ResponseType.bytes,
   ));
 
-  /// Cover and lyrics. Losing either must not fail the song.
-  Future<void> _extras(Track t) async {
-    if (!_covers.contains(t.albumId)) {
+  /// With [again] the picture that is here is replaced, and stays if the server is away.
+  Future<void> _picture(Track t, {bool again = false}) async {
+    if (again || !_covers.contains(t.albumId)) {
       try {
         final url = _api.coverUrl(t.image, 'large');
         if (url != null) {
@@ -662,12 +669,19 @@ class Downloads extends ValueNotifier<SavedState> {
             await f.parent.create(recursive: true);
             await f.writeAsBytes(r.data!, flush: true);
             _covers.add(t.albumId);
+          } else if (again && _covers.remove(t.albumId)) {
+            await _remove(_cover(t.albumId));
           }
         }
       } on Exception {
         // The cover is shown from the network, or drawn, until then.
       }
     }
+  }
+
+  /// Cover and lyrics. Losing either must not fail the song.
+  Future<void> _extras(Track t) async {
+    await _picture(t);
     if (_settings.value.saveLyrics) {
       try {
         final before = await keptWords(t.id);

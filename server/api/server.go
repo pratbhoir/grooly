@@ -38,7 +38,8 @@ type Server struct {
 	volume    measurer
 	copies    *copying
 	casting   *casting
-	fetching  *fetcher      // songs of approved requests
+	fetching  *fetcher // songs of approved requests
+	drafts    drafts
 	files     sync.Mutex    // held while music files are read or moved
 	looking   sync.Mutex    // one playlist at a time
 	rest      time.Duration // before a playlist is looked at again by hand
@@ -208,6 +209,7 @@ func (s *Server) Handler() http.Handler {
 	s.running(owner)
 	s.tidying(owner)
 	s.details(user, owner)
+	s.editingSongs(owner)
 	s.lookingUp(owner)
 	s.settingUp(owner)
 	s.aboutArtists(user, member, owner)

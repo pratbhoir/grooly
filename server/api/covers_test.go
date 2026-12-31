@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"image"
 	"image/color"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -212,4 +214,39 @@ func TestOnlySureCovers(t *testing.T) {
 			t.Errorf("%+v %+v: %v", c.al, c.r, got)
 		}
 	}
+}
+
+func TestPeopleGoFirst(t *testing.T) {
+	q := turn{gap: 30 * time.Millisecond, last: time.Now()}
+	var mu sync.Mutex
+	var order []string
+	var all sync.WaitGroup
+	ask := func(who string, c context.Context) {
+		all.Add(1)
+		go func() {
+			defer all.Done()
+			if err := q.wait(c); err != nil {
+				t.Error(err)
+			}
+			mu.Lock()
+			order = append(order, who)
+			mu.Unlock()
+		}()
+	}
+	for range 4 {
+		ask("grooly", context.Background())
+	}
+	time.Sleep(5 * time.Millisecond)
+	ask("person", watched(context.Background()))
+	all.Wait()
+	if i := slices.Index(order, "person"); i > 1 {
+		t.Errorf("a person waited behind %d lookups: %v", i, order)
+	}
+	off, stop := context.WithCancel(context.Background())
+	stop()
+	q.people.Add(1)
+	if q.wait(off) == nil {
+		t.Error("a stopped lookup went on")
+	}
+	q.people.Add(-1)
 }

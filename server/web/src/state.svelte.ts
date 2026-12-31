@@ -1,3 +1,4 @@
+import { base } from './editing'
 import { Caster, type Remote, type Speaker, type Told } from './cast.svelte'
 import { apart, mix } from './mix'
 import { Turns } from './turns'
@@ -68,12 +69,16 @@ class Overlay {
   cast = $state(false) // choosing where to play
   details = $state.raw<Song | null>(null) // whose details are open
   edit = $state.raw<Song[] | null>(null) // whose details are being changed
+  seek = false // the edit window opens with looking online
+  back = false // it was opened from the details, and goes back there
+  told = $state.raw<{ song: string; text: string; change: string; files: import('./editing').FileResult[] } | null>(null) // how the last save went
   update = $state.raw<{ songs: Song[]; name: string } | null>(null) // what is to be looked at again
   find = $state.raw<Song | null>(null) // whose details are being looked up
   clean = $state(false) // passing over many matches at once
   edited = $state(0) // counts up after names change, so pages look again
   joined = $state(0) // counts up, so pages know to look again
   pictured = $state(0)
+  all = $state(0)
   get busy() { return !!(this.menu || this.adding || this.ask || this.art || this.face || this.join || this.quick || this.cast || this.details || this.edit || this.update || this.find || this.clean) }
   open(e: MouseEvent, items: Choice[]) {
     const el = e.currentTarget as HTMLElement, r = el.getBoundingClientRect()
@@ -85,8 +90,9 @@ export const over = new Overlay()
 
 // A changed cover shows at once on every page.
 const fresh = $state<Record<string, number>>({})
+const since = Date.now() // with over.all: every cover is asked for again after an undo
 export const changed = (album: string) => { fresh[album] = Date.now(); over.pictured++ }
-export const picture = (album: string, size: 96 | 320 | 800 = 320) => cover(album, size) + (fresh[album] ? '&v=' + fresh[album] : '')
+export const picture = (album: string, size: 96 | 320 | 800 = 320) => cover(album, size) + (fresh[album] || over.all ? `&v=${fresh[album] ?? ''}${over.all ? '.' + since + '.' + over.all : ''}` : '')
 
 // ---------- The person
 class Me {
@@ -644,7 +650,13 @@ export async function renamed() {
   if (ids.length) player.patch(await post<Song[]>('/songs/these', { ids }).catch(() => []))
 }
 export async function undo(change: string) {
-  if (await trying(() => post(`/changes/${change}/undo`), 'Undone')) await renamed()
+  const r = await trying(() => post<{ left?: string[] }>(`/changes/${change}/undo`))
+  if (!r) return false
+  over.told = null
+  notes.say(r.left?.length ? `Undone, but another program changed ${r.left.length === 1 ? '“' + base(r.left[0]) + '”' : r.left.length + ' files'} since, so what it changed was left as it is` : 'Undone')
+  over.all++ // a cover may be another one again
+  await renamed()
+  return true
 }
 
 export const songMenu = (s: Song, more: Choice[] = []): Choice[] => [
@@ -652,7 +664,7 @@ export const songMenu = (s: Song, more: Choice[] = []): Choice[] => [
   { icon: 'plus', label: 'Add to the queue', run: () => player.add([s], false) },
   ...(me.guest ? [] : [{ icon: 'save', label: 'Add to a playlist', run: () => (over.adding = [s.id]) } as Choice]),
   { icon: 'file', label: 'Song details', run: () => (over.details = s), line: true },
-  ...(me.owner ? [{ icon: 'edit', label: 'Edit details', run: () => (over.edit = [s]) }, { icon: 'search', label: 'Update details', run: () => (over.update = { songs: [s], name: s.title }) }] as Choice[] : []),
+  ...(me.owner ? [{ icon: 'edit', label: 'Edit details', run: () => (over.edit = [s]) }] as Choice[] : []),
   { icon: 'disc', label: 'Go to the album', run: () => router.go('/album/' + s.albumId), line: true },
   { icon: 'user', label: 'Go to the artist', run: () => router.go('/artist/' + s.artistId) },
   ...(s.path ? [{ icon: 'folder', label: 'Open its folder', run: () => router.go(folderHref(folderOf(s))) } as Choice] : []),

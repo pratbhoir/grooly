@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"regexp"
 	"strings"
 
@@ -167,7 +168,7 @@ func (s *Server) details(user, owner route) {
 		if s.scan.state().Running {
 			return nil, bad(409, "Grooly is reading your music. Try again when it has finished.")
 		}
-		n, err := s.db.Undo(a.id("id"))
-		return m{"songs": n}, err
+		n, left, err := s.undo(context.WithoutCancel(a.Context()), a.id("id"))
+		return m{"songs": n, "left": left}, err
 	})
 }

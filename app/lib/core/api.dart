@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 
 import 'answers.dart';
 import 'disk.dart';
@@ -6,6 +7,7 @@ import 'models.dart';
 import 'quality.dart';
 import 'requests.dart';
 import 'session.dart';
+import 'song_edit.dart';
 
 /// The server could not be reached at all.
 class Unreachable implements Exception {
@@ -69,7 +71,12 @@ class Api {
           '${s.base}$root$path',
           data: body,
           queryParameters: query,
-          options: Options(method: method, headers: s.headers, receiveTimeout: patience),
+          options: Options(
+            method: method,
+            headers: s.headers,
+            receiveTimeout: patience,
+            contentType: body is Uint8List ? 'application/octet-stream' : null,
+          ),
         );
     try {
       var r = await go(used);
@@ -609,7 +616,54 @@ class Api {
     return (id: text(j['id']), songs: whole(j['songs']));
   }
 
-  Future<void> undoEdit(String change) => _json('POST', '/changes/$change/undo', patience: const Duration(seconds: 60));
+  /// Gives the files that were left alone, because another program changed them since.
+  Future<List<String>> undoEdit(String change) async {
+    final left = _map(await _json('POST', '/changes/$change/undo', patience: const Duration(minutes: 5)))['left'];
+    return left is List ? [for (final p in left) text(p)] : const [];
+  }
+
+  /// One song with all that the form needs. A server from before this says 404.
+  Future<SongEdit> songEdit(String id) async => SongEdit.of(_map(await _json('GET', '/songs/$id/edit')));
+
+  /// [what] comes from [toSend]. With [file] the music files are changed too.
+  Future<({String change, List<FileResult> files, Track song})> saveSong(String id, String version,
+      {Map<String, Object> what = const {}, Pic? cover, bool file = false}) async {
+    final j = _map(await _json('POST', '/songs/$id/edit',
+        body: {
+          'version': version,
+          ...what,
+          'cover': {
+            if (cover != null && cover.from.isNotEmpty) 'from': cover.from,
+            if (cover != null && cover.picture.isNotEmpty) 'picture': cover.picture,
+            if (cover != null && cover.ofFile) 'use': 'file',
+          },
+          'file': file,
+        },
+        patience: const Duration(minutes: 5)));
+    return (change: text(_map(j['change'])['id']), files: maps(j['files']).map(FileResult.of).toList(), song: readSong(_map(j['song'])));
+  }
+
+  /// Tries again for files that could not be written.
+  Future<List<FileResult>> saveFiles(String id, String change, List<String> paths) async =>
+      maps(_map(await _json('POST', '/songs/$id/files', body: {'change': change, 'paths': paths}, patience: const Duration(minutes: 5)))['files'])
+          .map(FileResult.of)
+          .toList();
+
+  /// Songs online that could be this one. [missed] says that a database did not answer.
+  Future<({List<Hit> found, bool missed})> findSong(String id, String words) async {
+    final j = _map(await _json('GET', '/songs/$id/find', query: {'q': words}, patience: const Duration(seconds: 90)));
+    return (found: maps(j['found']).map(Hit.of).toList(), missed: j['missed'] == true);
+  }
+
+  Future<List<CoverHit>> findCovers(String album, String artist) async =>
+      maps(await _json('GET', '/covers', query: {'album': album, 'artist': artist}, patience: const Duration(seconds: 90))).map(CoverHit.of).toList();
+
+  /// Sends a picture that may become a cover. The server keeps it for a while.
+  Future<String> sendPicture(Uint8List bytes) async =>
+      text(_map(await _json('POST', '/pictures', body: bytes, patience: const Duration(minutes: 2)))['id']);
+
+  /// Lets the server look for details or covers online.
+  Future<void> allowOnline({bool covers = false}) => _json('PUT', '/server', body: {covers ? 'onlineCovers' : 'onlineDetails': true});
 
   /// Songs by their ids, as they are called now.
   Future<List<Track>> songsById(List<String> ids) async =>
@@ -621,10 +675,18 @@ class Api {
   Uri fileUri(Track t, {Quality? quality, bool keep = false}) => Uri.parse('${session!.base}$root/songs/${t.id}/audio')
       .replace(queryParameters: quality == null ? null : {'quality': quality.name, if (keep) 'for': 'keep'});
 
+  /// How often the cover of each album was changed since the app started. It is part of the
+  /// address, so that a new cover shows at once.
+  final coverTurns = ValueNotifier<Map<String, int>>(const {});
+
   /// [size] is xsmall, small, medium or large.
   String? coverUrl(String image, String size) => image.isEmpty || session == null
       ? null
-      : '${session!.base}$root/albums/$image/cover?size=${switch (size) { 'xsmall' || 'small' => 96, 'medium' => 320, _ => 800 }}';
+      : '${session!.base}$root/albums/$image/cover?size=${switch (size) { 'xsmall' || 'small' => 96, 'medium' => 320, _ => 800 }}'
+          '${switch (coverTurns.value[image]) { null => '', final n => '&n=$n' }}';
+
+  /// A cover that was found online but not chosen yet.
+  String? foundCover(String id) => id.isEmpty || session == null ? null : '${session!.base}$root/covers/$id';
 
   /// The picture of a pasted link. The server fetches it, so the phone never asks those services itself.
   String? linkPicture(String picture) => picture.isEmpty || session == null

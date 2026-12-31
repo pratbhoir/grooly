@@ -185,6 +185,12 @@ func offered(c Found) map[string]string {
 	return m
 }
 
+// Offered is what a candidate says, field by field.
+func Offered(c Found) map[string]string { return offered(c) }
+
+// Far says that an answer is so much longer or shorter than a song that it is likely another one.
+func Far(ms int64, f Found) bool { return unlikely(ms, []Found{f}) }
+
 var offerable = []string{"title", "artist", "album", "albumArtist", "year", "genre"}
 
 // diffs compares what a candidate says with what is shown now.
@@ -355,41 +361,54 @@ func (s *Store) Apply(takes []Take, label string) (Change, error) {
 }
 
 // Reread takes the files' details again, for songs whose tags were changed without their date.
+// Files are read first: what is known about a song whose file cannot be read stays. It says how many were read.
 func (s *Store) Reread(ids []int64) (int, error) {
 	b, _ := json.Marshal(ids)
-	was := map[int64]raw{}
-	for _, id := range ids {
-		if r, ok, err := loadRaw(s.r, id); err != nil {
-			return 0, err
-		} else if ok {
-			was[id] = r
+	type file struct {
+		song       int64
+		path, root string
+		now        raw
+	}
+	l, err := list(s.r, func(r *sql.Rows, f *file) error { return r.Scan(&f.song, &f.path, &f.root) },
+		`select s.id,f.path,d.path from song s join file f on f.id=(select f.id from file f where f.song_id=s.id and f.missing=0 order by `+finest+` limit 1)
+		join folder d on d.id=f.folder_id where s.id in (select value from json_each(?))`, string(b))
+	if err != nil {
+		return 0, err
+	}
+	var good []file
+	for _, f := range l {
+		if in := read(f.root, found{path: f.path}); in.err == nil && in.raw.Title != "" {
+			f.now = in.raw
+			good = append(good, f)
 		}
 	}
-	if _, err := s.w.Exec("delete from song_file where song_id in (select value from json_each(?))", string(b)); err != nil {
-		return 0, err
+	if len(good) == 0 {
+		return 0, say(409, "Grooly cannot read the file just now, so nothing was changed. Check that its drive is connected.")
 	}
-	if err := s.fillRaw(ids); err != nil {
-		return 0, err
-	}
+	var done []int64
 	if err := s.tx(func(tx *sql.Tx) error {
-		for id, old := range was {
-			now, ok, err := loadRaw(tx, id)
+		for _, f := range good {
+			old, had, err := loadRaw(tx, f.song)
 			if err != nil {
 				return err
 			}
-			e, err := loadEdit(tx, id)
+			e, err := loadEdit(tx, f.song)
 			if err != nil {
 				return err
 			}
-			if ok && outdated(e, old, now) {
-				if err := saveEdit(tx, id, e); err != nil {
+			if had && outdated(e, old, f.now) {
+				if err := saveEdit(tx, f.song, e); err != nil {
 					return err
 				}
 			}
+			if err := saveRaw(tx, f.song, f.now); err != nil {
+				return err
+			}
+			done = append(done, f.song)
 		}
-		return s.resettle(tx, ids)
+		return s.resettle(tx, done)
 	}); err != nil {
 		return 0, err
 	}
-	return len(ids), s.refresh()
+	return len(done), s.refresh()
 }

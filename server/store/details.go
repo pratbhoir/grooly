@@ -7,6 +7,7 @@ package store
 import (
 	"database/sql"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -216,6 +217,11 @@ func (s *Store) fillRaw(ids []int64) error {
 	for part := range slices.Chunk(l, 200) {
 		read_ := make([]raw, len(part))
 		for n, f := range part {
+			if h, err := os.Open(f.path); err != nil { // out of reach: names made up from its place would be wrong
+				continue
+			} else {
+				h.Close()
+			}
 			read_[n] = read(f.root, found{path: f.path}).raw
 		}
 		if err := s.tx(func(tx *sql.Tx) error {
@@ -390,9 +396,9 @@ func (s *Store) Changes(limit int) ([]Change, error) {
 		"select id,at,kind,label,songs from change order by at desc, rowid desc limit ?", limit)
 }
 
-func record(tx *sql.Tx, kind, label string, songs int, l []delta) (Change, error) {
+func record(tx *sql.Tx, kind, label string, songs int, l []delta, years ...yearDelta) (Change, error) {
 	c := Change{newID(), time.Now().UnixMilli(), kind, label, songs}
-	b, err := json.Marshal(l)
+	b, err := json.Marshal(logged{l, years})
 	if err == nil {
 		_, err = tx.Exec("insert into change(id,at,kind,label,songs,data) values(?,?,?,?,?,?)", c.ID, c.At, c.Kind, c.Label, c.Songs, string(b))
 	}
@@ -400,13 +406,27 @@ func record(tx *sql.Tx, kind, label string, songs int, l []delta) (Change, error
 }
 
 // change applies f to the edits of each song, saves them and records what happened.
-func (s *Store) change(kind, label string, ids []int64, f func(edits, info)) (c Change, err error) {
+func (s *Store) change(kind, label string, ids []int64, f func(edits, info)) (Change, error) {
+	return s.changing(kind, label, ids, saver{}, f)
+}
+
+func (s *Store) changing(kind, label string, ids []int64, with saver, f func(edits, info)) (c Change, err error) {
 	if err = s.fillRaw(ids); err != nil {
 		return
 	}
 	err = s.tx(func(tx *sql.Tx) error {
+		if with.first != nil {
+			if err := with.first(tx); err != nil {
+				return err
+			}
+		}
+		years, err := yearsOf(tx)
+		if err != nil {
+			return err
+		}
 		var l []delta
-		var changed []int64
+		var changed, newYear, noYear []int64
+		from := map[int64]int64{} // the album each song was on
 		for _, id := range ids {
 			r, ok, err := loadRaw(tx, id)
 			if err != nil {
@@ -424,19 +444,68 @@ func (s *Store) change(kind, label string, ids []int64, f func(edits, info)) (c 
 				before[k] = v
 			}
 			f(e, effective(r, e, tidying(tx)))
-			if mapsEqual(before, e) {
+			if mapsEqual(before, e) && !with.always {
 				continue
 			}
 			if err := saveEdit(tx, id, e); err != nil {
 				return err
 			}
 			l, changed = append(l, delta{id, before, e}), append(changed, id)
+			var on int64
+			if err := tx.QueryRow("select album_id from song where id=?", id).Scan(&on); err != nil {
+				return err
+			}
+			from[id] = on
+			was, had := yearEdit(before)
+			if y, has := yearEdit(e); has && (!had || was != y) {
+				newYear = append(newYear, id)
+			} else if had && !has {
+				noYear = append(noYear, id)
+			}
 		}
 		if len(l) == 0 {
 			return nil
 		}
 		if err := s.resettle(tx, changed); err != nil {
 			return err
+		}
+		// First the album that is shown, so that the year and the cover go to that one.
+		if err := joinAlbums(tx); err != nil {
+			return err
+		}
+		for _, id := range newYear { // an album that was joined to another is shown with that one's year
+			e, err := loadEdit(tx, id)
+			if err != nil {
+				return err
+			}
+			y, _ := yearEdit(e)
+			n, _ := strconv.Atoi(y)
+			if _, err := tx.Exec("update album set year=? where id=(select album_id from song where id=?)", n, id); err != nil {
+				return err
+			}
+		}
+		if err := yearAgain(tx, noYear); err != nil {
+			return err
+		}
+		after, err := yearsOf(tx)
+		if err != nil {
+			return err
+		}
+		// An album that is new now may take in the songs of the old one, so it goes back to the old one's year.
+		for _, id := range changed {
+			var on int64
+			if err := tx.QueryRow("select album_id from song where id=?", id).Scan(&on); err != nil {
+				return err
+			}
+			if _, there := years[on]; !there {
+				years[on] = years[from[id]]
+			}
+		}
+		var moved []yearDelta
+		for id, y := range after {
+			if was, there := years[id]; there && was != y {
+				moved = append(moved, yearDelta{id, was, y})
+			}
 		}
 		if label == "" { // one song by its title, several by their album when they share one
 			q := "select title from song where id=?"
@@ -452,8 +521,14 @@ func (s *Store) change(kind, label string, ids []int64, f func(edits, info)) (c 
 				return err
 			}
 		}
-		c, err = record(tx, kind, label, len(l), l)
-		return err
+		if c, err = record(tx, kind, label, len(l), l, moved...); err != nil || with.cover == nil {
+			return err
+		}
+		var album int64
+		if err := tx.QueryRow("select album_id from song where id=?", changed[0]).Scan(&album); err != nil {
+			return err
+		}
+		return putArt(tx, c.ID, album, *with.cover)
 	})
 	if err == nil && c.ID != 0 {
 		err = s.refresh()
@@ -578,7 +653,8 @@ func (s *Store) UseFile(ids []int64) (Change, error) {
 }
 
 // Undo takes one change back. A field that was changed again since is left as it is now.
-func (s *Store) Undo(id int64) (int, error) {
+// restored are files that were put back before, so that they are read again.
+func (s *Store) Undo(id int64, restored ...Wrote) (int, error) {
 	n := 0
 	err := s.tx(func(tx *sql.Tx) error {
 		var kind, b string
@@ -587,12 +663,24 @@ func (s *Store) Undo(id int64) (int, error) {
 		} else if err != nil {
 			return err
 		}
-		var l []delta
-		if err := json.Unmarshal([]byte(b), &l); err != nil {
+		l, old, err := readLog(b)
+		if err != nil {
 			return err
 		}
-		var ids []int64
-		for _, d := range l {
+		for _, w := range restored {
+			if err := written(tx, w); err != nil {
+				return err
+			}
+		}
+		var ids, noYear []int64
+		for _, d := range l.Songs {
+			var there bool
+			if err := tx.QueryRow("select exists(select 1 from song where id=?)", d.Song).Scan(&there); err != nil {
+				return err
+			}
+			if !there {
+				continue
+			}
 			e, err := loadEdit(tx, d.Song)
 			if err != nil {
 				return err
@@ -601,6 +689,7 @@ func (s *Store) Undo(id int64) (int, error) {
 			for _, k := range fields {
 				keys = append(keys, k, "o:"+k)
 			}
+			_, dated := yearEdit(e)
 			for _, k := range keys {
 				was, had := d.Before[k]
 				made, has := d.After[k]
@@ -617,6 +706,9 @@ func (s *Store) Undo(id int64) (int, error) {
 			if err := saveEdit(tx, d.Song, e); err != nil {
 				return err
 			}
+			if _, still := yearEdit(e); dated && !still && old {
+				noYear = append(noYear, d.Song)
+			}
 			ids = append(ids, d.Song)
 		}
 		if kind == "tidy" { // back to asking
@@ -629,10 +721,25 @@ func (s *Store) Undo(id int64) (int, error) {
 			}
 		}
 		n = len(ids)
-		if _, err := tx.Exec("delete from change where id=?", id); err != nil {
+		if err := s.resettle(tx, ids); err != nil {
 			return err
 		}
-		return s.resettle(tx, ids)
+		if err := joinAlbums(tx); err != nil {
+			return err
+		}
+		if err := yearAgain(tx, noYear); err != nil {
+			return err
+		}
+		for _, y := range l.Years { // a year that was changed again since stays
+			if _, err := tx.Exec("update album set year=? where id=? and year=?", y.Was, y.Album, y.Now); err != nil {
+				return err
+			}
+		}
+		if err := backArt(tx, id); err != nil {
+			return err
+		}
+		_, err = tx.Exec("delete from change where id=?", id)
+		return err
 	})
 	if err == nil {
 		err = s.refresh()

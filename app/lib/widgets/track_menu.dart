@@ -6,7 +6,7 @@ import '../core/models.dart';
 import '../core/theme.dart';
 import '../downloads/downloads.dart';
 import '../nav.dart';
-import '../screens/edit_songs.dart';
+import '../screens/edit_song.dart';
 import 'common.dart';
 import 'cover.dart';
 import 'download.dart';
@@ -110,7 +110,7 @@ class _TrackMenu extends ConsumerWidget {
           if (!track.onPhone)
             MenuItem(Icons.info_outline_rounded, 'Song details', () => close(() => openSongDetails(page, track.id, fromPlayer: inPlayer)), note: about),
           if (!track.onPhone && ref.watch(mayEditProvider))
-            MenuItem(Icons.edit_outlined, 'Edit details', () => close(() => editSong(page, track))),
+            MenuItem(Icons.edit_outlined, 'Edit details', () => close(() => editSong(page, track, fromPlayer: inPlayer))),
           MenuItem(Icons.album_outlined, 'Go to album', () => close(() => openAlbum(page, track.albumId, fromPlayer: inPlayer)), note: track.album),
           for (final a in track.artists.take(4))
             MenuItem(Icons.person_outline_rounded, 'Go to artist', () => close(() => openArtist(page, a.id, fromPlayer: inPlayer)), note: a.name),

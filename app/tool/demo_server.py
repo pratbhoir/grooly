@@ -14,6 +14,11 @@ While it runs, these addresses change how it behaves:
     /demo/owner?on=0     makes the account an ordinary one
     /demo/mixes?on=1     lists the server makes: 1 groups of the library, 2 mixes from plays too
     /demo/wishes?on=1    requests for music, some of them being downloaded
+    /demo/edits?on=1     saving one song at once, as newer servers do: 1 files can be written, 2 the folder
+                         is locked, 3 writing fails
+    /demo/finds?on=0     details and covers online are off (1 on, 2 slow and busy, 3 no answer)
+    /demo/clash?song=ID  somebody else changes the title of a song
+    /demo/saves          what was sent to be saved
     /demo/scans          how many scans have run
     /demo/log            what the app asked for, and the plays it reported
 """
@@ -25,7 +30,8 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 HERE = Path(__file__).parent
 RATE = 22050
-OPTS = {"slow": 0, "cut": 0, "hang": 0, "online": 1, "owner": 1, "mixes": 0, "wishes": 0}
+OPTS = {"slow": 0, "cut": 0, "hang": 0, "online": 1, "owner": 1, "mixes": 0, "wishes": 0, "edits": 0, "finds": 1}
+SAVES, SENT = [], {}
 WISHES, NEWS = {}, [{"id": "4", "name": "Sunday Morning", "kind": "ready", "reason": "", "playlist": "0"}]
 FETCH = {"on": True, "paused": False, "format": "mp3", "problem": "", "until": 0}
 LOG, PLAYS, LIKED, TOKENS = [], [], set(), set()
@@ -114,7 +120,8 @@ EDITS = {}
 def details(s):
     name = s["path"].split("/")[-1].rsplit(".", 1)[0]
     has = {"title": s["title"], "artist": s["artist"], "album": s["album"], "albumArtist": ALB[s["albumId"]]["artist"], "year": s["year"], "no": s["no"], "disc": s["disc"], "genre": s["genre"], "lang": s["lang"]}
-    return {"fields": {k: {"value": str(v), "from": "file", "file": name[3:] if k == "title" else ""} for k, v in has.items()}, "ms": s["ms"], "size": 4000000, "kbps": s["kbps"], "format": "wav", "cover": "file", "words": "", "lines": 0}
+    known = s.get("_from", {})
+    return {"fields": {k: {"value": str(v), "from": "file", "file": name[3:] if k == "title" else ""} | known.get(k, {}) for k, v in has.items()}, "ms": s["ms"], "size": 4000000, "kbps": s["kbps"], "format": "wav", "cover": "file", "words": "", "lines": 0}
 
 
 def edit(ids, set, numbers):
@@ -134,6 +141,64 @@ def edit(ids, set, numbers):
             if not of_album(home["id"]): del ALB[home["id"]]
     EDITS[id := number()] = before
     return {"id": id, "songs": len(l)}
+
+
+GROUPS = {"aaaaaaaa-0000-4000-8000-000000000001": "moon", "aaaaaaaa-0000-4000-8000-000000000002": "rain"}
+
+
+def editing(s):
+    """All that the form for one song needs. What the file says is kept in _file."""
+    d, al, on = details(s)["fields"], ALB[s["albumId"]], OPTS["finds"] > 0
+    file = s.setdefault("_file", {k: f["value"] for k, f in d.items()})
+    kind = s["path"].rsplit(".", 1)[-1]
+    problem = "Grooly may not write in this folder. It is read-only." if OPTS["edits"] == 2 else ""
+    return {"fields": {k: {"value": f["value"], "from": f["from"], "file": file[k], "base": file[k], "plain": file[k]} for k, f in d.items()},
+            "edited": bool(s.get("_from")), "kept": True, "version": str(s.get("_v", 1)), "albumId": s["albumId"], "albumSongs": len(of_album(s["albumId"])),
+            "last": {"id": s["_last"], "at": 0} if s.get("_last") else None, "song": show(s, "songs"),
+            "files": [{"path": s["path"], "format": kind, "kbps": s["kbps"], "size": 4000000, "problem": problem, "locked": bool(problem), "width": 1200, "height": 1200}],
+            "cover": "" if al["_art"] == "NONE" else al.get("_cover", "file"), "lacks": bool(s.get("_lacks")), "query": f'{s["title"]} {s["artist"]}',
+            "online": on, "covers": on, "apple": False}
+
+
+def write_file(s):
+    if OPTS["edits"] == 3: return [{"path": s["path"], "saved": False, "problem": "Another program is using this file. Try again in a moment."}]
+    s["_file"] = {k: f["value"] for k, f in details(s)["fields"].items()}
+    s["_from"], s["_lacks"] = {}, False
+    return [{"path": s["path"], "saved": True, "problem": ""}]
+
+
+def save(s, body):
+    """Changes one song, its album's year and cover, and its file."""
+    SAVES.append(body)
+    e, set = editing(s), {k: v["value"] for k, v in body.get("set", {}).items()}
+    for k in body.get("back", []): set[k] = e["fields"][k]["base"]
+    if body.get("all"): set = {k: f["plain"] for k, f in e["fields"].items() if f["plain"] != f["value"]} | set
+    from_ = {} if body.get("all") else dict(s.get("_from", {}))
+    for k in set: from_.pop(k, None)
+    file = dict(s["_file"])
+    for k, v in body.get("set", {}).items(): from_[k] = {"from": "online" if v["online"] else "you", "file": file[k]}
+    change = edit([s["id"]], set, False)["id"]
+    al, cover = ALB[s["albumId"]], body.get("cover") or {}
+    if "year" in set:
+        al["year"] = int(set["year"] or 0)
+        for x in of_album(al["id"]): x["year"] = al["year"]
+    if cover:
+        al["_art"] = GROUPS.get(cover.get("from", "")) or ("sent" if cover.get("picture") else al.get("_old", al["_art"]))
+        al["_cover"] = "file" if cover.get("use") else "chosen"
+    s.update(_from=from_, _v=s.get("_v", 1) + 1, _last=change, _lacks=bool(cover) and not cover.get("use"))
+    files = write_file(s) if body.get("file") else []
+    return {"change": {"id": change}, "files": files, "song": show(s, "songs")}
+
+
+def found(s, q):
+    """The same song on another album, a longer one that is not it, and one without an album."""
+    if "nothing" in q: return []
+    one = {"title": s["title"] + " (Remaster)", "artists": ["Mara Voss", "Ilse Brandt"], "album": "Half Moon Hotel", "albumArtist": "Mara Voss", "year": 2019, "genre": "Folk", "ms": s["ms"] + 1000,
+           "group": list(GROUPS)[0], "kind": "", "sources": ["MusicBrainz", "LRCLIB"], "points": 90, "off": 1000, "far": False,
+           "to": {"title": s["title"] + " (Remaster)", "artist": "Mara Voss; Ilse Brandt", "album": "Half Moon Hotel", "albumArtist": "Mara Voss", "year": "2019", "no": "3", "genre": "Folk"}}
+    far = one | {"title": "A Different Song with the Same Words in Its Rather Long Title", "kind": "compilation", "off": 81000, "far": True, "group": "bbbbbbbb-0000-4000-8000-000000000009"}
+    bare = one | {"title": s["title"], "album": "", "year": 0, "group": "", "off": 0, "to": {"title": s["title"], "artist": s["artist"], "year": str(s["year"])}}
+    return [one, far, bare]
 
 
 def unedit(id):
@@ -274,16 +339,21 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path.startswith("/demo/"): return self.control(path[6:], q)
             if not path.startswith("/api/v1/"): return self.no(404, "There is nothing here.")
-            self.answer(self.command, path[8:].split("/"), q, json.loads(raw) if raw else {})
+            self.answer(self.command, path[8:].split("/"), q, raw if path.endswith("/pictures") else json.loads(raw) if raw else {})
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             self.close_connection = True
 
     do_POST = do_PUT = do_DELETE = do_GET
 
     def control(self, what, q):
+        if what == "saves": return self.send(SAVES)
+        if what == "clash":
+            s = SONGS[q["song"]]
+            s.update(title=s["title"] + " II", _v=s.get("_v", 1) + 1, _from=s.get("_from", {}) | {"title": {"from": "you", "file": s["title"]}})
+            return self.send({})
         if what == "scans": return self.send(SCAN)
         if what == "log": return self.send({"requests": LOG[-200:], "plays": PLAYS})
-        key, name = {"slow": ("slow", "kb"), "cut": ("cut", "after"), "lyrics": ("hang", "hang"), "online": ("online", "on"), "owner": ("owner", "on"), "mixes": ("mixes", "on"), "wishes": ("wishes", "on")}[what]
+        key, name = {"slow": ("slow", "kb"), "cut": ("cut", "after"), "lyrics": ("hang", "hang"), "online": ("online", "on"), "owner": ("owner", "on"), "mixes": ("mixes", "on"), "wishes": ("wishes", "on"), "edits": ("edits", "on"), "finds": ("finds", "on")}[what]
         OPTS[key] = int(q[name])
         self.send(OPTS)
 
@@ -329,6 +399,24 @@ class Handler(BaseHTTPRequestHandler):
             case ("PUT" | "DELETE"), ("songs" | "albums" | "artists") as kind, id, "like":
                 (LIKED.add if method == "PUT" else LIKED.discard)((kind, id))
             case "GET", "songs", id, "details" if id in SONGS: return self.send(details(SONGS[id]))
+            case ("GET" | "POST"), "songs", id, ("edit" | "find" | "files") if not OPTS["edits"] or id not in SONGS: return self.no(404, "There is nothing here.")
+            case (_, "songs", _, ("edit" | "find" | "files")) | (_, "pictures") | (_, "covers", *_) if not OPTS["owner"]: return self.no(403, "Only the owner of the server can do this.")
+            case "GET", "songs", id, "edit": return self.send(editing(SONGS[id]))
+            case "POST", "songs", id, "edit":
+                if body["version"] != str(SONGS[id].get("_v", 1)): return self.no(409, "This song was changed in the meantime.")
+                return self.send(save(SONGS[id], body))
+            case "POST", "songs", id, "files": return self.send({"files": write_file(SONGS[id]), "song": show(SONGS[id], "songs")})
+            case "GET", "songs", id, "find":
+                if OPTS["finds"] == 0: return self.no(409, "Finding details online is off.")
+                if OPTS["finds"] == 2: time.sleep(5)
+                if OPTS["finds"] == 3: return self.no(502, "The music databases do not answer right now. Try again in a minute.")
+                return self.send({"query": q["q"], "found": found(SONGS[id], q["q"]), "missed": OPTS["finds"] == 2})
+            case "GET", "covers": return self.send([{"id": g, "title": t, "artist": q["artist"], "year": 2019} for g, t in zip([*GROUPS, "cccccccc-0000-4000-8000-000000000009"], ["Half Moon Hotel", "Rain Tape", "No Picture"])])
+            case "GET", "covers", id: return self.picture(GROUPS.get(id))
+            case "POST", "pictures":
+                PICTURES["sent"] = body
+                return self.send({"id": "sent"})
+            case "PUT", "server": OPTS["finds"] = 1
             case "POST", "songs", "these": return self.send(songs(SONGS[i] for i in body["ids"] if i in SONGS))
             case ("POST", "details") | ("POST", "changes", _, "undo") if not OPTS["owner"]: return self.no(403, "Only the owner of the server can do this.")
             case "POST", "details":

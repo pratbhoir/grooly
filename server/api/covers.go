@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -31,12 +32,33 @@ var errNone = errors.New("no picture")
 
 type turn struct {
 	sync.Mutex
-	last time.Time
-	gap  time.Duration
+	last   time.Time
+	gap    time.Duration
+	people atomic.Int32 // how many wait who are looking at the screen
+}
+
+type watching struct{}
+
+// watched marks a question whose answer a person is waiting for. It goes before what Grooly looks up by itself.
+func watched(ctx context.Context) context.Context {
+	return context.WithValue(ctx, watching{}, true)
 }
 
 func (t *turn) wait(ctx context.Context) error {
-	t.Lock()
+	if ctx.Value(watching{}) != nil {
+		t.people.Add(1)
+		defer t.people.Add(-1)
+		t.Lock()
+	} else {
+		for t.Lock(); t.people.Load() > 0; t.Lock() {
+			t.Unlock()
+			select {
+			case <-time.After(20 * time.Millisecond):
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+	}
 	defer t.Unlock()
 	select {
 	case <-time.After(time.Until(t.last.Add(t.gap))):
@@ -105,7 +127,11 @@ func (s *Server) ask(ctx context.Context, u string) (b []byte, err error) {
 		if code == 200 {
 			break
 		}
-		if code != 503 || try == 4 {
+		most := 4
+		if ctx.Value(watching{}) != nil { // nobody looks at a screen for half a minute
+			most = 2
+		}
+		if code != 503 || try >= most {
 			return nil, fmt.Errorf("the album database answered %d", code)
 		}
 		select { // it is busy
@@ -205,6 +231,11 @@ func sure(al store.Album, l []Release) []Release {
 }
 
 func (s *Server) front(ctx context.Context, id string, size int) ([]byte, error) {
+	return s.frontOf(ctx, id, size, 800)
+}
+
+// frontOf fetches a front cover in one of the archive's sizes and gives it back no larger than most.
+func (s *Server) frontOf(ctx context.Context, id string, size, most int) ([]byte, error) {
 	b, code, err := s.fetch(ctx, s.archive, fmt.Sprintf("%s/release-group/%s/front-%d", s.urls.pictures, id, size), 15<<20)
 	if err != nil {
 		return nil, err
@@ -215,7 +246,7 @@ func (s *Server) front(ctx context.Context, id string, size int) ([]byte, error)
 	if code != 200 {
 		return nil, fmt.Errorf("the picture archive answered %d", code)
 	}
-	if b = shrink(b, 800); len(b) == 0 {
+	if b = shrink(b, most); len(b) == 0 {
 		return nil, errNone
 	}
 	return b, nil
@@ -390,7 +421,7 @@ func (s *Server) tidying(owner route) {
 	})
 	owner("DELETE /api/v1/covers", func(a *ask) (any, error) { s.find.end(); return s.find.state(), nil })
 	owner("GET /api/v1/covers", func(a *ask) (any, error) {
-		l, err := s.releases(a.Context(), a.q("album"), a.q("artist"))
+		l, err := s.releases(watched(a.Context()), a.q("album"), a.q("artist"))
 		if err != nil {
 			log.Print("covers: ", err)
 			return nil, bad(502, "The cover database does not answer right now. Try again in a minute.")

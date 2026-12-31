@@ -25,6 +25,7 @@ var errQuiet = errors.New("no music database answers")
 type question struct {
 	title, artist, typed string
 	ms                   int
+	missed               *bool // set when one of the services did not answer
 }
 
 func (s *Server) services(ctx context.Context, q question, album string) (all []store.Found, err error) {
@@ -70,18 +71,26 @@ func (s *Server) services(ctx context.Context, q question, album string) (all []
 			if q.ms > 10000 {
 				dur = " AND dur:[" + strconv.Itoa(q.ms-4000) + " TO " + strconv.Itoa(q.ms+4000) + "]"
 			}
+			var sung []store.Found
+			var no error
+			asked := make(chan struct{})
+			go func() {
+				sung, no = lr(url.Values{"q": {q.typed}})
+				close(asked)
+			}()
 			l, e := []store.Found(nil), error(nil)
 			if dur != "" {
 				l, e = mb(all+dur, false)
 			}
-			if len(l) == 0 {
+			if len(l) == 0 && e == nil {
 				l, e = mb(all, false)
 			}
-			if len(l) == 0 {
+			if len(l) == 0 && e == nil {
 				l, e = mb(w, true)
 			}
 			add(l, e)
-			add(lr(url.Values{"q": {q.typed}}))
+			<-asked
+			add(sung, no)
 		}
 	case words(q.title) != "":
 		ask := "recording:(" + words(q.title) + ")"
@@ -94,10 +103,10 @@ func (s *Server) services(ctx context.Context, q question, album string) (all []
 		if q.ms > 10000 {
 			l, e = mb(ask+" AND dur:["+strconv.Itoa(q.ms-4000)+" TO "+strconv.Itoa(q.ms+4000)+"]", false)
 		}
-		if len(l) == 0 {
+		if len(l) == 0 && e == nil {
 			l, e = mb(ask, false)
 		}
-		if len(l) == 0 && q.artist != "" {
+		if len(l) == 0 && e == nil && q.artist != "" {
 			l, e = mb("recording:("+words(q.title)+")", false)
 		}
 		add(l, e)
@@ -132,6 +141,9 @@ func (s *Server) services(ctx context.Context, q question, album string) (all []
 	}
 	if err != nil { // one of them did not answer; what the others said still counts
 		log.Print("details: ", err)
+		if q.missed != nil {
+			*q.missed = true
+		}
 	}
 	return all, nil
 }
@@ -281,34 +293,43 @@ func (s *Server) search(a *ask, id int64, text string) error {
 	if err != nil {
 		return err
 	}
-	if strings.HasPrefix(text, "http://") || strings.HasPrefix(text, "https://") || strings.HasPrefix(text, "spotify:") {
-		l, err := links.Read(text)
-		if err != nil || l.Kind != "song" && l.Kind != "track" {
-			return bad(400, "Paste a link to one song on YouTube, YouTube Music or Spotify, or type its name.")
-		}
-		f := s.follow(a.Context(), l)
-		if len(f.songs) == 0 {
-			return bad(502, cmp.Or(f.note, "That link could not be opened."))
-		}
-		by, _, _ := strings.Cut(f.songs[0].Artist, ", ") // all eight singers and writers of a film song would find nothing
-		text = strings.TrimSpace(f.songs[0].Title + " " + by)
-	}
-	ctx, stop := context.WithTimeout(a.Context(), 40*time.Second)
-	defer stop()
-	all, err := s.services(ctx, question{typed: text, ms: int(x.Ms)}, x.Album)
+	_, l, err := s.seek(a.Context(), x, text, nil)
 	if err != nil {
-		log.Print("details: ", err)
-		return bad(502, "The music databases do not answer right now. Try again in a minute.")
+		return err
 	}
 	m, err := s.db.Lookup(id)
 	if err != nil {
 		return err
 	}
-	m.Found, m.State = found.Searched(text, int(x.Ms), all, 8), store.Check
+	m.Found, m.State = l, store.Check
 	if len(m.Found) == 0 {
 		m.State = store.None
 	}
 	return s.db.SaveMatch(m)
+}
+
+// seek asks the services about a song in a person's words, and keeps nothing.
+func (s *Server) seek(c context.Context, x store.Song, text string, missed *bool) (string, []store.Found, error) {
+	if strings.HasPrefix(text, "http://") || strings.HasPrefix(text, "https://") || strings.HasPrefix(text, "spotify:") {
+		l, err := links.Read(text)
+		if err != nil || l.Kind != "song" && l.Kind != "track" {
+			return "", nil, bad(400, "Paste a link to one song on YouTube, YouTube Music or Spotify, or type its name.")
+		}
+		f := s.follow(c, l)
+		if len(f.songs) == 0 {
+			return "", nil, bad(502, cmp.Or(f.note, "That link could not be opened."))
+		}
+		by, _, _ := strings.Cut(f.songs[0].Artist, ", ") // all eight singers and writers of a film song would find nothing
+		text = strings.TrimSpace(f.songs[0].Title + " " + by)
+	}
+	ctx, stop := context.WithTimeout(watched(c), 40*time.Second)
+	defer stop()
+	all, err := s.services(ctx, question{typed: text, ms: int(x.Ms), missed: missed}, x.Album)
+	if err != nil {
+		log.Print("details: ", err)
+		return "", nil, bad(502, "The music databases do not answer right now. Try again in a minute.")
+	}
+	return text, found.Searched(text, int(x.Ms), all, 8), nil
 }
 
 // review adds what to start a search with: only names that say something.
@@ -319,7 +340,8 @@ func (s *Server) review(r *store.Review) error {
 	}
 	l := []string{}
 	if !noTitle || !found.Nameless(r.Title) {
-		l = append(l, r.Title)
+		name, _ := store.CleanName(r.Title, 0, true) // the name of a website finds nothing
+		l = append(l, cmp.Or(name, r.Title))
 	}
 	if !noArtist && !found.Unknown(r.Artist) {
 		l = append(l, r.Artist)

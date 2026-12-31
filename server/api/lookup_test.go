@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,10 +26,13 @@ type lookupState struct {
 
 // musicServices pretends to be MusicBrainz, the lyrics database and Apple.
 func musicServices(asked *[]string, down *bool) *httptest.Server {
+	var mu sync.Mutex // two services may be asked at once
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		v := q.URL.Query()
 		text := v.Get("query") + v.Get("track_name") + v.Get("q") + v.Get("term")
+		mu.Lock()
 		*asked = append(*asked, q.URL.Path+" "+text)
+		mu.Unlock()
 		if *down {
 			http.Error(w, "busy", 500)
 			return

@@ -313,13 +313,24 @@ func audioKey(f found) string {
 	case !strings.EqualFold(filepath.Ext(f.path), ".mp3"):
 		return ""
 	}
-	start, end := int64(0), f.size
+	start, end := mp3Sound(h, f.size)
+	if end-start < 1024 {
+		return ""
+	}
+	return part("mp3:", h, b, start, end)
+}
+
+// mp3Sound finds where the sound of an MP3 lies between its tags.
+func mp3Sound(h io.ReaderAt, size int64) (start, end int64) {
+	b := make([]byte, 42)
+	n, _ := h.ReadAt(b, 0)
+	start, end = 0, size
 	for n == 42 && string(b[:3]) == "ID3" {
 		start += 10 + int64(b[6]&127)<<21 + int64(b[7]&127)<<14 + int64(b[8]&127)<<7 + int64(b[9]&127)
 		if b[5]&0x10 != 0 {
 			start += 10
 		}
-		n, _ = h.ReadAt(b[:42], start)
+		n, _ = h.ReadAt(b, start)
 	}
 	for more := true; more && end-start > 128; { // some programs leave several tags at the end
 		more = false
@@ -335,10 +346,7 @@ func audioKey(f found) string {
 			}
 		}
 	}
-	if end-start < 1024 {
-		return ""
-	}
-	return part("mp3:", h, b, start, end)
+	return
 }
 
 // soundBox finds where an MP4 file keeps its sound.
@@ -756,7 +764,7 @@ func (s *Store) finish() error {
 			// Songs without a genre take the one their artist has most.
 			`update song set genre='', genre_src='' where genre_src='artist'`,
 			`with g as (select artist_id, genre, count(*) n from song where genre<>'' group by 1,2), m as (select artist_id, genre, max(n) from g group by 1)
-			 update song set genre=m.genre, genre_src='artist' from m where m.artist_id=song.artist_id and song.genre=''`,
+			 update song set genre=m.genre, genre_src='artist' from m where m.artist_id=song.artist_id and song.genre='' and song.genre_src=''`,
 			"delete from word",
 			"insert into word(w,uses) select term,doc from findwords where length(term)>1",
 		} {

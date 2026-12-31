@@ -4,6 +4,7 @@
   import Icon from './Icon.svelte'
   import CastSheet from './CastSheet.svelte'
   import SongDetails from './SongDetails.svelte'
+  import EditSong from './EditSong.svelte'
   import EditSongs from './EditSongs.svelte'
   import FindSong from './FindSong.svelte'
   import Update from './Update.svelte'
@@ -77,7 +78,7 @@
 {#if over.quick}<Quick />{/if}
 {#if over.cast}<CastSheet />{/if}
 {#if over.details}<SongDetails />{/if}
-{#if over.edit}<EditSongs />{/if}
+{#if over.edit}{#if over.edit.length === 1}<EditSong />{:else}<EditSongs />{/if}{/if}
 {#if over.update}<Update />{/if}
 {#if over.find}<FindSong />{/if}
 {#if over.clean}<CleanUp />{/if}

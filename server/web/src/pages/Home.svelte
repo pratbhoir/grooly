@@ -64,7 +64,7 @@
 
 {#if error}<p class="empty" role="alert">{error}</p>{/if}
 {#if ready && !fresh.length}
-  <div class="empty"><Icon name="folder" size={48} /><h2>No music yet</h2>{#if me.owner}<p>Tell Grooly where your music is. It reads your files and never changes them.</p><button type="button" class="p solid" onclick={() => router.go('/server?tab=Folders')}>Add a music folder</button>{:else}<p>The owner has not added music yet.</p>{/if}</div>
+  <div class="empty"><Icon name="folder" size={48} /><h2>No music yet</h2>{#if me.owner}<p>Tell Grooly where your music is. It only reads your files, and changes one only when you ask for that.</p><button type="button" class="p solid" onclick={() => router.go('/server?tab=Folders')}>Add a music folder</button>{:else}<p>The owner has not added music yet.</p>{/if}</div>
 {/if}
 
 {#if autos.length}

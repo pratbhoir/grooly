@@ -20,7 +20,8 @@ program with the web player and the database inside.
 - **Tidy up**: take website names and other junk out of song names, find missing covers, and join albums or artists that
   messy tags split. The owner can see and correct any song's details, and undo it. Missing artists, albums and
   years can be looked up online, off until you switch it on, and checked while your file plays or skipped, one
-  by one or many at once. Your files are never changed
+  by one or many at once. A cover can be your own picture or one found online. Your files stay as they are, unless
+  you tick a box to save one song's details in its MP3, FLAC or M4A file too, so that other apps show them
 
 Both the web player and the Android app play on **Google Cast** speakers and TVs. The app adds **downloads**
 for offline listening and the music already on your phone.

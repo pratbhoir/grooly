@@ -7,7 +7,7 @@ import (
 	"unicode"
 )
 
-var langs = map[string]string{}
+var langs, langCodes = map[string]string{}, map[string]string{}
 
 func init() {
 	for _, l := range strings.Fields("English:en,eng Hindi:hi,hin Punjabi:pa,pan,panjabi Marathi:mr,mar Tamil:ta,tam Telugu:te,tel Bengali:bn,ben,bangla Gujarati:gu,guj Kannada:kn,kan Malayalam:ml,mal Urdu:ur,urd Haryanvi:bgc Bhojpuri:bho Spanish:es,spa French:fr,fra,fre German:de,deu,ger Italian:it,ita Portuguese:pt,por Russian:ru,rus Japanese:ja,jpn Korean:ko,kor Chinese:zh,zho,chi Arabic:ar,ara Turkish:tr,tur Persian:fa,fas,per") {
@@ -15,9 +15,15 @@ func init() {
 		langs[strings.ToLower(name)] = name
 		for _, c := range strings.Split(codes, ",") {
 			langs[c] = name
+			if len(c) == 3 && langCodes[name] == "" { // the code that tags use
+				langCodes[name] = c
+			}
 		}
 	}
 }
+
+// SameLang says if a tag names this language, by its code or in full.
+func SameLang(tag, name string) bool { return langs[strings.ToLower(strings.TrimSpace(tag))] == name }
 
 var genreNames = map[string]string{"soulandrb": "R&B", "rb": "R&B", "rnb": "R&B", "rbsoul": "R&B", "rhythmandblues": "R&B", "hiphop": "Hip-hop", "hiphoprap": "Hip-hop", "rap": "Hip-hop", "raphiphop": "Hip-hop",
 	"electronica": "Electronic", "electronic": "Electronic", "dance": "Dance", "danceedm": "Dance", "edm": "Dance", "altrock": "Alternative", "alternative": "Alternative", "alternativerock": "Alternative", "alternrock": "Alternative",

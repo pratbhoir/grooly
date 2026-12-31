@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:audio_service/audio_service.dart' show AudioService;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -55,6 +56,8 @@ class Cover extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final app = ref.watch(appProvider);
+    // Counts up when the cover is changed, so an old picture under the same name goes.
+    final turn = ValueKey(ref.watch(coverTurnsProvider.select((t) => t[albumId])));
     final box = LayoutBuilder(builder: (context, c) {
       final px = (size ?? c.maxWidth) * MediaQuery.devicePixelRatioOf(context);
       if (image.startsWith(phoneMark)) {
@@ -64,10 +67,11 @@ class Cover extends ConsumerWidget {
       final url = app.api.coverUrl(image, serverSize(px));
       final drawn = DrawnCover(albumId);
       if (local != null) {
-        return Image.file(local, fit: BoxFit.cover, cacheWidth: px.round(), gaplessPlayback: true, errorBuilder: (_, _, _) => drawn);
+        return Image.file(local, key: turn, fit: BoxFit.cover, cacheWidth: px.round(), gaplessPlayback: true, errorBuilder: (_, _, _) => drawn);
       }
       if (url == null) return drawn;
       return CachedNetworkImage(
+        key: turn,
         imageUrl: url,
         httpHeaders: app.api.pictureHeaders,
         cacheManager: coverCache,
@@ -217,6 +221,51 @@ class ArtistPhoto extends ConsumerWidget {
   }
 }
 
+/// Drops what the phone kept under an address.
+Future<void> forgetCover(String url) async {
+  for (final cache in [() => coverCache, () => AudioService.cacheManager]) {
+    try {
+      await cache().removeFile(url);
+    } on Object {
+      // It was not there.
+    }
+  }
+  PaintingBinding.instance.imageCache
+    ..clear()
+    ..clearLiveImages();
+}
+
+/// A cover that was found online but not chosen yet. [onGone] is told when there is none.
+class FoundCover extends ConsumerWidget {
+  const FoundCover(this.id, {super.key, this.size, this.radius = 6, this.onGone});
+  final String id;
+  final double? size;
+  final double radius;
+  final VoidCallback? onGone;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final api = ref.watch(appProvider).api;
+    final Widget picture = CachedNetworkImage(
+      imageUrl: api.foundCover(id) ?? '',
+      httpHeaders: api.pictureHeaders,
+      cacheManager: coverCache,
+      fit: BoxFit.cover,
+      placeholder: (_, _) => const ColoredBox(color: Shade.raised),
+      errorWidget: (_, _, _) {
+        if (onGone case final f?) WidgetsBinding.instance.addPostFrameCallback((_) => f());
+        return const ColoredBox(color: Shade.raised);
+      },
+    );
+    return ExcludeSemantics(
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(radius),
+        child: SizedBox(width: size, height: size, child: AspectRatio(aspectRatio: 1, child: picture)),
+      ),
+    );
+  }
+}
+
 /// The picture of something a pasted link leads to.
 class LinkCover extends ConsumerWidget {
   const LinkCover(this.picture, {super.key, required this.title, required this.size, this.round = false});
@@ -255,6 +304,7 @@ class LinkCover extends ConsumerWidget {
 /// Colours are worked out once per cover and kept while the app is open.
 final tintProvider = FutureProvider.family<Tint, (String albumId, String image)>((ref, key) async {
   final app = ref.watch(appProvider);
+  ref.watch(coverTurnsProvider.select((t) => t[key.$1]));
   final own = key.$2.startsWith(phoneMark), none = tintFor(key.$1);
   File? file = own ? await app.phone.cover(key.$2) : app.downloads.coverFor(key.$1);
   if (own && file == null) return none;

@@ -3,6 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { apartBy, chosen, inside, names, type Passable } from './choose.ts'
 import { apart } from './mix.ts'
+import { fits, movedTo, moves, rows, same, ticked, toSend, toWrite, type Edit, type Hit } from './editing.ts'
 import { lines, written } from './words.ts'
 import { group, inTracked, isTracked } from './tracking.ts'
 import { Turns } from './turns.ts'
@@ -91,4 +92,57 @@ test('favourites are saved in the order they were chosen', async () => {
   assert.equal(shown, true)
   await assert.rejects(Promise.all([t.set('b', true, later('put', true), show), t.set('b', false, later('del', true), show)]), /away/)
   assert.equal(shown, false)
+})
+
+// ---------- One song, edited
+const field = (value: string, from = 'file', file = value, base = file) => ({ value, from, file, base, plain: file })
+const song = (more: Partial<Edit> = {}): Edit => ({
+  fields: { title: field('salt (site)'), artist: field('Mara Voss'), album: field('Low Tide'), albumArtist: field(''), year: field('', ''), no: field('2'), disc: field('1'), genre: field('Folk', 'you', 'Pop'), lang: field('English', 'folder', '', 'English') },
+  edited: true, kept: false, version: 'v', albumId: '1', albumSongs: 6, last: null, song: {} as Edit['song'], files: [], cover: '', lacks: false, query: '', online: true, covers: true, apple: false, ...more,
+})
+const values = (e: Edit, more: Record<string, string> = {}) => ({ ...Object.fromEntries(Object.entries(e.fields).map(([k, f]) => [k, f.value])), ...more })
+const hit = (more: Partial<Hit> = {}): Hit => ({ title: '', artists: [], album: '', year: 0, kind: '', sources: [], off: 0, far: false, group: 'g', to: { title: 'Salt', artist: 'Mara Voss; Theo Lind', album: 'Low Tide', albumArtist: 'Mara Voss', year: '2023', genre: 'Indie pop' }, ...more })
+
+test('empty and wrong details are ticked, never what a person typed', () => {
+  const e = song(), l = rows(e, values(e), {}, hit(), false)
+  assert.deepEqual(l.map((r) => r.k), ['title', 'artist', 'albumArtist', 'year', 'genre', 'cover'])
+  assert.deepEqual([...ticked(l, hit())].sort(), ['albumArtist', 'artist', 'cover', 'title', 'year'])
+  assert.equal(l.find((r) => r.k === 'genre')!.note, 'you typed this')
+  assert.equal(ticked(l, hit({ far: true })).size, 0)
+  const typed = rows(e, values(e, { title: 'Salz' }), { title: 'you typed this' }, hit(), false)
+  assert.equal(ticked(typed, hit()).has('title'), false)
+})
+test('a cover of another album is not ticked, and moving a song is said', () => {
+  const e = song(), other = hit({ to: { album: 'Rainy Day Mix', title: 'Salt' } }), l = rows(e, values(e), {}, other, false), t = ticked(l, other)
+  assert.equal(t.has('album') || t.has('cover'), false)
+  assert.equal(fits(l, t), false)
+  assert.equal(moves(l, new Set(['album'])), true)
+  assert.equal(moves(l, t), false)
+  assert.equal(rows(e, values(e), {}, hit(), true).at(-1)!.blank, false)
+  assert.equal(rows(song({ covers: false }), values(e), {}, hit(), false).some((r) => r.k === 'cover'), false)
+})
+test('only what was typed or taken is written, never a guess', () => {
+  const e = song()
+  assert.deepEqual(toWrite(e, values(e), null), ['genre'])
+  assert.deepEqual(toWrite(e, values(e, { year: '2023', lang: 'Hindi' }), { src: 'x', from: 'g' }), ['year', 'genre', 'lang', 'cover'])
+  assert.deepEqual(toWrite(e, values(e, { genre: 'Pop' }), null), [])
+  assert.deepEqual(toWrite(e, values(e, { genre: 'Pop' }), { src: '', use: 'file' }), [])
+  assert.deepEqual(toWrite(song({ lacks: true }), values(e, { genre: 'Pop' }), null), ['cover'])
+})
+test('naming the album artist does not move a song, another album does', () => {
+  const e = song({ lacks: true })
+  assert.equal(movedTo(e, values(e, { albumArtist: 'mara voss' })), false)
+  assert.equal(movedTo(e, values(e, { albumArtist: 'Various Artists' })), true)
+  assert.equal(movedTo(e, values(e, { album: 'Rainy Day Mix' })), true)
+  assert.deepEqual(toWrite(e, values(e, { genre: 'Pop', album: 'Rainy Day Mix' }), null, false, true), ['album'])
+})
+test('going back to the file takes the correction away', () => {
+  const e = song()
+  assert.deepEqual(toSend(e, values(e, { genre: 'Pop', title: ' Salt ', year: '2023' }), new Set(['year']), false), { set: { title: { value: 'Salt', online: false }, year: { value: '2023', online: true } }, back: ['genre'], all: false })
+  assert.deepEqual(toSend(e, values(e, { genre: 'Pop', lang: '' }), new Set(), true), { set: {}, back: [], all: true })
+})
+test('spellings that sound the same are the same', () => {
+  assert.ok(same('Beyoncé & Co', 'beyonce and co'))
+  assert.ok(!same('की', 'का'))
+  assert.ok(!same('', 'x') && !same('!', '?'))
 })

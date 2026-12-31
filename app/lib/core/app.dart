@@ -15,6 +15,7 @@ import '../player/history.dart';
 import '../player/levels.dart';
 import '../player/player.dart';
 import '../player/plays.dart';
+import '../widgets/cover.dart' show forgetCover;
 import 'api.dart';
 import 'disk.dart';
 import 'earlier.dart';
@@ -28,6 +29,7 @@ import 'scan.dart';
 import 'session.dart';
 import 'settings.dart';
 import 'share.dart';
+import 'song_edit.dart';
 import 'turns.dart';
 
 /// Everything that outlives a screen. Built once, before the first frame.
@@ -293,6 +295,38 @@ class App with WidgetsBindingObserver {
     }
   }
 
+  /// What came of the last save of one song, for the page with its details.
+  final told = ValueNotifier<SaveNote?>(null);
+
+  /// These albums may have another cover now. Old copies go, on the phone too.
+  Future<void> coversChanged(Set<String> albums) async {
+    final ids = albums.where((id) => id.isNotEmpty).toSet();
+    for (final id in ids) {
+      for (final size in const ['small', 'medium', 'large']) {
+        if (api.coverUrl(id, size) case final url?) {
+          // The plain address is asked for again after the app has been closed.
+          await forgetCover(url.split('&n=').first);
+        }
+      }
+    }
+    api.coverTurns.value = {...api.coverTurns.value, for (final id in ids) id: (api.coverTurns.value[id] ?? 0) + 1};
+    for (final id in ids) {
+      await downloads.freshCover(id);
+    }
+  }
+
+  /// Takes a change to one song back. Gives the files that were left alone.
+  Future<({List<String> left, List<Track> now})> undoSong(String change, String id, Set<String> albums) async {
+    final left = await api.undoEdit(change);
+    told.value = null;
+    try {
+      await coversChanged({...albums, for (final t in await api.songsById([id])) t.albumId});
+    } on Exception {
+      // It is undone all the same. The pages ask the server again.
+    }
+    return (left: left, now: await namesChanged([id]));
+  }
+
   final _turns = Turns();
 
   /// Since when each song that was taken out had been a favourite.
@@ -327,6 +361,8 @@ final problemProvider = _watch((a) => a.player.problem);
 final favoritesProvider = _watch((a) => a.favorites);
 final listsProvider = _watch((a) => a.lists);
 final libraryProvider = _watch((a) => a.library);
+final toldProvider = _watch<SaveNote?>((a) => a.told);
+final coverTurnsProvider = _watch<Map<String, int>>((a) => a.api.coverTurns);
 final scanProvider = _watch<ScanState?>((a) => a.scan);
 
 /// Whether this account may scan. Unknown while the server is away.

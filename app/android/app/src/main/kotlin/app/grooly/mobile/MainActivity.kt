@@ -11,6 +11,7 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : AudioServiceActivity() {
     private var music: PhoneMusic? = null
     private var share: MethodChannel? = null
+    private var pictures: Pictures? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -29,6 +30,9 @@ class MainActivity : AudioServiceActivity() {
                     else -> result.notImplemented()
                 }
             }
+        }
+        pictures = Pictures(this).also {
+            MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.grooly/picture").setMethodCallHandler(it)
         }
         Speakers(this).also {
             EventChannel(flutterEngine.dartExecutor.binaryMessenger, "app.grooly/speakers").setStreamHandler(it)
@@ -52,6 +56,13 @@ class MainActivity : AudioServiceActivity() {
         super.onResume()
         // While the app is still starting nobody listens yet. It asks by itself then.
         if (ShareActivity.text != null) share?.invokeMethod("here", null)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == Pictures.REQUEST) return pictures?.chosen(data?.data) ?: Unit
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
