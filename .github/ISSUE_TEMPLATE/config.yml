@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Docker guide
+    url: https://github.com/pratbhoir/grooly/blob/main/docs/docker.md
+    about: Settings, updates, downloads, and finding speakers and TVs
+  - name: Security problem
+    url: https://github.com/pratbhoir/grooly/security/advisories/new
+    about: Please report these in private, not as an issue

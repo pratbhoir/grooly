@@ -22,10 +22,14 @@ such as a PC, most NAS boxes or a Raspberry Pi 4 or 5.
 
 Grooly finds the music by itself and reads it right away.
 
+Grooly writes to your music only when you download or add songs, or save corrected details in a file. For that, the
+user it runs as (1000, unless you set `PUID` and `PGID`) must be allowed to write there. If it is not, the Downloads
+tab of This server says so.
+
 Without compose:
 
     docker run -d --name grooly --restart unless-stopped -p 1971:1971 \
-      -v grooly:/data -v /home/me/Music:/music:ro ghcr.io/pratbhoir/grooly:latest
+      -v grooly:/data -v /home/me/Music:/music ghcr.io/pratbhoir/grooly:latest
 
 ## Settings
 
@@ -39,7 +43,7 @@ All of these go in `.env`, and all but `MUSIC` can be left out. Run `docker comp
 | `TZ` | `Etc/UTC` | Your time zone, such as `Asia/Kolkata`, for the times in the log |
 | `PUID`, `PGID` | `1000` | The user Grooly runs as. It must be allowed to read your music. `id -u` and `id -g` show yours |
 | `DATA` | a Docker volume | Where accounts, playlists and history are kept. A folder, such as `./data`, must belong to that user |
-| `MUSIC_READ_ONLY` | `true` | `false` lets the owner add music files, download songs on the Requests page and save corrected details in the music files. The user of `PUID` and `PGID` must be allowed to write there |
+| `MUSIC_READ_ONLY` | `false` | `true` forbids Grooly to write to your music. Then you cannot add files or download songs there, or save corrected details in your files. Playing works as before |
 | `DOWNLOADS` | | A folder only for downloaded songs, see [A downloads folder](#a-downloads-folder) |
 | `GROOLY_URL` | | The address phones use, such as `http://192.168.1.20:1971`. Needed only if you open Grooly as `localhost` |
 | `IMAGE` | `…/grooly:latest` | Another version, see below |
@@ -48,12 +52,11 @@ Keep `DATA` on a drive inside the computer. The database can break on a network 
 
 ## A downloads folder
 
-Downloaded songs, and files you add for a request, can stay apart from your own songs. This server, Requests, Settings
-for requests has two ways:
+Downloaded songs, and files you add for a request, can stay apart from your own songs. This server, Downloads
+has two ways:
 
-- **A folder inside my music folder**, such as `/music/Downloads`. The simplest: nothing to add, but Grooly must be
-  allowed to write to your music (`MUSIC_READ_ONLY=false`).
-- **A separate folder**. It needs a volume of its own. Your music can then stay read-only, and on the People page you can
+- **A folder inside my music folder**, such as `/music/Downloads`. The simplest: nothing to add.
+- **A separate folder**. It needs a volume of its own. Your music can then be read-only (`MUSIC_READ_ONLY=true`), and on the People page you can
   hide the folder from somebody.
 
 For a separate folder:

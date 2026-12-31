@@ -5,8 +5,9 @@
 #   DOWNLOADS=/home/me/Downloads
 #
 # then run:  docker compose up -d
-# and choose "A separate folder" under This server, Requests, Settings for requests.
+# and choose "A separate folder" under This server, Downloads.
 # The user of PUID and PGID must be allowed to write there. Do not put it inside your music folder.
+# To keep Grooly from ever writing to your own music, also add MUSIC_READ_ONLY=true.
 
 services:
   grooly:

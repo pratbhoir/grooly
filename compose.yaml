@@ -25,11 +25,12 @@ services:
     volumes:
       # Accounts, playlists, history and covers.
       - ${DATA:-data}:/data
-      # Your music. Grooly only reads it; set MUSIC_READ_ONLY=false to add files, download songs or save details in your files.
+      # Your music. Grooly writes there only when you download or add songs, or save details in your files.
+      # MUSIC_READ_ONLY=true in .env forbids all of that.
       - type: bind
         source: ${MUSIC:?Say where your music is, for example MUSIC=/home/me/Music in a file called .env}
         target: /music
-        read_only: ${MUSIC_READ_ONLY:-true}
+        read_only: ${MUSIC_READ_ONLY:-false}
         bind:
           create_host_path: false
     # Grooly needs no special rights, so it gets none.

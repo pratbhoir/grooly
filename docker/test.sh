@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 image=${1:?Usage: docker/test.sh IMAGE}
 work=$(mktemp -d)
-mkdir "$work/music" && chmod 755 "$work" "$work/music"
+mkdir "$work/music" && chmod 755 "$work" && chmod 777 "$work/music"
 
 export IMAGE=$image MUSIC=$work/music PORT=${PORT:-19710} COMPOSE_PROJECT_NAME=grooly-test
 at=http://127.0.0.1:$PORT/api/v1
@@ -46,8 +46,9 @@ dc up -d --quiet-pull
 healthy
 ok "started, and says it is healthy"
 [ "$(docker exec grooly id -u)" = 1000 ] || fail "it does not run as an ordinary user"
-docker exec grooly sh -c 'touch /music/x 2>/dev/null || touch /usr/x 2>/dev/null' && fail "it can write where it should not"
-ok "runs as an ordinary user and can only write to its data"
+docker exec grooly sh -c 'touch /usr/x 2>/dev/null' && fail "it can write where it should not"
+docker exec grooly sh -c 'touch /music/x && rm /music/x' || fail "it may not write to the music folder, so nothing could be downloaded"
+ok "runs as an ordinary user, and can write only to its data and the music"
 
 password=$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')
 curl -fsS "http://127.0.0.1:$PORT/" | grep -q '<title>Grooly' || fail "no web player"
@@ -90,9 +91,9 @@ fi
 got=$(call "$at/downloads")
 jq -e '.on and .ready and (.version | test("^20[0-9][0-9][.]"))' >/dev/null <<<"$got" || fail "downloads are not ready, or not on at first: $got"
 call "$at/server" | jq -e .linkSongs >/dev/null || fail "links are not listed at first"
-jq -e '.problem | contains("MUSIC_READ_ONLY=false")' >/dev/null <<<"$got" || fail "it does not say that the music folder is read-only: $got"
+jq -e '.problem == ""' >/dev/null <<<"$got" || fail "songs could not be downloaded into the music folder: $got"
 call -X PUT -d '{"on":false}' "$at/downloads" >/dev/null
-ok "has all that downloads need, has them on at first, and says when the music folder is read-only"
+ok "has all that downloads need, has them on at first, and may write to the music folder"
 
 begin=$(date +%s)
 dc stop --timeout 30
@@ -108,7 +109,7 @@ ok "stops cleanly, and a new container keeps accounts, library and settings"
 # As the documentation says to: the files beside a .env that names them.
 mkdir "$work/host" "$work/downloads" && chmod 777 "$work/downloads"
 cp compose.yaml compose.host.yaml compose.downloads.yaml "$work/host/"
-printf '%s\n' "COMPOSE_FILE=compose.yaml:compose.host.yaml:compose.downloads.yaml" "DOWNLOADS=$work/downloads" > "$work/host/.env"
+printf '%s\n' "COMPOSE_FILE=compose.yaml:compose.host.yaml:compose.downloads.yaml" "DOWNLOADS=$work/downloads" "MUSIC_READ_ONLY=true" > "$work/host/.env"
 there=$((PORT + 1))
 (cd "$work/host" && PORT=$there docker compose up -d --force-recreate)
 healthy
@@ -122,8 +123,11 @@ token=$(call -d "{\"name\":\"Test\",\"password\":\"$password\"}" "$at/signin" | 
 call "$at/speakers" | jq -e '.speakers | type == "array"' >/dev/null || fail "no list of speakers"
 ok "runs on the computer's network, on the port that was chosen"
 
+docker exec grooly sh -c 'touch /music/x 2>/dev/null' && fail "it can write to music that is read-only"
+got=$(call "$at/downloads")
+jq -e '.problem | contains("MUSIC_READ_ONLY=false")' >/dev/null <<<"$got" || fail "it does not say that the music folder is read-only: $got"
 got=$(call -X PUT -d '{"on":true,"apart":"/downloads"}' "$at/downloads")
 jq -e '.on and .problem == "" and .names == "artist" and .tree == "none"' >/dev/null <<<"$got" || fail "the downloads folder does not work: $got"
 call -X PUT -d '{"on":false}' "$at/downloads" >/dev/null
-ok "keeps downloaded songs in a folder of their own, while the music stays read-only"
+ok "keeps downloaded songs in a folder of their own, while music that is read-only stays so"
 echo "All good. $(docker image inspect -f '{{.Size}}' "$image" | awk '{printf "Image size: %.0f MB", $1 / 1e6}')"

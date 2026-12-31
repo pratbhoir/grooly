@@ -76,7 +76,7 @@ Two things need [ffmpeg](https://ffmpeg.org), and only these: Grooly works witho
 
 Settings, Playback decides how songs follow each other (as they are, without a gap, or fading), whether loud and quiet recordings play at the same level, and how shuffle works. These are kept in each browser. Even volume uses what Grooly measured, or else ReplayGain, R128 or iTunes notes in the music files; songs without either play as they are. Press `/` to search from any page.
 
-Grooly only reads the music folders, except on the Requests page: there it saves files the owner adds and songs it downloads, and moves downloaded songs when the owner asks. It never replaces a file.
+Grooly writes to the music folders only when it is asked to: it saves files the owner adds and songs it downloads, moves downloaded songs, and saves corrected details in a file when the owner ticks the box. A downloaded or added song never replaces a file.
 Outside your home, put it behind HTTPS (a reverse proxy) or use a VPN.
 
 ## Docker

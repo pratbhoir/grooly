@@ -1,0 +1,26 @@
+# What changed
+
+## Not released yet
+
+**New**
+
+- **Requests with links:** songs, albums, artists and playlists from Spotify, YouTube Music and YouTube, each request with
+  a page of its own. The owner approves all or some songs, rejects, pauses, archives or deletes, with Undo.
+- **Downloads:** approved songs that are missing are fetched, with cover, album, year, genre and lyrics in the file. MP3 at
+  first; Opus and M4A too. They can go to a folder of their own.
+- **Tracked playlists:** songs added to a playlist later are asked for or downloaded too. Off until somebody asks for it.
+- **Casting from the web player** to Google Cast speakers, speaker groups and TVs.
+- **Song details:** see and correct them, find details and covers online, and save them in MP3, FLAC, M4A and Opus files.
+- **A home page that grows with you,** on the web and the phone. The first mix starts after 30 plays from 5 artists.
+- **Lyrics in English letters** for many more scripts.
+- **Android:** double tap to favourite, requests, song details, and the new home page.
+
+**Changed**
+
+- `compose.yaml` lets Grooly write to the music folder, so that downloads work at once. It writes only when you download or
+  add songs, or save details in a file. `MUSIC_READ_ONLY=true` in `.env` brings back the earlier way.
+- On new servers, listing the songs of links and downloading approved songs are on at first.
+
+## 0.1.0 (30 December 2026)
+
+First release: the server, the web player and the Docker image.

@@ -1,0 +1,35 @@
+name: Something is wrong
+description: Grooly does not do what it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened? A screenshot helps.
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where?
+      multiple: true
+      options: [Web player, Android app, Server or Docker, Speakers and TVs, Requests and downloads]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: For the server, on the web under This server, Server. For the app, in Android's App info.
+  - type: input
+    id: runs
+    attributes:
+      label: How does the server run?
+      placeholder: Docker Compose on Debian, CasaOS, Windows without Docker
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: "With Docker: docker logs --tail 50 grooly. Take out setup codes, names and addresses first."
+      render: text

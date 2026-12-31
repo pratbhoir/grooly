@@ -6,8 +6,8 @@
 
 An Android player for your own music, streamed from your own Grooly server (`../server`).
 
-This is the **test build**. It exists to prove the risky parts: signing in, streaming,
-downloads that survive interruptions, and playing for hours with the screen off.
+This is an **early version**. There is no ready-made file to install yet, so you build it
+yourself.
 
 ## What works
 
