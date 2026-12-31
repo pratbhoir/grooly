@@ -14,6 +14,7 @@
   import PickCover from './PickCover.svelte'
   import PickFace from './PickFace.svelte'
   import Mosaic from './Mosaic.svelte'
+  import Who from './Who.svelte'
 
   const close = (focus = true) => { const f = over.menu?.from; over.menu = null; if (focus) f?.focus() }
   function placed(el: HTMLElement) {
@@ -55,6 +56,7 @@
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="veil" onclick={() => close(false)}></div>
   <div class="menu" role="menu" tabindex="-1" onkeydown={keys} use:placed>
+    {#if over.menu.who}{@const u = over.menu.who}<div class="who"><Who name={u.name} size={44} /><span style="min-width:0"><b class="cut">{u.name}</b><span class="small soft">{{ owner: 'Server owner', member: 'Member', child: 'Child', guest: 'Guest' }[u.role]}</span></span></div><hr>{/if}
     {#each over.menu.items as c, i}{#if c.line && i}<hr>{/if}<button type="button" role="menuitem" onclick={() => { close(); c.run() }}><Icon name={c.icon} size={22} /><span style="flex:1">{c.label}{#if c.sub}<span class="sub">{c.sub}</span>{/if}</span>{#if c.on}<Icon name="check" size={20} />{/if}</button>{/each}
   </div>
 {/if}
@@ -100,6 +102,9 @@
   .menu { position: fixed; z-index: 21; background: #282828; border: 1px solid rgba(255,255,255,.12); border-radius: 14px; padding: 6px; min-width: 224px; max-height: calc(100dvh - 16px); overflow: auto; box-sizing: border-box; box-shadow: 0 18px 50px rgba(0,0,0,.6) }
   hr { border: 0; height: 1px; background: rgba(255,255,255,.12); margin: 6px 8px }
   .menu button { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 44px; padding: 0 14px; border: 0; background: none; color: #fff; font: 500 15px Roboto, system-ui, sans-serif; border-radius: 9px; cursor: pointer; text-align: left }
+  .who { display: flex; align-items: center; gap: 14px; padding: 10px 12px 8px; max-width: 300px }
+  .who b { display: block; font: 700 16px/22px Roboto, system-ui, sans-serif }
+  .who .small { font-family: Roboto, system-ui, sans-serif }
   .menu .sub { display: block; font-weight: 400; font-size: 13px; line-height: 18px; color: #b3b3b3; max-width: 280px }
   .menu button:has(.sub) { padding: 9px 14px }
   .menu button:hover, .menu button:focus-visible { background: rgba(255,255,255,.12) }

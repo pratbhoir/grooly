@@ -514,6 +514,32 @@ class Api {
       maps(await _json('GET', everyone ? '/requests' : '/requests/mine')).map(Wish.of).toList();
 
   Future<void> cancelWish(String id) => _json('DELETE', '/requests/$id');
+
+  /// Deletes requests, all or none. Their songs and playlists stay. Gives whether it can be undone:
+  /// an older server only lets somebody cancel a request that waits, for good.
+  Future<bool> deleteWishes(List<String> ids) async {
+    try {
+      await _json('POST', '/requests/delete', body: {'ids': ids});
+      return true;
+    } on ServerSaid catch (e) {
+      if (e.status != 405) rethrow;
+      if (ids.length > 1) throw const ServerSaid(405, 'Your server needs an update before it can do this.');
+      await cancelWish(ids.single);
+      return false;
+    }
+  }
+
+  Future<void> undeleteWishes(List<String> ids) => _json('POST', '/requests/undelete', body: {'ids': ids});
+
+  /// How many requests wait for the owner. None on older servers and for everybody else.
+  Future<int> waitingWishes() async {
+    if (!await admin()) return 0;
+    try {
+      return whole(_map(await _json('GET', '/requests/waiting'))['waiting']);
+    } on ServerSaid {
+      return 0;
+    }
+  }
   Future<void> answerWish(String id, {required bool yes, String reason = ''}) =>
       _json('POST', '/requests/$id/${yes ? 'approve' : 'decline'}', body: {'reason': reason});
 

@@ -238,6 +238,35 @@ func TestDownloads(t *testing.T) {
 	if len(x.got) != n {
 		t.Fatal("downloaded twice", x.got)
 	}
+
+	// Deleted, the request is gone, but its songs, its playlist and the knowledge about its file stay. Undo works.
+	old := x.mine()[0]
+	del := m{"ids": []string{fmt.Sprint(old.ID)}}
+	x.get(x.owner, "POST", "/api/v1/requests/delete", del, nil)
+	if len(x.mine()) != 1 || !exists(at) {
+		t.Fatal("not deleted, or the song went with it")
+	}
+	if c, _, _ := x.do(x.owner, "GET", fmt.Sprintf("/api/v1/requests/%d", old.ID), nil); c != 404 {
+		t.Fatal(c)
+	}
+	x.get(x.owner, "GET", fmt.Sprintf("/api/v1/playlists/%d", old.Playlist), nil, &p)
+	if len(p.Items) != 1 || p.Items[0].Song == nil {
+		t.Fatal("the playlist changed", p.Items)
+	}
+	if c, _, _ := x.do(x.owner, "POST", "/api/v1/requests/delete", del); c != 404 {
+		t.Fatal("deleted twice", c)
+	}
+	x.get(x.owner, "POST", "/api/v1/requests/undelete", del, nil)
+	if len(x.mine()) != 2 {
+		t.Fatal("Undo did nothing")
+	}
+	if c, _, _ := x.do(x.owner, "POST", "/api/v1/requests/delete", m{"ids": []string{}}); c != 400 {
+		t.Fatal(c)
+	}
+	var w struct{ Waiting int }
+	if x.get(x.owner, "GET", "/api/v1/requests/waiting", nil, &w); w.Waiting != 0 {
+		t.Fatal(w)
+	}
 }
 
 func TestDownloadTroubles(t *testing.T) {

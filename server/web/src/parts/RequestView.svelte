@@ -1,10 +1,11 @@
 <script lang="ts">
   // One request: every song with how far it is, and what happened. The owner decides here; the person who asked follows it.
   import { del, get, many, post, type Detail, type Fetching, type Piece } from '../api'
-  import { me, notes, over as overlay, player, trying } from '../state.svelte'
-  import { everyHours, happened, isTracked, line, needs, over, when, word, type Mode } from '../requests'
+  import { asks, me, notes, over as overlay, player, trying } from '../state.svelte'
+  import { canDelete, everyHours, happened, isCancel, isTracked, line, needs, over, when, word, type Mode } from '../requests'
   import Approve from './Approve.svelte'
   import Cover from './Cover.svelte'
+  import DeleteRequests from './DeleteRequests.svelte'
   import Icon from './Icon.svelte'
   import Mosaic from './Mosaic.svelte'
   import PutAway from './PutAway.svelte'
@@ -19,14 +20,14 @@
   let { id, owner, label = 'All requests', back }: { id: string; owner: boolean; label?: string; back: () => void } = $props()
 
   type Show = 'All' | 'Ready' | 'Coming' | 'Needs you' | 'Added later' | 'Left out'
-  let d = $state.raw<Detail | null>(null), f = $state.raw<Fetching | null>(null), error = $state(''), show = $state<Show>('All'), picking = $state(''), sheet = $state<'' | 'approve' | 'reject' | 'fewer' | 'away'>(''), missed = $state.raw<{ mode: Mode; songs: number; names: string[] } | null>(null), switching = $state(false), off = $state<Record<string, boolean>>({}), checking = $state(false), most = $state(200)
+  let d = $state.raw<Detail | null>(null), f = $state.raw<Fetching | null>(null), error = $state(''), show = $state<Show>('All'), picking = $state(''), sheet = $state<'' | 'approve' | 'reject' | 'fewer' | 'away' | 'delete'>(''), missed = $state.raw<{ mode: Mode; songs: number; names: string[] } | null>(null), switching = $state(false), off = $state<Record<string, boolean>>({}), checking = $state(false), most = $state(200)
   async function load() {
     try { [d, f] = await Promise.all([get<Detail>('/requests/' + id), owner ? get<Fetching>('/downloads') : null]); error = '' } catch (e) { error = (e as Error).message }
   }
   $effect(() => { id; d = null; show = 'All'; picking = ''; load() })
   const lively = $derived(!!d && d.request.state === 'approved' && !d.still && !d.request.held && d.songs.some((p) => ['waiting', 'getting', 'placed'].includes(p.state)))
   $effect(() => { const t = setInterval(load, lively ? 1500 : 8000); return () => clearInterval(t) })
-  const act = async (fn: () => Promise<unknown>, done?: string) => { await trying(fn, done); await load() }
+  const act = async (fn: () => Promise<unknown>, done?: string) => { await trying(fn, done); asks.refresh(); await load() }
   const to = (what: string, body: unknown = {}, done?: string) => act(() => post(`/requests/${id}/${what}`, body), done)
 
   const sorts: Record<Show, (p: Piece) => boolean> = {
@@ -70,7 +71,6 @@
     switching = false
   }
   const stop = () => (overlay.ask = { title: 'Stop the rest?', text: 'Songs that are not here yet are left out. You can still get each one later.', button: 'Stop the rest', run: () => to('stop', {}, 'The rest is left out') })
-  const cancel = () => (overlay.ask = { title: 'Cancel this request?', text: 'The playlist stays, if you made one.', button: 'Cancel the request', run: async () => { await del('/requests/' + id); back() } })
   const wants = $derived(d?.songs.filter((p) => !p.song) ?? []), kept = $derived(wants.filter((p) => !off[p.id]))
   async function again() {
     if (await trying(() => post(`/requests/${id}/again`, { leave: wants.filter((p) => off[p.id]).map((p) => p.id) }), 'Asked again. The owner will look at it.')) { sheet = ''; off = {}; load() }
@@ -96,8 +96,9 @@
         {#if owner && r.state === 'approved' && r.waiting + r.look + r.files}<button type="button" class="p" onclick={stop}>Stop the rest</button>{/if}
         {#if owner && r.state === 'declined'}<button type="button" class="p" onclick={() => to('reopen', {}, 'It waits for you again')}>Reopen</button>{/if}
         {#if !owner && r.state === 'declined'}<button type="button" class="p" onclick={() => { off = {}; sheet = 'fewer' }}>Choose fewer and ask again</button>{/if}
-        {#if !owner && r.state === 'asked'}{#if wants.length > 1}<button type="button" class="p" onclick={() => { off = {}; sheet = 'fewer' }}>Change songs</button>{/if}<button type="button" class="p" onclick={cancel}>Cancel</button>{/if}
+        {#if !owner && r.state === 'asked'}{#if wants.length > 1}<button type="button" class="p" onclick={() => { off = {}; sheet = 'fewer' }}>Change songs</button>{/if}{/if}
         {#if r.archived}<button type="button" class="p" onclick={() => to('restore', {}, 'Brought back')}>Bring back</button>{:else if over(r)}<button type="button" class="p" onclick={() => (isTracked(r) ? (sheet = 'away') : to('archive', {}, 'Archived'))}>Archive</button>{/if}
+        {#if canDelete(r, owner)}<button type="button" class="p" onclick={() => (sheet = 'delete')}><Icon name="trash" size={20} />{isCancel([r], owner) ? 'Cancel' : 'Delete'}</button>{/if}
       </div></div></header>
 
   {#if r.new}<section class="panel row news"><Icon name="into" size={26} /><div style="flex:1;min-width:220px"><b>{many(r.new, 'song was', 'songs were')} added to the playlist</b><p class="small soft">{owner ? `${r.by === me.user?.name ? 'They came after your request' : `${r.by} asked for the playlist before`}. Get ${r.new === 1 ? 'it' : 'them'} too?` : 'The owner will look at them.'}</p></div>{#if owner}<button type="button" class="p solid" onclick={() => (sheet = 'approve')}>Look and approve</button><button type="button" class="p" onclick={() => (sheet = 'reject')}>No thanks</button>{/if}</section>{/if}
@@ -141,8 +142,9 @@
     </aside>
   </div>
 
-  {#if sheet === 'approve'}<Approve {r} {f} close={() => { if (sheet === 'approve') sheet = '' }} done={load} reject={() => (sheet = 'reject')} />
-  {:else if sheet === 'reject'}<Reject {r} close={() => (sheet = '')} done={load} />
+  {#if sheet === 'approve'}<Approve {r} {f} close={() => { if (sheet === 'approve') sheet = '' }} done={() => { asks.refresh(); load() }} reject={() => (sheet = 'reject')} />
+  {:else if sheet === 'reject'}<Reject {r} close={() => (sheet = '')} done={() => { asks.refresh(); load() }} />
+  {:else if sheet === 'delete'}<DeleteRequests l={[r]} close={() => (sheet = '')} done={back} />
   {:else if sheet === 'away'}<PutAway {r} close={() => (sheet = '')} done={load} />
   {:else if sheet === 'fewer'}<Sheet title={r.state === 'declined' ? 'Ask again' : 'Change songs'} sub="Take out what you can do without." wide close={() => (sheet = '')}>
       <div class="row" style="justify-content:space-between"><b>{kept.length} of {many(wants.length, 'song')} chosen</b><button type="button" class="f" onclick={() => { const none = kept.length > 0; off = Object.fromEntries(wants.map((p) => [p.id, none])) }}>{kept.length ? 'Choose none' : 'Choose all'}</button></div>

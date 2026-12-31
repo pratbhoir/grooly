@@ -178,7 +178,7 @@ class _RequestsScreenState extends ConsumerState<RequestsScreen> with Refreshing
       onPopInvokedWithResult: (gone, _) {
         if (!gone) _back();
       },
-      child: ScrollingPage(title: 'Add music', slivers: [
+      child: ScrollingPage(title: 'Requests', slivers: [
       if (away)
         const SliverToBoxAdapter(
           child: Message(
@@ -214,7 +214,7 @@ class _RequestsScreenState extends ConsumerState<RequestsScreen> with Refreshing
     final counts = {for (final g in names.keys) g: all.where((w) => has(w, g)).length};
     final list = [for (final w in all) if (has(w, _group)) w];
     return [
-      SliverToBoxAdapter(child: SectionTitle(owner ? 'Requests' : 'Your requests')),
+      SliverToBoxAdapter(child: SectionTitle(owner ? 'Everyone\'s requests' : 'Your requests')),
       if (fetching != null && fetching.on) SliverToBoxAdapter(child: _Downloading(fetching, all, onChanged: refresh)),
       SliverToBoxAdapter(
         child: Padding(
@@ -248,6 +248,12 @@ class _RequestsScreenState extends ConsumerState<RequestsScreen> with Refreshing
         itemCount: list.length < _most ? list.length : _most,
         itemBuilder: (_, i) => _WishCard(list[i], owner: owner, fetching: fetching, tracking: _group == WishGroup.tracked, key: ValueKey(list[i].id)),
       ),
+      if (_group == WishGroup.archive && list.length > 1)
+        SliverToBoxAdapter(
+          child: Center(
+            child: Pill('Empty the archive', icon: Icons.delete_outline_rounded, onTap: () => deleteWishes(context, list, owner: owner)),
+          ),
+        ),
       if (list.length > _most)
         SliverToBoxAdapter(
           child: TextButton(onPressed: () => setState(() => _most += 40), child: const Text('Show more')),
@@ -737,6 +743,16 @@ class _WishCard extends ConsumerWidget {
               if (TrackedMark.has(w)) Padding(padding: const EdgeInsets.only(top: 4), child: TrackedMark(w)),
             ]),
           ),
+          if (w.full && (canDelete(w, owner: owner) || isOver(w) || w.archived))
+            SizedBox(
+              width: 36,
+              child: IconButton(
+                onPressed: () => _menu(context, ref),
+                tooltip: 'Options for ${w.name}',
+                padding: EdgeInsets.zero,
+                icon: const Icon(Icons.more_vert_rounded),
+              ),
+            ),
         ]),
         if (w.note.isNotEmpty) Text('"${w.note}"', maxLines: 3, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, height: 1.4)),
         if (isDecided(w)) Stages(w, now: (now?.percent ?? 0) / 100),
@@ -767,6 +783,45 @@ class _WishCard extends ConsumerWidget {
     if (reason == null || !context.mounted) return;
     await _do(context, ref, () => ref.read(appProvider).api.answerWish(w.id, yes: false, reason: reason),
         w.state == 'asked' ? 'Rejected "${w.name}"' : 'The new songs are left out');
+  }
+
+  Future<void> _menu(BuildContext context, WidgetRef ref) async {
+    final cancel = isCancel([w], owner: owner);
+    final what = await showModalBottomSheet<String>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+              child: Text(w.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: Type.section.copyWith(fontSize: 18, height: 1.35)),
+            ),
+            if (w.archived)
+              MenuItem(Icons.unarchive_outlined, 'Bring back', () => Navigator.pop(context, 'restore'))
+            else if (isOver(w))
+              MenuItem(Icons.archive_outlined, 'Archive', () => Navigator.pop(context, 'archive')),
+            if (canDelete(w, owner: owner))
+              MenuItem(Icons.delete_outline_rounded, cancel ? 'Cancel the request' : 'Delete', () => Navigator.pop(context, 'delete'),
+                  note: 'Songs and playlists stay'),
+          ]),
+        ),
+      ),
+    );
+    if (what == null || !context.mounted) return;
+    final api = ref.read(appProvider).api;
+    if (what == 'delete') {
+      await deleteWishes(context, [w], owner: owner);
+    } else if (what == 'restore') {
+      await _do(context, ref, () => api.wishDo(w.id, 'restore'), 'Brought back');
+    } else {
+      final untrack = isTracked(w) ? await askUntrack(context, w) : false;
+      if (untrack == null || !context.mounted) return;
+      await _do(context, ref, () => api.wishDo(w.id, 'archive', {'untrack': untrack}), 'Archived');
+    }
   }
 
   Future<void> _songs(BuildContext context) => showModalBottomSheet<void>(

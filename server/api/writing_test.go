@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -228,7 +229,7 @@ func TestWritingEveryKindOfFile(t *testing.T) {
 		t.Skip("ffmpeg is not here")
 	}
 	d := t.TempDir()
-	for _, x := range [][]string{{"a.mp3", "-c:a", "libmp3lame", "-id3v2_version", "3", "-write_id3v1", "1"}, {"a.flac", "-c:a", "flac"}, {"a.m4a", "-c:a", "aac"}, {"front.m4a", "-c:a", "aac", "-movflags", "+faststart"}, {"alac.m4a", "-c:a", "alac"}, {"a.opus", "-c:a", "libopus"}} {
+	for _, x := range [][]string{{"a.mp3", "-c:a", "libmp3lame", "-id3v2_version", "3", "-write_id3v1", "1"}, {"a.flac", "-c:a", "flac"}, {"a.m4a", "-c:a", "aac"}, {"front.m4a", "-c:a", "aac", "-movflags", "+faststart"}, {"alac.m4a", "-c:a", "alac"}, {"a.opus", "-c:a", "libopus"}, {"a.ogg", "-c:a", "libvorbis"}} {
 		p := filepath.Join(d, x[0])
 		args := append([]string{"-v", "error", "-y", "-f", "lavfi", "-i", "sine=duration=6", "-metadata", "title=Old", "-metadata", "genre=Pop", "-metadata", "comment=hi"}, x[1:]...)
 		if b, err := exec.Command(ff, append(args, p)...).CombinedOutput(); err != nil {
@@ -236,13 +237,14 @@ func TestWritingEveryKindOfFile(t *testing.T) {
 		}
 		before, _ := os.ReadFile(p)
 		played, _ := decoded(context.Background(), ff, p)
+		first, _ := taglib.ReadTags(p)
 		set := func(v ...string) func(map[string][]string) map[string][]string {
 			return func(map[string][]string) map[string][]string { return map[string][]string{"TITLE": v, "GENRE": {}} }
 		}
 		w, err := rewrite(context.Background(), p, set("नया गाना"), &picBody{body: photo(900, color.Black)})
-		if x[0] == "a.opus" {
+		if x[0] == "a.ogg" {
 			if now, _ := os.ReadFile(p); err == nil || !bytes.Equal(now, before) {
-				t.Error("an Opus file was written")
+				t.Error("an Ogg file was written")
 			}
 			continue
 		}
@@ -252,6 +254,15 @@ func TestWritingEveryKindOfFile(t *testing.T) {
 		tags, _ := taglib.ReadTags(p)
 		if again, _ := decoded(context.Background(), ff, p); again != played || played == "" || tags["TITLE"][0] != "नया गाना" || len(tags["GENRE"]) != 0 || w.Was["GENRE"][0] != "Pop" {
 			t.Error(x[0], tags, w.Was)
+		}
+		// And back again.
+		if _, err := rewrite(context.Background(), p, func(map[string][]string) map[string][]string { return w.Was }, &picBody{w.Picture, w.Kind, w.Note, w.Mime}); err != nil {
+			t.Error(x[0], err)
+		}
+		back, _ := taglib.ReadTags(p)
+		pic, _ := taglib.ReadImage(p)
+		if again, _ := decoded(context.Background(), ff, p); again != played || !reflect.DeepEqual(back, first) || len(pic) != 0 {
+			t.Error(x[0], "not as before:", first, back, len(pic))
 		}
 		// Whatever goes wrong, the file that was there stays.
 		now, _ := os.ReadFile(p)

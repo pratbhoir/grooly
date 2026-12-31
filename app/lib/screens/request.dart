@@ -110,9 +110,9 @@ class _RequestScreenState extends ConsumerState<RequestScreen> with Refreshing {
     if (await _to('decline', w.state == 'asked' ? 'Rejected' : 'The new songs are left out', {'reason': reason}) && mounted) _choose(false);
   }
 
-  Future<void> _cancel() async {
-    if (!await sure(context, title: 'Cancel this request?', text: 'The playlist stays, if you made one.', button: 'Cancel the request')) return;
-    if (await _do((api) => api.cancelWish(widget.id), 'Request cancelled') && mounted) await Navigator.maybePop(context);
+  Future<void> _delete(Wish w, {required bool owner}) async {
+    if (_busy) return;
+    if (await deleteWishes(context, [w], owner: owner) && mounted) await Navigator.maybePop(context);
   }
 
   Future<void> _stop() async {
@@ -204,6 +204,11 @@ class _RequestScreenState extends ConsumerState<RequestScreen> with Refreshing {
         title: w?.name ?? 'Request',
         tint: cover.isEmpty ? null : (cover, cover),
         showTitleAfter: 90,
+        // While songs are chosen there is no row of buttons.
+        actions: [
+          if (answer)
+            IconButton(onPressed: () => _delete(got.page.wish, owner: true), tooltip: 'Delete this request', icon: const Icon(Icons.delete_outline_rounded)),
+        ],
         bottom: answer ? _answerBar(got.page, got.fetching) : fewer ? _askBar(got.page) : null,
         slivers: got == null
             ? [
@@ -212,7 +217,7 @@ class _RequestScreenState extends ConsumerState<RequestScreen> with Refreshing {
                       ? const Message(
                           icon: Icons.inbox_rounded,
                           title: 'This request is not here',
-                          text: 'It may have been cancelled. An older Grooly server cannot show single requests either.',
+                          text: 'It may have been deleted. An older Grooly server cannot show single requests either.',
                         )
                       : Loaded(value, onRetry: () => ref.invalidate(wishProvider(widget.id)), data: (_) => const SizedBox()),
                 ),
@@ -429,14 +434,14 @@ class _RequestScreenState extends ConsumerState<RequestScreen> with Refreshing {
       if (owner && w.state == 'approved' && w.waiting + w.look + w.files > 0) Pill('Stop the rest', icon: Icons.stop_rounded, onTap: _stop),
       if (owner && w.state == 'declined') Pill('Reopen', icon: Icons.undo_rounded, on: true, onTap: () => _to('reopen')),
       if (!owner && w.state == 'declined') Pill('Choose fewer and ask again', on: true, onTap: () => _choose(true)),
-      if (!owner && w.state == 'asked') ...[
-        if (page.songs.where((p) => !p.has).length > 1) Pill('Change songs', icon: Icons.checklist_rounded, onTap: () => _choose(true)),
-        Pill('Cancel', icon: Icons.close_rounded, onTap: _cancel),
-      ],
+      if (!owner && w.state == 'asked' && page.songs.where((p) => !p.has).length > 1)
+        Pill('Change songs', icon: Icons.checklist_rounded, onTap: () => _choose(true)),
       if (w.archived)
         Pill('Bring back', icon: Icons.unarchive_outlined, onTap: () => _to('restore', 'Brought back'))
       else if (isOver(w))
         Pill('Archive', icon: Icons.archive_outlined, onTap: () => _archive(w)),
+      if (canDelete(w, owner: owner))
+        Pill(isCancel([w], owner: owner) ? 'Cancel' : 'Delete', icon: Icons.delete_outline_rounded, onTap: () => _delete(w, owner: owner)),
     ];
 
     return [

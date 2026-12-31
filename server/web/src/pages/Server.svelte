@@ -1,16 +1,14 @@
 <script lang="ts">
-  import { del, get, long, many, post, put, type Folder, type Request, type User } from '../api'
+  import { del, get, long, many, post, put, type Folder, type Scan, type User } from '../api'
   import { me, notes, over, router, trying } from '../state.svelte'
   import Downloads from '../parts/Downloads.svelte'
   import Icon from '../parts/Icon.svelte'
-  import Requests from '../parts/Requests.svelte'
-  import RequestView from '../parts/RequestView.svelte'
-  import { tint } from '../requests'
+  import LookNow from '../parts/LookNow.svelte'
   import Switch from '../parts/Switch.svelte'
   import Tabs from '../parts/Tabs.svelte'
   import Reading from '../parts/Reading.svelte'
   import Tidy, { type Look } from '../parts/Tidy.svelte'
-  type Scan = { running: boolean; quiet: boolean; folder: string; done: number; all: number; at: number; new: number; changed: number; missing: number; problems: string[] | null }
+  import Who from '../parts/Who.svelte'
   type S = { version: string; totals: { songs: number; albums: number; artists: number; ms: number; bytes: number; missing: number }; scan: Scan; autoApprove: boolean; onlineLyrics: boolean; onlineCovers: boolean; covers: Look; onlineFaces: boolean; faces: Look; volume: Volume; copies: Copies; speakersAway: boolean; googleKey: boolean; linkSongs: boolean; onlineDetails: boolean; tidy: string }
   type Volume = { ready: boolean; on: boolean; running: boolean; paused: boolean; waiting: boolean; done: number; all: number; problem: string }
   type Copies = { ready: boolean; offer: boolean; highest: Quality; most: number; limit: number; used: number; count: number; making: number }
@@ -19,13 +17,12 @@
   const gb = (n: number) => (n < 1e8 ? `${Math.round(n / 1048576)} MB` : `${(n / 1073741824).toFixed(1)} GB`)
   const copies = (o: Partial<{ offer: boolean; highest: Quality; most: number; limit: number }>) => act(() => put('/server', { copies: o }))
   const empty = (c: Copies) => (over.ask = { title: 'Empty the kept copies?', text: `This frees ${gb(c.used)}. Your music files stay. Grooly makes a copy again when someone asks for it.`, button: 'Empty', run: async () => { await del('/copies'); load() } })
-  type T = 'People' | 'Requests' | 'Folders' | 'Tidy' | 'Server'
+  type T = 'People' | 'Folders' | 'Downloads' | 'Tidy' | 'Server'
   const asked = $derived(new URLSearchParams(router.path.split('?')[1] ?? '').get('tab') as T | null)
   const tab = $derived<T>(asked ?? 'People')
-  const opened = $derived(new URLSearchParams(router.path.split('?')[1] ?? '').get('open')), view = $derived(new URLSearchParams(router.path.split('?')[1] ?? '').get('view'))
-  let s = $state.raw<S | null>(null), users = $state.raw<User[]>([]), folders = $state.raw<Folder[]>([]), requests = $state.raw<Request[]>([]), error = $state('')
+  let s = $state.raw<S | null>(null), users = $state.raw<User[]>([]), folders = $state.raw<Folder[]>([]), error = $state('')
   async function load() {
-    try { [s, users, folders, requests] = await Promise.all([get<S>('/server'), get<User[]>('/users'), get<Folder[]>('/folders'), get<Request[]>('/requests')]); error = '' } catch (e) { error = (e as Error).message }
+    try { [s, users, folders] = await Promise.all([get<S>('/server'), get<User[]>('/users'), get<Folder[]>('/folders')]); error = '' } catch (e) { error = (e as Error).message }
   }
   if (me.owner) load()
   $effect(() => { if (!me.owner) return; const t = setInterval(load, s?.scan.running || s?.covers.running || s?.faces.running ? 1500 : s?.volume.running ? 4000 : 15000); return () => clearInterval(t) })
@@ -51,56 +48,24 @@
     ferr = ''
     try { await post('/folders', { path, lang }); disk = null; path = lang = ''; notes.say('Folder added. Grooly is reading it.'); load() } catch (x) { ferr = (x as Error).message }
   }
-
-  const waiting = $derived(requests.filter((r) => !r.archived && (r.state === 'asked' || r.new || r.reported || r.wanted))), files_ = $derived(requests.reduce((n, r) => n + (r.state === 'approved' ? r.files + r.look : 0), 0))
-  type Added = { name: string; title: string; by: string; error: string }
-  let target = $state(''), sending = $state(false), added = $state.raw<Added[]>([]), hot = $state(false)
-  async function files(l?: FileList | null) {
-    if (!l?.length || sending) return
-    const f = new FormData()
-    for (const x of l) f.append('file', x)
-    sending = true
-    added = []
-    try {
-      const r = await fetch('/api/v1/add?folder=' + target, { method: 'POST', body: f }), v = await r.json()
-      if (!r.ok) throw new Error(v.error)
-      added = v
-      setTimeout(load, 1500)
-    } catch (e) { notes.say((e as Error).message) } finally { sending = false }
-  }
 </script>
-
-{#snippet face(n: string)}<span class="face" aria-hidden="true" style="background:{tint(n)}">{n[0]?.toUpperCase()}</span>{/snippet}
 
 {#if !me.owner}<p class="empty">Only the owner of this server can open this page.</p>{:else}
 <header class="head" style="flex-wrap:wrap"><div><h1>This server</h1><p style="color:#d0d0d0">Only the owner sees this page. Grooly does not show the owner what other people play.</p></div><a class="p" href="/settings"><Icon name="back" size={22} />Back to settings</a></header>
-<Tabs label="Server" tabs={[['People', 'People'], ['Requests', waiting.length ? `Requests (${waiting.length})` : 'Requests'], ['Folders', 'Music folders'], ['Tidy', 'Tidy up'], ['Server', 'Server']]} value={tab} pick={(k) => router.go('/server?tab=' + k, true)} />
+<Tabs label="Server" tabs={[['People', 'People'], ['Folders', 'Music folders'], ['Downloads', 'Downloads'], ['Tidy', 'Tidy up'], ['Server', 'Server']]} value={tab} pick={(k) => router.go('/server?tab=' + k, true)} />
 {#if error}<p class="err" role="alert">{error}</p>{/if}
 {#if s?.scan.running && !s.scan.quiet}<Reading done={s.scan.done} all={s.scan.all} online={s.onlineDetails} tidy={s.tidy === 'on'} />{#if tab === 'Folders' && s.scan.folder}<p class="small soft cut">Now reading {s.scan.folder}</p>{/if}{/if}
 
 {#if tab === 'People'}
   <ul class="cards many">{#each users as u (u.id)}
-    <li class="panel">{@render face(u.name)}<span style="flex:1;min-width:180px"><b>{u.name}{u.id === me.user?.id ? ' (you)' : ''}</b><span class="small soft" style="display:block">{about[u.role]}</span></span>
+    <li class="panel"><Who name={u.name} size={48} /><span style="flex:1;min-width:180px"><b>{u.name}{u.id === me.user?.id ? ' (you)' : ''}</b><span class="small soft" style="display:block">{about[u.role]}</span></span>
       <label><span class="hid">Role of {u.name}</span><select class="in" style="height:44px" value={u.role} onchange={(e) => edit(u, { role: e.currentTarget.value as User['role'] })}>{#each roles as [k, t]}<option value={k}>{t}</option>{/each}</select></label>
       {#if u.id !== me.user?.id}<button type="button" class="i" style="width:44px;height:44px" aria-label="More for {u.name}" aria-haspopup="menu" onclick={(e) => over.open(e, [{ icon: 'lock', label: 'Give a new password', run: () => (over.ask = { title: `New password for ${u.name}`, text: 'It signs them out everywhere.', field: 'New password', secret: true, button: 'Save', run: async (v) => { await post(`/users/${u.id}/password`, { new: v }); notes.say('Password changed') } }) }, { icon: 'trash', label: 'Remove', run: () => (over.ask = { title: `Remove ${u.name}?`, text: 'Their playlists, favourites, history and requests are deleted for good. Music files stay.', button: 'Remove', run: async () => { await del('/users/' + u.id); load() } }) }])}><Icon name="more" /></button>{/if}
       {#if u.role !== 'owner' && folders.length > 1}<fieldset><legend class="small soft">Folders {u.name} can use</legend>{#each folders as f (f.id)}<label class="tick"><input type="checkbox" checked={!closed(u).includes(f.id)} onchange={(e) => edit(u, { closed: e.currentTarget.checked ? closed(u).filter((x) => x !== f.id) : [...closed(u), f.id] })}>{f.path.split(/[\\/]/).filter(Boolean).pop()}</label>{/each}</fieldset>{/if}</li>{/each}</ul>
   {#if adding}<form class="panel form" onsubmit={addUser}><h2>Add a person</h2><label>Name<input class="in" required maxlength="40" autocomplete="off" bind:value={nu.name}></label><label>First password<input class="in" type="password" required minlength="8" autocomplete="new-password" bind:value={nu.password}><span class="small soft">At least 8 characters. They can change it.</span></label><label>Role<select class="in" bind:value={nu.role}>{#each roles as [k, t]}<option value={k}>{t}: {about[k]}</option>{/each}</select></label>{#if uerr}<p class="err" role="alert">{uerr}</p>{/if}<div class="row"><button class="p solid">Add</button><button type="button" class="p" onclick={() => (adding = false)}>Cancel</button></div></form>
   {:else}<div><button type="button" class="p" onclick={() => (adding = true)}><Icon name="plus" size={22} />Add a person</button></div>{/if}
-{:else if tab === 'Requests' && opened}
-  <RequestView id={opened} owner back={() => router.back('/server?tab=Requests')} />
-{:else if tab === 'Requests' && view === 'settings'}
-  <div><button type="button" class="f" style="display:inline-flex;align-items:center;gap:8px" onclick={() => router.back('/server?tab=Requests')}><Icon name="back" size={20} />All requests</button></div>
-  <section class="sec"><h2>Settings for requests</h2>{#if s}<div>
-    <Switch title="Approve requests by themselves" sub="Off: you decide each one. On: members’ requests go straight ahead, up to 50 songs a week for each person, and still appear here." on={s.autoApprove} set={(v) => act(() => put('/server', { autoApprove: v }))} />
-    <Switch title="List the songs of links" sub="Reads song names, artists, lengths and cover pictures from the public pages of Spotify and YouTube Music. No music is taken. These pages are not official services: they can stop working, and the terms of Spotify and YouTube may not allow it." on={s.linkSongs} set={(v) => act(() => put('/server', { linkSongs: v }))} />
-    <Downloads {folders} changed={load} /></div>{/if}</section>
-{:else if tab === 'Requests'}
-  <Requests {requests} changed={load} />
-  <section class="sec"><h2>Add your own files</h2><p class="soft">{files_ ? `${many(files_, 'requested song')} could use a file from you. ` : ''}Use music you have the right to use, such as bought songs or your own CDs.</p>
-    {#if folders.length}<label class="drop" class:hot ondragover={(e) => { e.preventDefault(); hot = true }} ondragleave={() => (hot = false)} ondrop={(e) => { e.preventDefault(); hot = false; files(e.dataTransfer?.files) }}><Icon name="into" size={30} /><span style="flex:1;min-width:220px"><b style="font-size:17px">{sending ? 'Adding…' : 'Drop music files here, or choose them'}</b><span class="small soft" style="display:block">Grooly names each file, and completes the requests waiting for it. It never replaces a file.</span></span><span class="p" aria-hidden="true">Choose files</span><input class="hid" type="file" multiple accept="audio/*,.flac,.m4a,.opus,.wma" disabled={sending} onchange={(e) => { files(e.currentTarget.files); }}></label>
-      {#if folders.length > 1}<label class="row small">Put new music in<select class="in" style="height:44px;width:auto;max-width:100%" bind:value={target}><option value="">The folder for new songs</option>{#each folders as f}<option value={f.id}>{f.path}</option>{/each}</select></label>{/if}{:else}<p class="soft">Add a music folder first.</p>{/if}
-    {#if added.length}<ul class="list" role="status">{#each added as a}<li class="r"><Icon name={a.error ? 'x' : 'check'} /><span style="min-width:0"><b class="cut" style="display:block">{a.error ? a.name : a.title}</b><span class="small" class:err={!!a.error} class:soft={!a.error}>{a.error || a.by}</span></span></li>{/each}</ul>{/if}</section>
 {:else if tab === 'Folders'}
+  {#if !s?.scan.running || s.scan.quiet}<LookNow begun={load} done={load} problems />{/if}
   <div class="two"><section class="sec"><h2>Your folders</h2>{#if !folders.length}<p class="soft">None yet. Add the first one here.</p>{/if}<ul class="cards">{#each folders as f (f.id)}<li class="panel"><Icon name="folder" size={30} /><span style="flex:1;min-width:200px"><b style="overflow-wrap:anywhere">{f.path}</b><span class="small soft" style="display:block">{f.scanned ? many(f.songs, 'file') : 'Being read for the first time'}{f.missing ? ` · ${f.missing} missing` : ''}</span></span>
     <label><span class="hid">Language of this folder</span><select class="in" style="height:44px" value={f.lang} onchange={(e) => act(() => put('/folders/' + f.id, { lang: e.currentTarget.value }), 'Saved')}>{#each languages as l}<option value={l}>{l || 'Mixed languages'}</option>{/each}</select></label>
     <button type="button" class="f" onclick={() => (over.ask = { title: 'Remove this folder from Grooly?', text: `${f.path}\n\nYour files are not touched. Its songs disappear from Grooly until you add the folder again; plays and playlists are kept.`, button: 'Remove', run: async () => { await del('/folders/' + f.id); load() } })}>Remove</button></li>{/each}</ul></section>
@@ -109,6 +74,11 @@
     {#if disk}<div class="disk"><button type="button" class="r pick" disabled={!disk.path} onclick={() => open(disk!.up)}><Icon name="back" />Up</button>{#each disk.folders as d (d.path)}<button type="button" class="r pick" onclick={() => open(d.path)}><Icon name="folder" /><span class="cut">{d.name}</span></button>{/each}</div>{/if}
     <label>Language<select class="in" bind:value={lang}>{#each languages as l}<option value={l}>{l || 'Mixed languages'}</option>{/each}</select></label>
     {#if ferr}<p class="err" role="alert">{ferr}</p>{/if}<div><button class="p solid" disabled={!path.trim()}>Add folder</button></div></form></section></div>
+{:else if tab === 'Downloads'}
+  <section class="sec"><div><h2>New songs and requests</h2><p class="soft">These are the settings. The requests themselves are under <a href="/requests">Requests</a> in the main menu.</p></div>{#if s}<div>
+    <Switch title="Approve requests by themselves" sub="Off: you decide each one. On: members’ requests go straight ahead, up to 50 songs a week for each person, and still appear under Requests." on={s.autoApprove} set={(v) => act(() => put('/server', { autoApprove: v }))} />
+    <Switch title="List the songs of links" sub="Reads song names, artists, lengths and cover pictures from the public pages of Spotify and YouTube Music. No music is taken. These pages are not official services: they can stop working, and the terms of Spotify and YouTube may not allow it." on={s.linkSongs} set={(v) => act(() => put('/server', { linkSongs: v }))} />
+    <Downloads {folders} changed={load} /></div>{/if}</section>
 {:else if tab === 'Tidy'}{#if s}<Tidy on={s.onlineCovers} look={s.covers} facesOn={s.onlineFaces} faces={s.faces} reload={load} />{/if}
 {:else if s}{@const t = s.totals}
   <dl class="sums">{#each [[t.songs.toLocaleString('en'), 'songs'], [t.albums.toLocaleString('en'), 'albums'], [t.artists.toLocaleString('en'), 'artists'], [long(t.ms), 'of music'], [(t.bytes / 1e9).toFixed(1) + ' GB', 'on the drive']] as [n, w]}<div class="panel"><dd>{n}</dd><dt>{w}</dt></div>{/each}</dl>
@@ -123,12 +93,10 @@
     <section class="sec"><h2>Volume</h2><div>{#if s.volume.ready}<Switch title="Measure how loud songs are" sub="Needed for even volume and for skipping silence. Runs once for each song, when nobody is listening. It only reads your files." on={s.volume.on} set={(v) => act(() => put('/server', { measure: v }))} />
       {#if s.volume.on}{@const v = s.volume}<div class="set"><span style="flex:1;min-width:0" role="status"><b>Measured: {v.done.toLocaleString('en')} of {v.all.toLocaleString('en')}</b><span class="small soft" style="display:block">{v.problem || (v.done >= v.all ? 'New songs are measured after each scan' : v.paused ? 'Paused' : v.waiting ? 'Waiting until nobody is listening' : v.running ? 'Running quietly. Songs that already say how loud they are keep that.' : 'Goes on after the next scan')}</span><span class="track"><span style="width:{v.all ? (100 * v.done) / v.all : 0}%"></span></span></span>{#if v.running}<button type="button" class="f" onclick={() => act(() => del('/volume'))}>Pause</button>{:else if v.done < v.all}<button type="button" class="f" onclick={() => act(() => post('/volume'))}>{v.paused ? 'Continue' : 'Start now'}</button>{/if}</div>{/if}
       {:else}<div class="set"><span style="flex:1"><b>Measuring needs ffmpeg</b><span class="small soft" style="display:block">This free program was not found on the server. Put it in a folder called “ffmpeg” beside Grooly, and open this page again.</span></span></div>{/if}</div></section>
-    <section class="sec"><h2>Library</h2><div><div class="set"><span style="flex:1"><b>Look for changes</b><span class="small soft" style="display:block">{s.scan.running ? 'Running now' : s.scan.at ? `Last time: ${new Date(s.scan.at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}. ${s.scan.new} new, ${s.scan.changed} changed, ${s.scan.missing} missing` : 'Also runs every hour'}</span></span><button type="button" class="f" disabled={s.scan.running} onclick={() => act(() => post('/scan'))}>Look now</button></div>
-      <Switch title="Look for missing lyrics online" sub="Sends the title, artist and length of a song to lrclib.net when someone opens its lyrics" on={s.onlineLyrics} set={(v) => act(() => put('/server', { onlineLyrics: v }))} />
+    <section class="sec"><h2>Looking things up online</h2><div><Switch title="Look for missing lyrics online" sub="Sends the title, artist and length of a song to lrclib.net when someone opens its lyrics" on={s.onlineLyrics} set={(v) => act(() => put('/server', { onlineLyrics: v }))} />
       <div class="set"><span style="flex:1"><b>YouTube playlist links</b><span class="small soft" style="display:block">{s.googleKey ? 'A Google key is saved' : s.linkSongs ? 'They are read without a key. A free Google key (YouTube Data API) helps when that fails' : 'Needs your own free Google key (YouTube Data API)'}</span></span>{#if s.googleKey}<button type="button" class="f" onclick={() => act(() => put('/server', { googleKey: '' }), 'Key removed')}>Remove</button>{/if}<button type="button" class="f" onclick={() => (over.ask = { title: 'Google key', text: 'It stays on this server and is never shown again.', field: 'Key', secret: true, button: 'Save', run: async (v) => { await put('/server', { googleKey: v }); load() } })}>{s.googleKey ? 'Replace' : 'Add'}</button></div></div></section>
     <section class="sec"><h2>Speakers and TVs</h2><div><Switch title="Members and children may use them from outside" sub="They are the Google Cast speakers where this server is. Off, members and children can use them only on the home network. You always can, and guests never can." on={s.speakersAway} set={(v) => act(() => put('/server', { speakersAway: v }))} /></div></section>
     <section class="sec"><h2>Safety</h2><div><div class="set"><span style="flex:1"><b>Backup</b><span class="small soft" style="display:block">Accounts, playlists, history and requests in one file. Keep it private. Music is not included.</span></span><a class="f open" href="/api/v1/backup" download>Download</a></div><div class="set"><span style="flex:1"><b>Version</b><span class="small soft" style="display:block">Grooly {s.version}</span></span></div></div></section></div>
-  {#if s.scan.problems?.length}<details class="panel"><summary>{many(s.scan.problems.length, 'problem')} in the last look</summary><ul class="small soft" style="overflow-wrap:anywhere">{#each s.scan.problems as p}<li>{p}</li>{/each}</ul></details>{/if}
 {/if}{/if}
 
 <style>
@@ -137,7 +105,6 @@
   .many { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(560px, 100%), 1fr)); gap: 14px }
   .many > li { align-content: center }
   b { font-size: 16px; line-height: 22px; font-weight: 500 }
-  .face { width: 48px; height: 48px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 19px; font-weight: 700; flex: none }
   .form { display: flex; flex-direction: column; gap: 18px; width: 100%; max-width: 920px }
   .form label { display: flex; flex-direction: column; gap: 8px; font-size: 15px; font-weight: 500 }
   .form .small { font-weight: 400 }
@@ -150,15 +117,10 @@
   @media (max-width: 1000px) { .small-files { grid-template-columns: minmax(0, 1fr); padding: 22px 20px } }
   .track { display: block; height: 6px; border-radius: 3px; background: rgba(255,255,255,.16); overflow: hidden; margin-top: 12px }
   .track span { display: block; height: 100%; background: #fff; transition: width .4s }
-  .drop { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; border-radius: 18px; border: 1px dashed rgba(255,255,255,.42); padding: 22px 24px; cursor: pointer }
-  .drop { position: relative }
-  .drop:focus-within { outline: 2px solid #fff; outline-offset: 3px }
-  .hot { background: rgba(255,255,255,.1) }
   .disk { max-height: 300px; overflow: auto; border: 1px solid rgba(255,255,255,.14); border-radius: 12px; padding: 6px }
   .pick { width: 100%; min-height: 44px; border: 0; background: none; color: #fff; font: 400 15px Roboto, system-ui, sans-serif; text-align: left; cursor: pointer }
   .sums { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px }
   dd { margin: 0; font-size: 30px; line-height: 38px; font-weight: 900 }
   dt { color: #c4c4c4 }
   .open { display: inline-flex; align-items: center; text-decoration: none }
-  summary { cursor: pointer; font-weight: 500 }
 </style>

@@ -104,7 +104,7 @@ func rewrite(ctx context.Context, path string, what func(map[string][]string) ma
 		return w, err
 	}
 	if !st.Mode().IsRegular() || !store.Writable[ext] {
-		return w, bad(409, "Grooly can write into MP3, FLAC and M4A files only.")
+		return w, bad(409, "Grooly can write into MP3, FLAC, M4A and Opus files only.")
 	}
 	if linked(st) {
 		return w, bad(409, "This file is also used under another name, for example by a download program, so it was left as it is.")
@@ -202,7 +202,7 @@ func rewrite(ctx context.Context, path string, what func(map[string][]string) ma
 			return w, errDamaged
 		}
 	}
-	if ff := ffmpeg(); ext == ".m4a" && ff != "" { // its header says where each piece of sound lies, and has moved
+	if ff := ffmpeg(); (ext == ".m4a" || ext == ".opus") && ff != "" { // where each piece of sound lies has moved
 		a, e1 := decoded(ctx, ff, path)
 		b, e2 := decoded(ctx, ff, tmp)
 		if e1 == nil && (e2 != nil || a != b) {
@@ -477,7 +477,7 @@ func (s *Server) editFiles(song int64) ([]editFile, bool, error) {
 		case err != nil:
 			x.Problem = "The file is not there just now. Check that its drive is connected."
 		case !store.Writable[strings.ToLower(filepath.Ext(f.Path))]:
-			x.Problem = "Grooly cannot write into " + strings.ToUpper(f.Format) + " files yet. It can with MP3, FLAC and M4A."
+			x.Problem = "Grooly cannot write into " + strings.ToUpper(f.Format) + " files yet. It can with MP3, FLAC, M4A and Opus."
 		case linked(st):
 			x.Problem = "This file is also used under another name, for example by a download program, so Grooly leaves it as it is."
 		default:

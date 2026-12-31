@@ -10,6 +10,7 @@ import '../nav.dart';
 import '../widgets/common.dart';
 import '../widgets/cover.dart';
 import '../widgets/playlists.dart';
+import '../widgets/requests.dart';
 import '../widgets/rows.dart';
 import '../widgets/scan.dart';
 import 'downloads.dart';
@@ -174,13 +175,14 @@ class _Overview extends ConsumerWidget {
           onTap: () => openPage(context, 'listening'),
         ),
         ItemRow(
-          art: const _Mark(Icons.add_link_rounded),
-          title: 'Add music',
+          art: const _Mark(Icons.move_to_inbox_rounded),
+          title: 'Requests',
           subtitle: asked > 0
               ? '${plural(asked, 'request')} waiting for you'
               : coming > 0
                   ? '${plural(coming, 'request')} on the way'
-                  : 'Ask for songs with a link',
+                  : 'Add music with a link',
+          trailing: asked > 0 ? Padding(padding: const EdgeInsets.only(right: 16), child: ExcludeSemantics(child: WaitingCount(asked))) : null,
           onTap: () => openPage(context, 'requests'),
         ),
       ],

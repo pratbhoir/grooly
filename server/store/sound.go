@@ -1,6 +1,8 @@
 package store
 
 import (
+	"bufio"
+	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -12,7 +14,7 @@ import (
 )
 
 // Writable are the kinds of files whose tags Grooly can change while proving that the sound stays the same.
-var Writable = map[string]bool{".mp3": true, ".flac": true, ".m4a": true}
+var Writable = map[string]bool{".mp3": true, ".flac": true, ".m4a": true, ".opus": true}
 
 var errNoSound = errors.New("the sound was not found in the file")
 
@@ -90,6 +92,8 @@ func SoundSum(path string) (string, error) {
 		if !any {
 			err = errNoSound
 		}
+	case ".opus":
+		err = opusSound(bufio.NewReaderSize(io.NewSectionReader(h, 0, size), 1<<16), sum)
 	default:
 		err = errNoSound
 	}
@@ -97,4 +101,87 @@ func SoundSum(path string) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(sum.Sum(nil)), nil
+}
+
+// opusSound sums up an Opus file. Its tags are the second packet of the same stream as the sound, so longer tags
+// give every later page another number and checksum. Those two are checked here and left out of the sum;
+// the sound itself, how it is cut into pages and when each is played are in it.
+func opusSound(r io.Reader, sum io.Writer) error {
+	head, page := make([]byte, 27), make([]byte, 0, 27+255+255*255)
+	var stream, next uint32
+	tags, any, last := false, false, false // tags: the second packet has ended
+	for n := 0; ; n++ {
+		if _, err := io.ReadFull(r, head); err == io.EOF && any {
+			return nil
+		} else if err != nil || string(head[:5]) != "OggS\x00" {
+			return errNoSound
+		}
+		page = append(page[:0], head...)
+		page = page[:27+int(head[26])]
+		if _, err := io.ReadFull(r, page[27:]); err != nil {
+			return errNoSound
+		}
+		size := 0
+		for _, x := range page[27:] {
+			size += int(x)
+		}
+		from := len(page)
+		page = page[:from+size]
+		if _, err := io.ReadFull(r, page[from:]); err != nil {
+			return errNoSound
+		}
+		check := binary.LittleEndian.Uint32(page[22:])
+		clear(page[22:26])
+		id, no := binary.LittleEndian.Uint32(page[14:]), binary.LittleEndian.Uint32(page[18:])
+		if oggSum(page) != check || last || n > 0 && (id != stream || no != next) { // also a file of several streams
+			return errNoSound
+		}
+		stream, next, last = id, no+1, page[5]&4 != 0
+		body := page[from:]
+		switch {
+		case n == 0:
+			if !bytes.HasPrefix(body, []byte("OpusHead")) {
+				return errNoSound
+			}
+			sum.Write(body)
+		case !tags:
+			if n == 1 && !bytes.HasPrefix(body, []byte("OpusTags")) {
+				return errNoSound
+			}
+			for i, x := range page[27:from] {
+				if x < 255 {
+					if i != from-28 { // sound may not begin on the page where the tags end
+						return errNoSound
+					}
+					tags = true
+				}
+			}
+		default:
+			any = any || size > 0
+			sum.Write(page[5:14]) // the kind of page and its time
+			sum.Write(page[26:])
+		}
+	}
+}
+
+var oggTable = func() (t [256]uint32) {
+	for i := range t {
+		x := uint32(i) << 24
+		for range 8 {
+			if x&(1<<31) != 0 {
+				x = x<<1 ^ 0x04c11db7
+			} else {
+				x <<= 1
+			}
+		}
+		t[i] = x
+	}
+	return
+}()
+
+func oggSum(b []byte) (x uint32) {
+	for _, c := range b {
+		x = x<<8 ^ oggTable[byte(x>>24)^c]
+	}
+	return
 }

@@ -315,6 +315,12 @@ void main() {
       one = await api.wishPage(next.id);
       expect(one.wish.state, 'asked');
       expect([for (final e in one.events) whatHappened(e, me: 'Asha', by: 'Asha')], contains('Owner rejected it: "Too long"'));
+      expect(await api.waitingWishes(), 0);
+      expect(await s.ask('GET', '/requests/waiting', token: owner), {'waiting': 1});
+      expect(await api.deleteWishes([next.id]), isTrue);
+      expect((await api.wishes()).length, 1);
+      await api.undeleteWishes([next.id]);
+      expect((await api.wishPage(next.id)).wish.state, 'asked');
       await api.cancelWish(next.id);
       expect((await api.wishes()).length, 1);
 

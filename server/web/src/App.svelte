@@ -1,6 +1,8 @@
 <script lang="ts">
   import { get, many, onSignedOut, post, type User } from './api'
-  import { me, notes, over, player, router } from './state.svelte'
+  import { asks, me, notes, over, player, router } from './state.svelte'
+  import { moved } from './moved'
+  import Account from './parts/Account.svelte'
   import Bar from './parts/Bar.svelte'
   import Icon from './parts/Icon.svelte'
   import Logo from './parts/Logo.svelte'
@@ -17,7 +19,7 @@
   import ForYou from './pages/ForYou.svelte'
   import Mix from './pages/Mix.svelte'
   import Stats from './pages/Stats.svelte'
-  import History from './pages/History.svelte'
+  import Requests from './pages/Requests.svelte'
   import Add from './pages/Add.svelte'
   import Settings from './pages/Settings.svelte'
   import ServerPage from './pages/Server.svelte'
@@ -32,14 +34,14 @@
     error = ''
     try { const h = await get<Hello>('/hello'); if (h.user) enter(h.user); first = !!h.first; hello = h } catch (e) { error = (e as Error).message }
   }
-  onSignedOut(() => { if (me.user) { player.clear(); me.user = null; me.playlists = []; first = false; hello = { setup: false, code: false, user: null } } })
+  onSignedOut(() => { if (me.user) { player.clear(); me.user = null; me.playlists = []; asks.waiting = 0; first = false; hello = { setup: false, code: false, user: null } } })
   start()
 
   const at = $derived(router.parts[0] ?? '')
   const id = $derived(router.parts[1] ?? '')
-  const pages = { '': Home, search: Search, library: Library, foryou: ForYou, stats: Stats, history: History, add: Add, settings: Settings, server: ServerPage } as const
+  const pages = { '': Home, search: Search, library: Library, foryou: ForYou, stats: Stats, requests: Requests, add: Add, settings: Settings, server: ServerPage } as const
   const Page = $derived(pages[at as keyof typeof pages])
-  const names: Record<string, string> = { '': 'Home', search: 'Search', library: 'Library', foryou: 'Made for you', stats: 'Your listening', history: 'History', add: 'Add music', settings: 'Settings', server: 'This server' }
+  const names: Record<string, string> = { '': 'Home', search: 'Search', library: 'Library', foryou: 'Made for you', stats: 'Your listening', requests: 'Requests', add: 'Add music', settings: 'Settings', server: 'This server' }
   function keys(e: KeyboardEvent) {
     if (!me.user || first) return
     const typing = (e.target as Element).closest?.('input:not([type=range]):not([type=checkbox]),textarea,select')
@@ -52,12 +54,14 @@
   type News = { id: string; name: string; kind: 'approved' | 'declined' | 'ready' | 'grew' | 'tracked' | 'untracked'; reason: string; playlist: string }
   async function hear() {
     if (document.hidden) return
+    asks.refresh()
     const l = await post<News[]>('/requests/news').catch(() => [])
-    const show = (n: News) => ({ label: 'Open', run: () => router.go('/add?tab=mine&open=' + n.id) })
-    if (l.length > 2) notes.say(`${many(l.length, 'request has', 'requests have')} news`, { label: 'Open', run: () => router.go('/add?tab=mine') })
+    const show = (n: News) => ({ label: 'Open', run: () => router.go('/requests?open=' + n.id) })
+    if (l.length > 2) notes.say(`${many(l.length, 'request has', 'requests have')} news`, { label: 'Open', run: () => router.go('/requests?whose=mine') })
     else for (const n of l) notes.say(n.kind === 'ready' ? `“${n.name}” is ready` : n.kind === 'grew' ? `New songs of “${n.name}” are ready` : n.kind === 'tracked' ? `“${n.name}” is tracked now` : n.kind === 'untracked' ? `The owner does not want to track “${n.name}”` : n.kind === 'approved' ? `“${n.name}” was approved` : `“${n.name}” was not approved${n.reason ? `: ${n.reason}` : ''}`, show(n))
     if (l.length) me.refresh()
   }
+  $effect(() => { const to = moved(router.path); if (to) router.go(to, true) })
   const listens = $derived(!!me.user && !me.guest && !first)
   $effect(() => { if (!listens) return; hear(); const t = setInterval(hear, 60000); return () => clearInterval(t) })
   $effect(() => { const s = player.song; document.title = s && (player.playing || at === 'playing' || at === 'sing') ? `${s.title} · ${s.artist}` : `${names[at] ? names[at] + ' · ' : ''}Grooly` })
@@ -78,10 +82,11 @@
         {#each [['', 'home', 'Home'], ['search', 'search', 'Search'], ['library', 'lib', 'Library']] as const as [k, icon, label]}
           <a href="/{k}" class="n" aria-current={at === k ? 'page' : undefined}><Icon name={icon} size={26} /><span>{label}</span></a>
         {/each}
+        {#if !me.guest}<a href="/requests" class="n" aria-current={at === 'requests' || at === 'add' ? 'page' : undefined}><Icon name="into" size={26} /><span>Requests</span>{#if asks.waiting}<span class="badge">{asks.waiting > 99 ? '99+' : asks.waiting}<span class="hid"> waiting for you</span></span>{/if}</a>{/if}
         {#if me.playlists.length}<div class="pins">{#each me.playlists.slice(0, 4) as p (p.id)}<a href="/playlist/{p.id}" class="t" aria-label="Playlist: {p.name}" title={p.name}><Mosaic covers={p.covers} /></a>{/each}</div>{/if}
-        <a href="/settings" class="i acct" aria-label="Account and settings" style="width:44px;height:44px;background:#1d1d1d"><Icon name="user" /></a>
       </nav>
       <main class="main">
+        <Account />
         {#if Page}<Page />{:else if at === 'album'}{#key id}<Album {id} />{/key}{:else if at === 'artist'}{#key id}<Artist {id} />{/key}{:else if at === 'playlist'}{#key id}<Playlist {id} />{/key}{:else if at === 'mix'}{#key id}<Mix key={id} />{/key}
         {:else}<div class="empty"><h1>Nothing here</h1><p>This page does not exist.</p><a class="p" href="/">Go home</a></div>{/if}
         <Bar />

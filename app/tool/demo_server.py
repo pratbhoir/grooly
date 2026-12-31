@@ -30,6 +30,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 HERE = Path(__file__).parent
 RATE = 22050
+GONE = {}  # deleted requests, for Undo
 OPTS = {"slow": 0, "cut": 0, "hang": 0, "online": 1, "owner": 1, "mixes": 0, "wishes": 0, "edits": 0, "finds": 1}
 SAVES, SENT = [], {}
 WISHES, NEWS = {}, [{"id": "4", "name": "Sunday Morning", "kind": "ready", "reason": "", "playlist": "0"}]
@@ -462,6 +463,14 @@ class Handler(BaseHTTPRequestHandler):
             case "requests", "GET", id if id in WISHES:
                 return self.send({"request": wish(w := WISHES[id]), "songs": w["_songs"], "events": w["_events"], "still": "paused" if FETCH["paused"] else "", "folder": "/music/Downloads", "canFollow": True, "hours": 1, "weekly": 50})
             case "requests", "DELETE", id if id in WISHES: del WISHES[id]
+            case "requests", "POST", "delete":
+                if any(WISHES[i]["state"] == "approved" and not OPTS["owner"] for i in body["ids"]): return self.no(409, "Ask the owner to stop it.")
+                GONE["order"] = list(WISHES)
+                for i in body["ids"]: GONE[i] = WISHES.pop(i)
+            case "requests", "POST", "undelete":
+                WISHES.update({i: GONE.pop(i) for i in body["ids"]})
+                for i in [i for i in GONE["order"] if i in WISHES]: WISHES[i] = WISHES.pop(i)
+            case "requests", "GET", "waiting": return self.send({"waiting": sum(not w["archived"] and w["state"] == "asked" for w in WISHES.values())})
             case "requests", "POST", "songs", id, "wrong": find(id)[1]["reported"] = body["on"]
             case "requests", "GET", id, "added": return self.send({"songs": 4, "names": ["Night Boats", "Ferry", "Last Light"]})
             case "requests", "POST", id, "check": return self.send({"here": 0, "coming": 0, "asked": 0})

@@ -403,6 +403,9 @@ func (s *Store) Tend(now time.Time) error {
 			return err
 		}
 	}
+	if err := s.forget(now); err != nil {
+		return err
+	}
 	if s.Setting("archiveDone") == "0" {
 		return nil
 	}

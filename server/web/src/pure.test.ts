@@ -5,7 +5,8 @@ import { apartBy, chosen, inside, names, type Passable } from './choose.ts'
 import { apart } from './mix.ts'
 import { fits, movedTo, moves, rows, same, ticked, toSend, toWrite, type Edit, type Hit } from './editing.ts'
 import { lines, written } from './words.ts'
-import { group, inTracked, isTracked } from './tracking.ts'
+import { canDelete, deleting, group, inTracked, isCancel, isTracked } from './tracking.ts'
+import { moved } from './moved.ts'
 import { Turns } from './turns.ts'
 
 test('words typed in English letters are paired by time when the lines differ', () => {
@@ -145,4 +146,17 @@ test('spellings that sound the same are the same', () => {
   assert.ok(same('Beyoncé & Co', 'beyonce and co'))
   assert.ok(!same('की', 'का'))
   assert.ok(!same('', 'x') && !same('!', '?'))
+})
+test('deleting a request says what ends and what stays', () => {
+  const r = (o: object) => ({ by: 'Riya', state: 'ready', here: 0, playlist: '0', follow: '', reported: 0, wanted: false, archived: 0, ...o }) as never
+  const say = (l: never[], me: string, owner: boolean) => deleting(l, me, owner).map((x) => (x.stays ? '+' : '-') + x.text)
+  const going = r({ state: 'approved', here: 14, playlist: '7', follow: 'auto' }), asked = r({ state: 'asked', here: 1 })
+  assert.deepEqual(say([going], 'Asha', true), ['-Songs that are not here yet are not downloaded', '-Tracking stops: songs added to the playlist later are not noticed', '-Riya will not see it any more either', '+14 songs and the playlist stay'])
+  assert.deepEqual(say([asked], 'Riya', false), ['-The owner does not see it any more', '+1 song stays'])
+  assert.deepEqual(say([asked, going, r({ by: 'Asha', here: 3, playlist: '8' })], 'Asha', true), ['-Songs that are not here yet are not downloaded', '-Nothing is downloaded for the one that waits for an answer', '-Tracking stops for the playlists among them', '-Riya will not see them any more either', '+Songs that are here and the playlists stay'])
+  assert.deepEqual([canDelete(going, true), canDelete(going, false), canDelete(asked, false), isCancel([asked], false), isCancel([asked], true)], [true, false, true, true, false])
+})
+test('old addresses lead to the pages that have moved', () => {
+  assert.deepEqual(['/history', '/server?tab=Requests', '/server?tab=Requests&open=5', '/server?tab=Requests&view=settings', '/add?tab=mine', '/add?tab=mine&open=5', '/add', '/add?url=x', '/server?tab=Folders', '/requests?open=5'].map(moved),
+    ['/library?tab=History', '/requests', '/requests?open=5', '/server?tab=Downloads', '/requests?whose=mine', '/requests?open=5', '', '', '', ''])
 })

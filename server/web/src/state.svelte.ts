@@ -59,7 +59,7 @@ export const trying = async <T>(f: () => Promise<T>, done?: string): Promise<T |
 
 export type Choice = { icon: import('./icons').IconName; label: string; sub?: string; run: () => void; line?: boolean; on?: boolean } // line: a new group begins here
 class Overlay {
-  menu = $state<{ x: number; y: number; items: Choice[]; from: HTMLElement | null } | null>(null)
+  menu = $state<{ x: number; y: number; items: Choice[]; from: HTMLElement | null; who?: User } | null>(null) // who: this is the account menu
   adding = $state<string[] | null>(null)
   ask = $state<{ title: string; text?: string; field?: string; value?: string; secret?: boolean; button: string; run: (v: string) => unknown } | null>(null)
   art = $state.raw<Album | null>(null) // whose cover is being chosen
@@ -80,10 +80,10 @@ class Overlay {
   pictured = $state(0)
   all = $state(0)
   get busy() { return !!(this.menu || this.adding || this.ask || this.art || this.face || this.join || this.quick || this.cast || this.details || this.edit || this.update || this.find || this.clean) }
-  open(e: MouseEvent, items: Choice[]) {
+  open(e: MouseEvent, items: Choice[], who?: User) {
     const el = e.currentTarget as HTMLElement, r = el.getBoundingClientRect()
     e.stopPropagation()
-    this.menu = { x: r.right, y: r.bottom + 6, items, from: el }
+    this.menu = { x: r.right, y: r.bottom + 6, items, from: el, who }
   }
 }
 export const over = new Overlay()
@@ -103,6 +103,19 @@ class Me {
   async refresh() { if (this.user && !this.guest) this.playlists = await get<Playlist[]>('/playlists').catch(() => this.playlists) }
 }
 export const me = new Me()
+
+// Requests for music: how many wait for the owner, and what the page showed last.
+class Asks {
+  waiting = $state(0)
+  changed = $state(0) // counts up when requests were deleted or brought back, so that lists look again
+  show = $state('Open')
+  whose = $state<'Everyone' | 'Mine'>('Everyone')
+  async refresh() { this.waiting = me.owner ? await get<{ waiting: number }>('/requests/waiting').then((v) => v.waiting, () => this.waiting) : 0 }
+  touch() { this.changed++; this.refresh() }
+}
+export const asks = new Asks()
+
+export const signOut = () => trying(async () => { player.clear(); await post('/signout'); location.href = '/' })
 
 // Favourites changed here show at once on every page.
 class Likes {

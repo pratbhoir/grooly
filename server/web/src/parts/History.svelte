@@ -1,8 +1,8 @@
 <script lang="ts">
   import { dayName, del, get, long, midnight, type Song } from '../api'
   import { notes, over, player, trying } from '../state.svelte'
-  import Icon from '../parts/Icon.svelte'
-  import SongRow from '../parts/SongRow.svelte'
+  import Icon from './Icon.svelte'
+  import SongRow from './SongRow.svelte'
   type Heard = { id: string; at: number; device: string; song: Song }
   let list = $state.raw<Heard[]>([]), end = $state(false), q = $state(''), error = $state(''), n = 0
   async function load(fresh: boolean) {
@@ -21,11 +21,11 @@
   const clear = () => (over.ask = { title: 'Clear your history?', text: 'Your plays, stats and mixes start again from nothing. This cannot be undone. Favourites and playlists stay.', button: 'Clear history', run: async () => { await del('/history'); list = []; notes.say('History cleared') } })
 </script>
 
-<header class="head" style="flex-wrap:wrap"><div><h1>History</h1><p style="color:#d0d0d0">Everything you played, on every device.</p></div><div class="row" style="gap:8px"><label class="find"><Icon name="search" size={20} /><span class="hid">Find in history</span><input type="search" placeholder="Find in history" bind:value={q}></label><button type="button" class="i" style="width:48px;height:48px" aria-label="More" aria-haspopup="menu" onclick={(e) => over.open(e, [{ icon: 'trash', label: 'Clear history', run: clear }])}><Icon name="more" /></button></div></header>
+<div class="head" style="flex-wrap:wrap"><p class="soft">Everything you played, on every device. Only you see it.</p><div class="row" style="gap:8px"><label class="find"><Icon name="search" size={20} /><span class="hid">Find in history</span><input type="search" placeholder="Find in history" bind:value={q}></label><button type="button" class="i" style="width:48px;height:48px" aria-label="More" aria-haspopup="menu" onclick={(e) => over.open(e, [{ icon: 'trash', label: 'Clear history', run: clear }])}><Icon name="more" /></button></div></div>
 {#if error}<p class="empty" role="alert">{error}</p>{/if}
 {#each days as [d, l] (d)}
   <section class="sec"><div class="row" style="align-items:baseline"><h2>{dayName(d)}</h2><span class="small soft">{long(l.reduce((t, h) => t + h.song.ms, 0))}</span></div>
-    <ol class="list">{#each l as h (h.id)}<SongRow song={h.song} album note="{new Date(h.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })} · {h.device}" play={() => player.start([h.song], 0, { title: 'History', href: '/history', kind: 'list' })} more={[{ icon: 'x', label: 'Remove from history', run: () => forget(h) }]} />{/each}</ol></section>
+    <ol class="list">{#each l as h (h.id)}<SongRow song={h.song} album note="{new Date(h.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })} · {h.device}" play={() => player.start([h.song], 0, { title: 'History', href: '/library?tab=History', kind: 'list' })} more={[{ icon: 'x', label: 'Remove from history', run: () => forget(h) }]} />{/each}</ol></section>
 {/each}
 {#if end && !list.length}<p class="empty">{q ? 'Nothing found.' : 'Songs you play appear here.'}</p>{/if}
 {#if !end && list.length}<button type="button" class="p" style="width:auto;align-self:center;margin-inline:0" onclick={() => load(false)}>Show older</button>{/if}

@@ -106,11 +106,11 @@ class Face extends StatelessWidget {
         width: size,
         height: size,
         alignment: Alignment.center,
-        decoration: BoxDecoration(shape: BoxShape.circle, color: HSLColor.fromAHSL(1, hue, .38, .3).toColor()),
+        decoration: BoxDecoration(shape: BoxShape.circle, color: HSLColor.fromAHSL(1, hue, .78, .8).toColor()),
         child: Text(
           name.trim().isEmpty ? '' : name.trim().characters.first.toUpperCase(),
           textScaler: TextScaler.noScaling,
-          style: TextStyle(fontSize: size * .44, height: 1, fontWeight: FontWeight.w700),
+          style: TextStyle(fontSize: size * .44, height: 1, fontWeight: FontWeight.w700, color: const Color(0xFF10131A)),
         ),
       ),
     );
@@ -244,6 +244,108 @@ Future<bool?> askUntrack(BuildContext context, Wish w) => _question(
       'Songs that are here stay either way. If you keep tracking it, the request comes back when new songs are added.',
       [('Archive and stop tracking', true), ('Archive, but keep tracking', false)],
     );
+
+final dangerButton = whiteButton.copyWith(
+  backgroundColor: const WidgetStatePropertyAll(Color(0xFFFFB4A8)),
+  foregroundColor: const WidgetStatePropertyAll(Color(0xFF2A0C08)),
+);
+
+/// Asks before requests are deleted, deletes them, and offers Undo. Gives whether they are gone.
+Future<bool> deleteWishes(BuildContext context, List<Wish> l, {required bool owner}) async {
+  // The page may close before Undo is pressed.
+  final all = ProviderScope.containerOf(context, listen: false), app = all.read(appProvider);
+  final messages = ScaffoldMessenger.of(context);
+  final cancel = isCancel(l, owner: owner), one = l.length == 1;
+  final what = whatDeleting(l, me: app.session.value?.user ?? '', owner: owner);
+  final yes = await showModalBottomSheet<bool>(
+    context: context,
+    useRootNavigator: true,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (context) => SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Semantics(
+            header: true,
+            child: Text(cancel ? 'Cancel "${l.single.name}"?' : one ? 'Delete "${l.single.name}"?' : 'Delete ${plural(l.length, 'request')}?', style: Type.section),
+          ),
+          const SizedBox(height: 14),
+          for (final w in what)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 14, children: [
+                Icon(w.stays ? Icons.check_rounded : Icons.close_rounded, size: 21, color: w.stays ? Shade.text : Shade.soft),
+                Expanded(child: Text(w.text, style: const TextStyle(fontSize: 15, height: 1.4))),
+              ]),
+            ),
+          const SizedBox(height: 10),
+          BigButtons([
+            FilledButton(style: greyButton, onPressed: () => Navigator.pop(context, false), child: const Text('Keep')),
+            FilledButton(
+              style: dangerButton,
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(cancel ? 'Cancel the request' : l.any((w) => w.state == 'approved') ? 'Stop and delete' : 'Delete', textAlign: TextAlign.center),
+            ),
+          ]),
+        ]),
+      ),
+    ),
+  );
+  if (yes != true) return false;
+  void again() => all
+    ..invalidate(wishesProvider)
+    ..invalidate(fetchingProvider);
+  void tell(String text, [SnackBarAction? action]) => messages
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(text), duration: Duration(seconds: action == null ? 3 : 8), persist: false, action: action));
+  final ids = [for (final w in l) w.id];
+  try {
+    final undo = await app.api.deleteWishes(ids);
+    tell(
+      cancel ? 'Request cancelled' : one ? '"${l.single.name}" was deleted' : '${plural(l.length, 'request')} deleted',
+      !undo
+          ? null
+          : SnackBarAction(
+              label: 'Undo',
+              onPressed: () async {
+                try {
+                  await app.api.undeleteWishes(ids);
+                  tell('Brought back');
+                } on Exception catch (e) {
+                  tell('$e');
+                }
+                again();
+              },
+            ),
+    );
+    again();
+    return true;
+  } on Exception catch (e) {
+    tell('$e');
+    again();
+    return false;
+  }
+}
+
+/// How many requests wait for the owner.
+class WaitingCount extends StatelessWidget {
+  const WaitingCount(this.n, {super.key});
+  final int n;
+  @override
+  Widget build(BuildContext context) => Container(
+        constraints: const BoxConstraints(minWidth: 20),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        decoration: BoxDecoration(color: const Color(0xFFFFD166), borderRadius: BorderRadius.circular(12)),
+        child: Text(
+          n > 99 ? '99+' : '$n',
+          semanticsLabel: '$n waiting for you',
+          textAlign: TextAlign.center,
+          textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.4),
+          style: const TextStyle(fontSize: 12, height: 16 / 12, fontWeight: FontWeight.w700, color: Color(0xFF141414)),
+        ),
+      );
+}
 
 /// A dark box with rounded corners.
 class Panel extends StatelessWidget {

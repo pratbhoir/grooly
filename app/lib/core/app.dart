@@ -258,6 +258,9 @@ class App with WidgetsBindingObserver {
   /// Goes up whenever a playlist changes, so every page showing one reads it again.
   final lists = ValueNotifier(0);
 
+  /// Requests for music that wait for the owner.
+  final waiting = ValueNotifier(0);
+
   Future<void> changeLists(Future<void> Function(Api) change) async {
     await change(api);
     lists.value++;
@@ -360,6 +363,7 @@ final nowProvider = _watch((a) => a.player.now);
 final problemProvider = _watch((a) => a.player.problem);
 final favoritesProvider = _watch((a) => a.favorites);
 final listsProvider = _watch((a) => a.lists);
+final waitingProvider = _watch((a) => a.waiting);
 final libraryProvider = _watch((a) => a.library);
 final toldProvider = _watch<SaveNote?>((a) => a.told);
 final coverTurnsProvider = _watch<Map<String, int>>((a) => a.api.coverTurns);
@@ -379,10 +383,12 @@ final mayEditProvider = Provider<bool>((ref) => ref.watch(reachableProvider) && 
 final wishesProvider = FutureProvider.autoDispose<({List<Wish> mine, List<Wish> asked, List<Wish> all, bool owner})>((ref) async {
   ref.watch(sessionProvider.select((s) => (s?.base, s?.user)));
   if (!ref.watch(reachableProvider)) throw const Unreachable();
-  final api = ref.watch(appProvider).api;
+  final app = ref.watch(appProvider), api = app.api;
   final owner = await api.admin();
   final [mine, all] = await Future.wait([api.wishes(), owner ? api.wishes(everyone: true) : Future.value(const <Wish>[])]);
-  return (mine: mine, asked: [for (final w in all) if (w.state == 'asked' || w.fresh > 0) w], all: owner ? all : mine, owner: owner);
+  final asked = [for (final w in all) if (waitsForOwner(w)) w];
+  if (ref.mounted) app.waiting.value = asked.length;
+  return (mine: mine, asked: asked, all: owner ? all : mine, owner: owner);
 });
 
 /// One request with its songs, and for the owner what the server is downloading.

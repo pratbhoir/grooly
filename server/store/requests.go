@@ -150,6 +150,15 @@ func (s *Store) Requests(where string, args ...any) ([]Request, error) {
 	return l, err
 }
 
+// WaitingRequests counts those that the owner should look at.
+func (s *Store) WaitingRequests() (n int, err error) {
+	err = s.r.QueryRow(`select count(*) from request q left join request_more m on m.id=q.id left join request_track t on t.id=q.id
+		where coalesce(m.archived,0)=0 and (q.state='asked' or q.state<>'cancelled' and coalesce(t.wanted,0)<>0
+		or q.state='approved' and exists(select 1 from request_song r join download d on d.id=r.id where r.request_id=q.id and r.song_id is null and d.state='asked')
+		or q.state<>'cancelled' and exists(select 1 from request_song r join request_song_more x on x.id=r.id where r.request_id=q.id and x.reported<>0))`).Scan(&n)
+	return
+}
+
 // OneRequest is a request as its own person or the owner may see it. uid 0 is the owner.
 func (s *Store) OneRequest(uid, id int64) (Request, error) {
 	l, err := s.Requests("q.id=? and (?2=0 or q.user_id=?2) and q.state<>'cancelled'", id, uid)
@@ -398,17 +407,6 @@ func (s *Store) Decline(id, who int64, reason string) error {
 		}
 		return s.tell(tx, id, "declined")
 	})
-}
-
-func (s *Store) CancelRequest(uid, id int64) error {
-	r, err := s.w.Exec("update request set state='cancelled',updated=? where id=? and user_id=? and state='asked'", time.Now().UnixMilli(), id, uid)
-	if err != nil {
-		return err
-	}
-	if n, _ := r.RowsAffected(); n == 0 {
-		return say(409, "This request was already answered.")
-	}
-	return nil
 }
 
 // FillGaps looks for wanted songs that have arrived, and puts them in requests and playlists.

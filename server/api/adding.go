@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -97,7 +98,24 @@ func (s *Server) adding(member, owner route) {
 	})
 	member("POST /api/v1/requests/news", func(a *ask) (any, error) { return s.db.News(a.user.ID) })
 	member("GET /api/v1/requests/{id}", s.oneRequest)
-	member("DELETE /api/v1/requests/{id}", func(a *ask) (any, error) { return m{}, s.db.CancelRequest(a.user.ID, a.id("id")) })
+	member("DELETE /api/v1/requests/{id}", func(a *ask) (any, error) { return m{}, s.deleteRequests(a, []int64{a.id("id")}) })
+	member("POST /api/v1/requests/delete", func(a *ask) (any, error) {
+		l, err := chosen(a)
+		if err != nil {
+			return nil, err
+		}
+		return m{}, s.deleteRequests(a, l)
+	})
+	member("POST /api/v1/requests/undelete", func(a *ask) (any, error) {
+		l, err := chosen(a)
+		if err != nil {
+			return nil, err
+		}
+		if err = s.db.UndoDelete(whose(a), l); err == nil {
+			s.fetching.start()
+		}
+		return m{}, err
+	})
 	member("POST /api/v1/requests/{id}/archive", func(a *ask) (any, error) {
 		var b struct{ Untrack bool }
 		a.body(&b) // older apps send nothing
@@ -192,6 +210,10 @@ func (s *Server) adding(member, owner route) {
 		return m{}, s.db.Report(a.user.ID, a.id("id"), b.On)
 	})
 	owner("GET /api/v1/requests", func(a *ask) (any, error) { return s.db.Requests("q.state<>'cancelled'") })
+	owner("GET /api/v1/requests/waiting", func(a *ask) (any, error) {
+		n, err := s.db.WaitingRequests()
+		return m{"waiting": n}, err
+	})
 	owner("POST /api/v1/requests/{id}/{answer}", func(a *ask) (any, error) {
 		var b struct {
 			Reason string
@@ -235,6 +257,26 @@ func (s *Server) adding(member, owner route) {
 		return m{}, err
 	})
 	owner("POST /api/v1/add", s.upload)
+}
+
+// chosen reads which requests are meant.
+func chosen(a *ask) ([]int64, error) {
+	var b struct{ IDs []string }
+	if err := a.body(&b); err != nil {
+		return nil, err
+	}
+	if len(b.IDs) == 0 || len(b.IDs) > 1000 {
+		return nil, bad(400, "Choose between 1 and 1,000 requests.")
+	}
+	return ids(b.IDs), nil
+}
+
+func (s *Server) deleteRequests(a *ask, l []int64) error {
+	if err := s.db.DeleteRequests(whose(a), a.user.ID, l); err != nil {
+		return err
+	}
+	s.fetching.drop(func(n *fetchNow) bool { return slices.Contains(l, n.Request) })
+	return nil
 }
 
 // whose is the person whose requests may be changed: 0 stands for everyone's.
@@ -375,7 +417,7 @@ func (s *Server) follow(ctx context.Context, l links.Link) (f reached) {
 		log.Print("link: ", l.Service, " ", l.Kind, ": ", err)
 	}
 	f.kind = kindOf("", l.Kind)
-	switchOn := "the owner switches on “List the songs of links” on the server page, under Requests."
+	switchOn := "the owner switches on “List the songs of links” on the server page, under Downloads."
 
 	// The official way knows only names, and nothing of YouTube's artists and albums.
 	if l.Service == "youtube" && (l.Kind == "artist" || l.Kind == "album") {

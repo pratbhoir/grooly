@@ -65,7 +65,7 @@ For a separate folder:
        DOWNLOADS=/home/me/Downloads
 
 3. Run `docker compose up -d`.
-4. Open This server, Requests, Settings for requests, and choose **A separate folder**.
+4. Open This server, Downloads, and choose **A separate folder**.
 
 Songs that were downloaded into your own music before can be moved there on the same page. Grooly must still be
 allowed to write to your music while it moves them.

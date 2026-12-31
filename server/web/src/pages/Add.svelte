@@ -1,23 +1,19 @@
 <script lang="ts">
-  import { get, many, post, type Request, type Song, type Want } from '../api'
-  import { me, notes, router, trying } from '../state.svelte'
+  import { many, post, type Request, type Song, type Want } from '../api'
+  import { asks, me, notes, router, trying } from '../state.svelte'
+  import AddFiles from '../parts/AddFiles.svelte'
   import Cover from '../parts/Cover.svelte'
   import Icon from '../parts/Icon.svelte'
-  import Mosaic from '../parts/Mosaic.svelte'
   import Switch from '../parts/Switch.svelte'
   import Tabs from '../parts/Tabs.svelte'
-  import RequestView from '../parts/RequestView.svelte'
-  import Stages from '../parts/Stages.svelte'
-  import Tracked from '../parts/Tracked.svelte'
-  import { group, inTracked, isTracked, line, needs, tracking, when } from '../requests'
   type Row = Want & { state: 'have' | 'choose' | 'need'; found: Song[] | null; off?: boolean }
   type Release = { title: string; kind: string; year: string; picture: string; link: string }
   type Look = { name: string; source: string; link: string; many: boolean; songs: Row[]; notes: string[]; kind: string; by: string; picture: string; releases: Release[]; fetches: boolean; follow: boolean }
-  type T = 'Link' | 'File' | 'List' | 'Mine'
-  const query = $derived(new URLSearchParams(router.path.split('?')[1] ?? '')), opened = $derived(query.get('open'))
-  let tab = $state<T>('Link'), note = $state(''), following = $state(false), show = $state<'Current' | 'Tracked' | 'Not approved' | 'Archive'>('Current')
-  $effect(() => { if (query.get('tab') === 'mine') tab = 'Mine' })
-  let link = $state(''), text = $state(''), look = $state<Look | null>(null), busy = $state(false), error = $state(''), playlist = $state(true), all = $state(false), mine = $state.raw<Request[] | null>(null)
+  type T = 'Link' | 'File' | 'List' | 'Own'
+  const query = $derived(new URLSearchParams(router.path.split('?')[1] ?? '')), own = $derived(query.get('tab') === 'files')
+  let tab = $state<T>('Link'), note = $state(''), following = $state(false)
+  $effect(() => { if (own && me.owner) tab = 'Own' })
+  let link = $state(''), text = $state(''), look = $state<Look | null>(null), busy = $state(false), error = $state(''), playlist = $state(true), all = $state(false)
   let before = $state<Look | null>(null) // the artist whose album is open
   // Shared from another app: /add?url=… or /add?text=…
   const shared = new URLSearchParams(location.search)
@@ -55,18 +51,13 @@
     busy = false
     if (!q) return
     me.refresh()
+    asks.refresh()
     notes.say(q.state === 'ready' ? 'Your playlist is ready' : q.state === 'asked' ? 'Asked. The owner will look at it.' : q.coming ? `Approved. ${many(q.coming, 'song')} will be downloaded.` : 'Approved. Songs join when their files are here.')
     clear()
     link = text = ''
     if (q.state === 'ready' && q.playlist !== '0') router.go('/playlist/' + q.playlist)
-    else router.go('/add?tab=mine&open=' + q.id)
+    else router.go('/requests?open=' + q.id)
   }
-  const refresh = () => get<Request[]>('/requests/mine').then((l) => (mine = l)).catch((e) => (error = e.message))
-  const arriving = $derived(!!mine?.some((r) => r.coming)) // on its own, so that a new list does not start the effect again
-  $effect(() => { if (tab === 'Mine') { refresh(); const t = setInterval(refresh, arriving ? 4000 : 15000); return () => clearInterval(t) } })
-  const mode = (r: Request) => { const g = group(r); return g === 'Archive' ? 'Archive' : g === 'Rejected' ? 'Not approved' : 'Current' }
-  const has = (r: Request, k: typeof show) => (k === 'Tracked' ? inTracked(r) : mode(r) === k)
-  const shown = $derived(mine?.filter((r) => has(r, show)) ?? [])
   let over_ = $state(false)
 </script>
 
@@ -110,9 +101,9 @@
   {/if}
 {/snippet}
 
-<header class="head" style="flex-wrap:wrap"><div><h1>Add music</h1><p style="color:#d0d0d0">Paste a link. Grooly finds the songs you have and asks for the rest.</p></div><Tabs label="Add music" tabs={[['Link', 'Link'], ['File', 'File'], ['List', 'Paste a list'], ['Mine', 'My requests']]} bind:value={tab} pick={(k) => { clear(); router.go(k === 'Mine' ? '/add?tab=mine' : '/add', true) }} /></header>
-{#if opened && !me.guest}<RequestView id={opened} owner={me.owner} label="My requests" back={() => router.go('/add?tab=mine')} />
-{:else if me.guest}<p class="empty">Guests cannot ask for music.</p>
+<div class="roomy"><a class="f all" href="/requests"><Icon name="back" size={20} />All requests</a></div>
+<header class="head" style="flex-wrap:wrap;padding-right:0"><div><h1>Add music</h1><p style="color:#d0d0d0">Paste a link. Grooly finds the songs you have and asks for the rest.</p></div><Tabs label="Add music" tabs={[['Link', 'Link'], ['File', 'Playlist file'], ['List', 'Paste a list'], ...(me.owner ? [['Own', 'Music files'] as [T, string]] : [])]} bind:value={tab} pick={(k) => { clear(); router.go(k === 'Own' ? '/add?tab=files' : '/add', true) }} /></header>
+{#if me.guest}<p class="empty">Guests cannot ask for music.</p>
 {:else if tab === 'Link'}
   <form class="sec" style="gap:10px" onsubmit={(e) => { e.preventDefault(); find(link) }}>
     <div class="find"><Icon name="link" size={28} /><label for="lnk" class="hid">Link to a song, album, artist or playlist</label><input id="lnk" placeholder="Paste a link here" autocomplete="off" bind:value={link} onpaste={(e) => { const t = e.clipboardData?.getData('text') ?? ''; if (!link && t.includes('://')) { e.preventDefault(); link = t.trim().replace(/\s+/g, ' '); find(link) } }}>{#if link}<button type="button" class="i" style="width:44px;height:44px" aria-label="Clear" onclick={() => { link = ''; clear() }}><Icon name="x" /></button>{/if}<button class="p solid" disabled={busy || !link.trim()}>Find</button></div>
@@ -125,17 +116,7 @@
 {:else if tab === 'List'}
   <form class="sec" onsubmit={(e) => { e.preventDefault(); find(text) }}><label for="txt" style="font-weight:500">One song on each line</label><textarea id="txt" class="in" placeholder="Artist - Song" bind:value={text}></textarea><div><button class="p solid" disabled={busy || !text.trim()}><Icon name="search" size={22} />Find these songs</button></div></form>
   {@render result()}
-{:else}
-  {#if error}<p class="err" role="alert">{error}</p>{/if}
-  {#if mine && !mine.length}<p class="empty">You have not asked for anything yet.</p>{/if}
-  {#if mine?.length}<div class="tabs" role="group" aria-label="Show my requests">{#each ['Current', 'Tracked', 'Not approved', 'Archive'] as const as k}<button type="button" class="f" aria-pressed={show === k} onclick={() => (show = k)}>{k} <span style="opacity:.7;margin-left:4px">{mine.filter((r) => has(r, k)).length}</span></button>{/each}</div>
-    {#if !shown.length}<p class="empty">{show === 'Tracked' ? 'No playlist is tracked. Switch it on when you ask for one, or later in the request.' : 'Nothing here.'}</p>{/if}{/if}
-  <ol class="cards">{#each shown as r (r.id)}
-    <li class="panel"><a href="/add?tab=mine&open={r.id}" aria-label="Open {r.name}" style="display:flex">{#if r.picture && r.covers.length < 4}<Cover from={r.picture} size={88} r={10} />{:else}<Mosaic covers={r.covers} size={88} r={10} />{/if}</a>
-      <div style="flex:1 1 260px;min-width:0;display:flex;flex-direction:column;gap:8px"><div><h2 style="font-size:20px;line-height:27px;overflow-wrap:anywhere">{r.name}</h2><p class="small soft">{r.source} · {many(r.total, 'song')} · asked {when(r.created)}</p>{#if isTracked(r) || r.wanted}<p style="margin-top:8px"><Tracked {r} /></p>{/if}</div>
-        {#if r.state === 'approved' || r.state === 'ready'}<div style="max-width:560px"><Stages {r} /></div>{/if}
-        <p class="small" style="color:#ddd">{r.state === 'asked' ? 'Waiting for the owner · ' : ''}{line(r)}{#if needs(r, me.owner)}<span style="color:#f5c56b">{' · '}{needs(r, me.owner)}</span>{/if}</p>{#if show === 'Tracked' && tracking(r, me.owner)}<p class="small soft">{tracking(r, me.owner)}</p>{#if r.trouble}<p class="small" style="color:#f5c56b">{r.trouble}</p>{/if}{/if}</div>
-      <div class="row" style="gap:8px">{#if r.playlist !== '0' && r.here}<a class="p" href="/playlist/{r.playlist}"><Icon name="play" size={22} />Playlist</a>{/if}<a class="p" class:solid={r.state !== 'asked'} href="/add?tab=mine&open={r.id}">Open</a></div></li>{/each}</ol>
+{:else}<AddFiles />
 {/if}
 
 <style>
@@ -145,6 +126,7 @@
   .find .p { padding: 0 20px }
   .res { grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: 56px }
   .top { display: flex; align-items: center; gap: 20px }
+  .all { display: inline-flex; align-items: center; gap: 8px; text-decoration: none }
   .back { display: inline-flex; align-items: center; gap: 8px; max-width: 100% }
   .disc { display: flex; flex-direction: column; min-width: 0; border: 0; padding: 0; background: none; color: #fff; font: inherit; text-align: start; cursor: pointer; border-radius: 8px }
   .disc:focus-visible { outline: 2px solid #fff; outline-offset: 4px }
@@ -159,8 +141,6 @@
   .drop { position: relative }
   .drop:focus-within { outline: 2px solid #fff; outline-offset: 3px }
   .over { background: rgba(255,255,255,.1) }
-  .cards { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px }
-  .cards > li { display: flex; gap: 20px; align-items: center; flex-wrap: wrap }
   .gone > :global(:not(button)) { opacity: .45 }
   .note { display: flex; flex-direction: column; gap: 8px; font-size: 15px; font-weight: 500 }
   @media (max-width: 1180px) { .res { grid-template-columns: minmax(0, 1fr); gap: 36px } }

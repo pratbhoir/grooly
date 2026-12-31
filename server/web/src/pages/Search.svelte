@@ -28,7 +28,7 @@
 </script>
 
 <h1 class="hid">Search</h1>
-<label class="find"><Icon name="search" size={28} /><span class="hid">Search your music</span><input type="search" placeholder="Songs, albums, artists" autocomplete="off" spellcheck="false" bind:value={q} use:focus>{#if q}<button type="button" class="i" style="width:44px;height:44px" aria-label="Clear" onclick={() => (q = '')}><Icon name="x" /></button>{/if}</label>
+<label class="find beside"><Icon name="search" size={28} /><span class="hid">Search your music</span><input type="search" placeholder="Songs, albums, artists" autocomplete="off" spellcheck="false" bind:value={q} use:focus>{#if q}<button type="button" class="i" style="width:44px;height:44px" aria-label="Clear" onclick={() => (q = '')}><Icon name="x" /></button>{/if}</label>
 {#if error}<p class="empty" role="alert">{error}</p>
 {:else if found && q.trim()}
   <Tabs label="Show" tabs={[['All', 'All'], ['Songs', 'Songs'], ['Albums', 'Albums'], ['Artists', 'Artists']]} bind:value={tab} />

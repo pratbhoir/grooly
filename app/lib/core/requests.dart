@@ -311,3 +311,45 @@ String whatHappened(Told e, {required String me, required String by}) {
     _ => e.kind,
   };
 }
+
+/// The owner should look at it: it waits for an answer, has new songs or wrong ones, or somebody wants it tracked.
+bool waitsForOwner(Wish w) => !w.archived && (w.state == 'asked' || w.fresh > 0 || w.reported > 0 || w.wanted);
+
+/// The owner may delete every request. Others may delete their own, but not while its songs are on their way.
+bool canDelete(Wish w, {required bool owner}) => owner || w.state != 'approved';
+
+/// Taking back one's own request that nobody has answered yet is called cancelling.
+bool isCancel(List<Wish> l, {required bool owner}) => l.length == 1 && !owner && l.single.state == 'asked';
+
+/// What deleting these requests does, for the question before it: what ends first, then what stays.
+List<({bool stays, String text})> whatDeleting(List<Wish> l, {required String me, required bool owner}) {
+  final one = l.length == 1, cancel = isCancel(l, owner: owner);
+  final asked = l.where((w) => w.state == 'asked').length;
+  final others = owner ? {for (final w in l) if (w.by != me) w.by}.toList() : const <String>[];
+  final here = l.fold(0, (n, w) => n + w.here), lists = l.where((w) => w.playlist.isNotEmpty).length;
+  final list = lists == 0 ? '' : lists == 1 ? 'the playlist' : 'the playlists';
+  ({bool stays, String text}) end(String t) => (stays: false, text: t);
+  return [
+    if (l.any((w) => w.state == 'approved')) end('Songs that are not here yet are not downloaded'),
+    if (asked > 0 && !cancel)
+      end(one
+          ? 'Nothing is downloaded for it'
+          : 'Nothing is downloaded for ${asked == l.length ? 'them' : asked == 1 ? 'the one that waits for an answer' : 'the $asked that wait for an answer'}'),
+    if (l.any(isTracked)) end(one ? 'Tracking stops: songs added to the playlist later are not noticed' : 'Tracking stops for the playlists among them'),
+    if (cancel) end('The owner does not see it any more'),
+    if (others.isNotEmpty)
+      end('${switch (others) {
+        [final a] => a,
+        [final a, final b] => '$a and $b',
+        [final a, final b, final c] => '$a, $b and $c',
+        _ => '${others.length} people',
+      }} will not see ${one ? 'it' : 'them'} any more either'),
+    if (here > 0)
+      (
+        stays: true,
+        text: '${one ? plural(here, 'song') : 'Songs that are here'}${list.isEmpty ? '' : ' and $list'} ${one && here == 1 && list.isEmpty ? 'stays' : 'stay'}',
+      )
+    else if (lists > 0)
+      (stays: true, text: lists == 1 ? 'The playlist stays' : 'The playlists stay'),
+  ];
+}

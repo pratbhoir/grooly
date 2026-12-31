@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { get, clock, many, tz, type Album, type Artist, type Auto, type Request, type Song } from '../api'
-  import { likes, me, player, router, trying } from '../state.svelte'
+  import { get, clock, many, tz, type Album, type Artist, type Auto, type Song } from '../api'
+  import { asks, likes, me, player, router, trying } from '../state.svelte'
   import Art from '../parts/Art.svelte'
   import Card from '../parts/Card.svelte'
   import Cover from '../parts/Cover.svelte'
@@ -14,15 +14,14 @@
 
   type Play = { song: Song }
   let autos = $state.raw<Auto[]>([]), recent = $state.raw<Album[]>([]), artists = $state.raw<Artist[]>([]), fresh = $state.raw<Album[]>([]), often = $state.raw<Song[]>([])
-  let ready = $state(false), waiting = $state(0), error = $state('')
+  let ready = $state(false), error = $state('')
   const h = new Date().getHours()
   const hello = h < 5 ? 'Good night' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'
   async function load() {
     try {
-      const [a, n, ar, hist, of, rq] = await Promise.all([get<Auto[]>('/autos?tz=' + tz()), get<Album[]>('/albums?by=new&limit=14'), get<Artist[]>('/artists?by=songs&limit=6'),
-        me.guest ? [] : get<Play[]>('/history?limit=80'), me.guest ? [] : get<Song[]>('/songs?by=plays&limit=8'), me.owner ? get<Request[]>('/requests') : []])
+      const [a, n, ar, hist, of] = await Promise.all([get<Auto[]>('/autos?tz=' + tz()), get<Album[]>('/albums?by=new&limit=14'), get<Artist[]>('/artists?by=songs&limit=6'),
+        me.guest ? [] : get<Play[]>('/history?limit=80'), me.guest ? [] : get<Song[]>('/songs?by=plays&limit=8')])
       autos = a; fresh = n; artists = ar; often = of
-      waiting = rq.filter((r) => !r.archived && (r.state === 'asked' || r.new || r.reported)).length
       const seen = new Set<string>()
       recent = hist.map((p) => p.song).filter((s) => s.playable && !seen.has(s.albumId) && seen.add(s.albumId)).slice(0, 7).map((s) => ({ id: s.albumId, name: s.album, artist: s.artist, artistId: s.artistId, year: s.year, songs: 0, liked: false }))
       ready = true
@@ -38,12 +37,11 @@
 <header class="head">
   <h1>{hello}{me.user ? ', ' + me.user.name : ''}</h1>
   <a class="look hide" href="/search"><Icon name="search" size={22} />Search your music</a>
-  <a class="i acc" href="/settings" aria-label="Account and settings"><Icon name="user" /></a>
 </header>
 
 {#if me.owner}<Notice read={load} />{/if}
 
-{#if waiting}<a class="panel row tell" href="/server?tab=Requests"><Icon name="into" /><span style="flex:1">{many(waiting, 'request')} for music {waiting === 1 ? 'is' : 'are'} waiting for you</span><Icon name="fwd" size={20} /></a>{/if}
+{#if asks.waiting}<a class="panel row tell" href="/requests"><Icon name="into" /><span style="flex:1">{many(asks.waiting, 'request')} for music {asks.waiting === 1 ? 'is' : 'are'} waiting for you</span><Icon name="fwd" size={20} /></a>{/if}
 
 {#if s}
   <section class="hero" aria-label="Playing now">
@@ -71,7 +69,7 @@
   <section class="sec"><Head title="Made for you" more="See all" href="/foryou" /><div class="g m5 s">{#each autos.slice(0, 5) as a (a.key)}<Card href="/mix/{encodeURIComponent(a.key)}" title={a.title} sub={a.sub} wrap play={() => playAuto(a)}>{#snippet art()}<Art keyName={a.key} covers={a.covers} />{/snippet}</Card>{/each}</div></section>
 {/if}
 {#if recent.length}
-  <section class="sec"><Head title="Recently played" more="History" href="/history" /><div class="g s">{#each recent as a (a.id)}<Card href="/album/{a.id}" title={a.name} sub={a.artist} play={() => playAlbum(a)}>{#snippet art()}<Cover id={a.id} size="100%" r={8} />{/snippet}</Card>{/each}</div></section>
+  <section class="sec"><Head title="Recently played" more="History" href="/library?tab=History" /><div class="g s">{#each recent as a (a.id)}<Card href="/album/{a.id}" title={a.name} sub={a.artist} play={() => playAlbum(a)}>{#snippet art()}<Cover id={a.id} size="100%" r={8} />{/snippet}</Card>{/each}</div></section>
 {/if}
 {#if often.length || artists.length}
   <div class="two wide">
@@ -85,7 +83,6 @@
 
 <style>
   .look { display: flex; align-items: center; gap: 12px; width: 340px; height: 48px; padding: 0 20px; border-radius: 24px; background: rgba(255,255,255,.14); text-decoration: none; font-size: 15px; color: #e6e6e6 }
-  .acc { display: none; width: 44px; height: 44px; background: rgba(255,255,255,.14) }
   .tell { text-decoration: none; background: rgba(255,255,255,.12); font-weight: 500; flex-wrap: nowrap }
   .hero { display: grid; grid-template-columns: minmax(180px, 296px) minmax(0, 1.3fr) minmax(0, 1fr); gap: 36px; align-items: center }
   .say { display: flex; flex-direction: column; gap: 14px; min-width: 0 }
@@ -95,5 +92,5 @@
   .duo { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 2px 16px }
   .faces { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 22px 12px }
   @media (max-width: 1180px) { .hero { grid-template-columns: minmax(160px, 260px) minmax(0, 1fr) } .next { display: none } }
-  @media (max-width: 760px) { .acc { display: inline-flex } .hero { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px } .hero > a { max-width: 240px } }
+  @media (max-width: 760px) { .hero { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px } .hero > a { max-width: 240px } }
 </style>

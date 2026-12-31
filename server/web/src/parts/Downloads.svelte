@@ -8,7 +8,7 @@
   let { folders, changed }: { folders: Folder[]; changed: () => void } = $props()
   let d = $state.raw<Fetching | null>(null), error = $state(''), updating = $state(false)
   let choosing = $state(false), path = $state(''), disk = $state.raw<Disk | null>(null), perr = $state('')
-  const formats = [['opus', 'Opus', 'Best sound. Kept exactly as YouTube has it'], ['m4a', 'M4A', 'Kept as YouTube has it. For older Apple devices'], ['mp3', 'MP3', 'Plays everywhere. Converted, so larger but not better']] as const
+  const formats = [['mp3', 'MP3', 'Plays everywhere, also in old cars and players. Converted, so files are larger, not better'], ['opus', 'Opus', 'Small files, kept exactly as YouTube has them. Some old players cannot play them'], ['m4a', 'M4A', 'Kept as YouTube has it. For older Apple devices']] as const
   const names = [['artist', 'Main artist - Title'], ['artists', 'All artists - Title'], ['number', 'Number and title']] as const
   const trees = [['none', 'No folders'], ['person', 'By person'], ['request', 'By request'], ['artist', 'By artist'], ['album', 'By artist and album']] as const
 

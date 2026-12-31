@@ -71,9 +71,9 @@ func (s *Store) NextDownload(now time.Time) (d Download, ok bool, at int64, err 
 	return
 }
 
-// Getting says that a song is being fetched now. ok is false when it was left out a moment ago.
+// Getting says that a song is being fetched now. ok is false when it was left out, or its request deleted, a moment ago.
 func (s *Store) Getting(id int64) (ok bool, err error) {
-	n, err := affected(s.w.Exec("update download set state='getting',why='',at=? where id=? and state='waiting'", time.Now().UnixMilli(), id))
+	n, err := affected(s.w.Exec("update download set state='getting',why='',at=? where id=? and state='waiting' and exists(select 1 from request_song r join request q on q.id=r.request_id where r.id=download.id and q.state='approved')", time.Now().UnixMilli(), id))
 	return n > 0, err
 }
 
@@ -331,7 +331,7 @@ func DownloadFormat(f string) string {
 	if slices.Contains([]string{"opus", "m4a", "mp3"}, strings.ToLower(f)) {
 		return strings.ToLower(f)
 	}
-	return "opus"
+	return "mp3"
 }
 
 var videoID = regexp.MustCompile(`^[A-Za-z0-9_-]{11}$`)

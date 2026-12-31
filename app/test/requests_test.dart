@@ -5,6 +5,7 @@ import 'package:grooly/core/models.dart';
 import 'package:grooly/core/requests.dart';
 import 'package:grooly/main.dart';
 import 'package:grooly/screens/request.dart';
+import 'package:grooly/widgets/common.dart';
 import 'package:grooly/widgets/requests.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -40,6 +41,21 @@ void main() {
     final on = _wish({'state': 'ready', 'follow': 'ask'});
     expect((isTracked(on), groupOf(on), on.tracks), (true, WishGroup.ready, false));
     expect(howTracked(on, owner: true, now: DateTime(2026)), 'New songs wait for you · the first look comes soon');
+  });
+
+  test('says what deleting ends and what stays', () {
+    List<String> say(List<Wish> l, String me, {required bool owner}) =>
+        [for (final x in whatDeleting(l, me: me, owner: owner)) '${x.stays ? '+' : '-'}${x.text}'];
+    final going = _wish({'here': 14, 'playlist': '7', 'follow': 'auto'}), asked = _wish({'state': 'asked', 'here': 1});
+    expect(say([going], 'Asha', owner: true), [
+      '-Songs that are not here yet are not downloaded',
+      '-Tracking stops: songs added to the playlist later are not noticed',
+      '-Kabir will not see it any more either',
+      '+14 songs and the playlist stay',
+    ]);
+    expect(say([asked], 'Kabir', owner: false), ['-The owner does not see it any more', '+1 song stays']);
+    expect(say([asked, going], 'Asha', owner: true).last, '+Songs that are here and the playlist stay');
+    expect((canDelete(going, owner: true), canDelete(going, owner: false), canDelete(asked, owner: false)), (true, false, true));
   });
 
   test('answers of older servers still work', () {
@@ -226,6 +242,72 @@ void main() {
       await h.wait(3500);
       await h.shot('r26-tracked-one');
       await back();
+
+      // Deleting, and Undo. Nothing is lost by looking at the question.
+      Future<List<String>> names() async => [for (final w in await app.api.wishes(everyone: true)) w.name];
+      Future<void> gone() async {
+        for (var i = 0; i < 40 && find.text('Evening Drive').hitTestable().evaluate().isNotEmpty; i++) {
+          await h.wait(150);
+        }
+        expect(find.text('Evening Drive').hitTestable(), findsNothing);
+      }
+
+      await tester.drag(find.byType(Scrollable).hitTestable().first, const Offset(0, 900));
+      Future<void> slide(Finder f, double by) async {
+        for (var i = 0; i < 12 && f.hitTestable().evaluate().isEmpty; i++) {
+          await tester.drag(find.byType(PillStrip).hitTestable().first, Offset(by, 0));
+          await h.wait(300);
+        }
+      }
+
+      await slide(find.textContaining('Archive '), -80);
+      await h.press(find.textContaining('Archive ').hitTestable(), 'the archive');
+      await h.shot('r29-archive');
+      final before = await names();
+      await down(find.text('Empty the archive'));
+      await h.press(find.text('Empty the archive'), 'empty it');
+      await h.press(find.text('Keep'), 'keep');
+      expect(await names(), before);
+      await tester.drag(find.byType(Scrollable).hitTestable().first, const Offset(0, 900));
+      await h.wait(500);
+      await slide(find.textContaining('Open '), 80);
+      await h.press(find.textContaining('Open ').hitTestable(), 'the open ones');
+      await down(find.byTooltip('Options for Evening Drive'));
+      await h.press(find.byTooltip('Options for Evening Drive'), 'its menu');
+      await h.shot('r30-menu');
+      await h.press(find.text('Delete'), 'delete');
+      expect(find.text('Songs that are not here yet are not downloaded'), findsOneWidget);
+      await h.shot('r31-delete');
+      await h.size(360, 640, text: 2);
+      await h.shot('r32-delete-large');
+      await h.size(412, 915);
+      await h.wait(500);
+      await h.press(find.text('Stop and delete'), 'yes');
+      await h.until(find.text('"Evening Drive" was deleted'), 'deleted');
+      await gone();
+      await h.shot('r33-deleted');
+      await h.press(find.text('Undo'), 'undo');
+      await h.until(find.text('Evening Drive').hitTestable(), 'back');
+      expect(await names(), before);
+      await h.press(find.text('Evening Drive'), 'the request');
+      await h.until(find.text('Stop the rest'), 'its page');
+      await h.wait(3500);
+      await h.shot('r34-page');
+      await slide(find.text('Delete'), -80);
+      await h.press(find.text('Delete'), 'delete');
+      await h.press(find.text('Stop and delete'), 'yes');
+      await h.until(find.text('"Evening Drive" was deleted'), 'deleted from its page');
+      await gone();
+      expect(find.byType(RequestScreen), findsNothing);
+      await h.press(find.text('Undo'), 'undo');
+      await h.until(find.text('Evening Drive').hitTestable(), 'back again');
+      go.go('/library');
+      await h.until(find.text('Requests'), 'the row in the library');
+      await h.wait(3500);
+      await h.shot('r35-library');
+      expect(find.byType(WaitingCount), findsWidgets);
+      go.go('/home');
+      await h.wait(500);
 
       // Somebody who is not the owner.
       await h.demo('/demo/owner?on=0');

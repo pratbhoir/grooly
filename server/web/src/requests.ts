@@ -3,7 +3,8 @@ import { clock, dayName, many, type Fetching, type Piece, type Request, type Tol
 import { isTracked } from './tracking'
 export * from './tracking'
 
-export const tint = (n: string) => `hsl(${[...n].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 9)} 38% 30%)`
+// A person’s own colour, with dark letters on it.
+export const tint = (n: string) => `hsl(${[...n].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 9)} 78% 80%)`
 export const hour = (at: number) => new Date(at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
 export const when = (at: number) => { const d = dayName(at); return `${d === 'Today' || d === 'Yesterday' ? d.toLowerCase() : 'on ' + d.replace(/^\w+,? /, '')}, ${hour(at)}` }
 export const everyHours = (h: number) => (h === 1 ? 'every hour' : h === 24 ? 'once a day' : `every ${h} hours`)

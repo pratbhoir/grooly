@@ -7,6 +7,7 @@ export type Group = { name: string; songs: number }
 export type Item = { id: string; song: Song | null; title: string; artist: string }
 export type User = { id: string; name: string; role: 'owner' | 'member' | 'child' | 'guest'; created: number; closed: string[] | null }
 export type Want = { title: string; artist: string; ms: number; song: string; album?: string; video?: string }
+export type Scan = { running: boolean; quiet: boolean; folder: string; done: number; all: number; at: number; new: number; changed: number; missing: number; problems: string[] | null }
 export type Request = { id: string; by: string; name: string; source: string; state: 'asked' | 'approved' | 'declined' | 'ready'; reason: string; playlist: string; auto: boolean; created: number; total: number; here: number; covers: string[]; missing: Want[]; coming?: number
   note: string; picture: string; link: string; held: boolean; archived: number; done: number; follow: '' | 'ask' | 'auto'; wanted: boolean; stopped: boolean; checked: number; trouble: string; long: boolean
   waiting: number; files: number; look: number; left: number; new: number; reported: number }

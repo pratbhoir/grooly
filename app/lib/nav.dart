@@ -34,6 +34,7 @@ import 'screens/song_details.dart';
 import 'screens/sound.dart';
 import 'widgets/common.dart';
 import 'widgets/mini.dart';
+import 'widgets/requests.dart';
 
 const _tabs = ['home', 'search', 'library'];
 var _tab = 0;
@@ -203,7 +204,9 @@ class _ShellState extends ConsumerState<Shell> {
   Future<void> _hear() async {
     final app = _app, s = app.session.value;
     final seen = WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed;
+    if (s == null) app.waiting.value = 0;
     if (s == null || identical(s, _silent) || !app.reachable.value || seen != AppLifecycleState.resumed) return;
+    app.api.waitingWishes().then((n) => identical(s, app.session.value) ? app.waiting.value = n : null).ignore();
     final List<WishNews> news;
     try {
       news = await app.api.wishNews();
@@ -254,7 +257,7 @@ class _ShellState extends ConsumerState<Shell> {
   Widget build(BuildContext context) {
     final shell = widget.shell;
     _tab = shell.currentIndex;
-    final some = ref.watch(nowProvider.select((n) => n.track != null));
+    final some = ref.watch(nowProvider.select((n) => n.track != null)), waiting = ref.watch(waitingProvider);
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: barStyle,
       child: Scaffold(
@@ -273,7 +276,7 @@ class _ShellState extends ConsumerState<Shell> {
               child: Row(children: [
                 _Tab(shell, 0, 'Home', Icons.home_outlined, Icons.home_rounded),
                 _Tab(shell, 1, 'Search', Icons.search_rounded, Icons.search_rounded),
-                _Tab(shell, 2, 'Library', Icons.library_music_outlined, Icons.library_music_rounded),
+                _Tab(shell, 2, 'Library', Icons.library_music_outlined, Icons.library_music_rounded, waiting: waiting),
               ]),
             ),
           ]),
@@ -284,11 +287,14 @@ class _ShellState extends ConsumerState<Shell> {
 }
 
 class _Tab extends StatelessWidget {
-  const _Tab(this.shell, this.index, this.label, this.icon, this.active);
+  const _Tab(this.shell, this.index, this.label, this.icon, this.active, {this.waiting = 0});
   final StatefulNavigationShell shell;
   final int index;
   final String label;
   final IconData icon, active;
+
+  /// Requests in it that wait for the owner.
+  final int waiting;
 
   @override
   Widget build(BuildContext context) {
@@ -305,7 +311,10 @@ class _Tab extends StatelessWidget {
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 7),
             child: Column(mainAxisSize: MainAxisSize.min, spacing: 3, children: [
-              Icon(on ? active : icon, size: 25, color: colour),
+              Stack(clipBehavior: Clip.none, children: [
+                Icon(on ? active : icon, size: 25, color: colour),
+                if (waiting > 0) PositionedDirectional(start: 14, top: -5, child: WaitingCount(waiting)),
+              ]),
               Text(
                 label,
                 textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.4),
