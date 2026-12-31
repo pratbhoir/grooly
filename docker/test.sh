@@ -124,7 +124,7 @@ call "$at/speakers" | jq -e '.speakers | type == "array"' >/dev/null || fail "no
 ok "runs on the computer's network, on the port that was chosen"
 
 docker exec grooly sh -c 'touch /music/x 2>/dev/null' && fail "it can write to music that is read-only"
-got=$(call "$at/downloads")
+got=$(call -X PUT -d '{"on":true}' "$at/downloads") # it looks at the folder only while downloads are on
 jq -e '.problem | contains("MUSIC_READ_ONLY=false")' >/dev/null <<<"$got" || fail "it does not say that the music folder is read-only: $got"
 got=$(call -X PUT -d '{"on":true,"apart":"/downloads"}' "$at/downloads")
 jq -e '.on and .problem == "" and .names == "artist" and .tree == "none"' >/dev/null <<<"$got" || fail "the downloads folder does not work: $got"
