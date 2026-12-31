@@ -306,8 +306,8 @@ func TestMatchAndRequests(t *testing.T) {
 	if _, items, _ := l.Playlist(u.ID, q.Playlist); len(items) != 2 || items[1].Song != nil || items[1].Title != "New One" {
 		t.Fatal("the playlist does not keep a place", items)
 	}
-	no(t, l.Decide(q.ID, true, ""))
-	if l.Decide(q.ID, false, "") == nil {
+	no(t, l.Approve(q.ID, 0, nil))
+	if l.Decline(q.ID, 0, "") == nil {
 		t.Error("answered twice")
 	}
 	tone.Write(t, l.p("new.mp3"), 9, "New One", "Someone", "S")

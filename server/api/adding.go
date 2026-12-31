@@ -10,14 +10,12 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
-
-	"go.senan.xyz/taglib"
 
 	"grooly/links"
 	"grooly/store"
@@ -58,6 +56,7 @@ type looked struct {
 	By       string    `json:"by"`       // who made the album
 	Picture  string    `json:"picture"`  // to be fetched through this server
 	Fetches  bool      `json:"fetches"`  // songs that are not here can be downloaded
+	Follow   bool      `json:"follow"`   // Grooly can look at this playlist again later
 	Releases []release `json:"releases"` // albums and singles of an artist, whose songs are the most played ones
 }
 
@@ -71,14 +70,22 @@ func (s *Server) adding(member, owner route) {
 	})
 	member("POST /api/v1/requests", func(a *ask) (any, error) {
 		var b struct {
-			Name, Source, Link string
-			Songs              []store.Want
-			Playlist           bool
+			Name, Source, Link  string
+			Note, Picture       string
+			Songs, Left         []store.Want
+			Playlist, Following bool
 		}
 		if err := a.body(&b); err != nil {
 			return nil, err
 		}
-		q, err := s.db.Ask(a.user, b.Name, b.Source, b.Link, b.Songs, b.Playlist)
+		more := store.Asking{Note: b.Note, Left: b.Left[:min(len(b.Left), 1000)]}
+		if s.pictured(b.Picture) {
+			more.Picture = b.Picture
+		}
+		if _, ok := followable(b.Source, b.Link); ok {
+			more.Follow = b.Following
+		}
+		q, err := s.db.AskFor(a.user, b.Name, b.Source, b.Link, b.Songs, b.Playlist, more)
 		if err == nil && q.State == "approved" {
 			s.fetching.start()
 		}
@@ -88,21 +95,140 @@ func (s *Server) adding(member, owner route) {
 	member("GET /api/v1/requests/mine", func(a *ask) (any, error) {
 		return s.db.Requests("q.user_id=? and q.state<>'cancelled'", a.user.ID)
 	})
+	member("POST /api/v1/requests/news", func(a *ask) (any, error) { return s.db.News(a.user.ID) })
+	member("GET /api/v1/requests/{id}", s.oneRequest)
 	member("DELETE /api/v1/requests/{id}", func(a *ask) (any, error) { return m{}, s.db.CancelRequest(a.user.ID, a.id("id")) })
-	owner("GET /api/v1/requests", func(a *ask) (any, error) { return s.db.Requests("q.state<>'cancelled'") })
-	owner("POST /api/v1/requests/{id}/{answer}", func(a *ask) (any, error) {
-		var b struct{ Reason string }
+	member("POST /api/v1/requests/{id}/archive", func(a *ask) (any, error) {
+		return m{}, s.db.Archive(whose(a), a.id("id"), a.user.ID, true)
+	})
+	member("POST /api/v1/requests/{id}/restore", func(a *ask) (any, error) {
+		return m{}, s.db.Archive(whose(a), a.id("id"), a.user.ID, false)
+	})
+	member("POST /api/v1/requests/{id}/again", func(a *ask) (any, error) {
+		var b struct{ Leave []string }
 		if err := a.body(&b); err != nil {
 			return nil, err
 		}
-		if w := a.PathValue("answer"); w != "approve" && w != "decline" {
+		return m{}, s.db.AskAgain(a.user.ID, a.id("id"), ids(b.Leave))
+	})
+	member("POST /api/v1/requests/{id}/follow", func(a *ask) (any, error) {
+		var b struct{ Mode string }
+		if err := a.body(&b); err != nil {
+			return nil, err
+		}
+		if b.Mode != "" && b.Mode != "ask" && b.Mode != "auto" {
+			return nil, bad(400, "Grooly did not understand this request.")
+		}
+		if b.Mode == "auto" && a.user.Role != "owner" {
+			return nil, bad(403, "Only the owner can let new songs come by themselves.")
+		}
+		q, err := s.db.OneRequest(whose(a), a.id("id"))
+		if err != nil {
+			return nil, err
+		}
+		if _, ok := followable(q.Source, q.Link); !ok && b.Mode != "" {
+			return nil, bad(409, "Grooly can only keep up with a single playlist from Spotify or YouTube.")
+		}
+		return m{}, s.db.Follow(whose(a), q.ID, a.user.ID, b.Mode)
+	})
+	member("POST /api/v1/requests/{id}/check", func(a *ask) (any, error) {
+		q, err := s.db.OneRequest(whose(a), a.id("id"))
+		if err != nil {
+			return nil, err
+		}
+		f, err := s.db.Following(q.ID)
+		if err != nil {
+			return nil, err
+		}
+		if time.Since(time.UnixMilli(f.Checked)) < s.rest {
+			return nil, bad(429, "Grooly looked a moment ago. Try again in a minute.")
+		}
+		return s.lookAgain(a.Context(), f)
+	})
+	member("POST /api/v1/requests/songs/{id}/wrong", func(a *ask) (any, error) {
+		var b struct{ On bool }
+		if err := a.body(&b); err != nil {
+			return nil, err
+		}
+		if a.user.Role == "owner" && !b.On {
+			return m{}, s.db.Settled(a.id("id"))
+		}
+		return m{}, s.db.Report(a.user.ID, a.id("id"), b.On)
+	})
+	owner("GET /api/v1/requests", func(a *ask) (any, error) { return s.db.Requests("q.state<>'cancelled'") })
+	owner("POST /api/v1/requests/{id}/{answer}", func(a *ask) (any, error) {
+		var b struct {
+			Reason string
+			Leave  []string
+		}
+		if err := a.body(&b); err != nil {
+			return nil, err
+		}
+		id, me := a.id("id"), a.user.ID
+		var err error
+		switch a.PathValue("answer") {
+		case "approve":
+			err = s.db.Approve(id, me, ids(b.Leave))
+		case "decline":
+			err = s.db.Decline(id, me, b.Reason)
+		case "reopen":
+			err = s.db.Reopen(id, me)
+		case "pause":
+			if err = s.db.Hold(id, me, true); err == nil {
+				s.fetching.drop(func(n *fetchNow) bool { return n.Request == id })
+			}
+		case "continue":
+			err = s.db.Hold(id, me, false)
+		case "stop":
+			if err = s.db.StopRest(id, me); err == nil {
+				s.fetching.drop(func(n *fetchNow) bool { return n.Request == id })
+				err = s.db.Tend(time.Now())
+			}
+		default:
 			return nil, bad(404, "There is nothing at this address.")
 		}
-		err := s.db.Decide(a.id("id"), a.PathValue("answer") == "approve", b.Reason)
 		s.fetching.start()
 		return m{}, err
 	})
 	owner("POST /api/v1/add", s.upload)
+}
+
+// whose is the person whose requests may be changed: 0 stands for everyone's.
+func whose(a *ask) int64 {
+	if a.user.Role == "owner" {
+		return 0
+	}
+	return a.user.ID
+}
+
+// oneRequest is everything about a request: its songs, how far each one is, and what happened.
+func (s *Server) oneRequest(a *ask) (any, error) {
+	q, err := s.db.OneRequest(whose(a), a.id("id"))
+	if err != nil {
+		return nil, err
+	}
+	l, err := s.db.Pieces(a.user.ID, q.ID)
+	if err != nil {
+		return nil, err
+	}
+	e, err := s.db.Events(q)
+	if err != nil {
+		return nil, err
+	}
+	now, still := s.fetching.doing()
+	for i := range l {
+		if now != nil && l[i].ID == now.ID && (l[i].State == "getting" || l[i].State == "waiting") {
+			l[i].State, l[i].Percent, l[i].Place = "getting", now.Percent, 0
+		} else if l[i].State == "getting" {
+			l[i].State = "waiting"
+		}
+	}
+	folder := ""
+	if f, ok := s.fetching.folder(); ok {
+		folder = f.Path
+	}
+	_, can := followable(q.Source, q.Link)
+	return m{"request": q, "songs": l, "events": e, "still": still, "folder": folder, "canFollow": can, "hours": s.every(), "weekly": s.weekly()}, nil
 }
 
 const canRead = "Grooly reads YouTube, YouTube Music and Spotify links to songs, albums, artists and playlists."
@@ -140,7 +266,7 @@ func (s *Server) look(a *ask, text string) (looked, error) {
 	default:
 		var f reached
 		for _, l := range ls {
-			f = s.follow(a, l)
+			f = s.follow(a.Context(), l)
 			if f.note != "" {
 				out.Notes = append(out.Notes, f.note)
 			}
@@ -166,6 +292,9 @@ func (s *Server) look(a *ask, text string) (looked, error) {
 		}
 	}
 	out.Many = out.Many || len(want) > 1
+	if _, ok := followable(out.Source, out.Link); ok && len(want) > 0 && len(ls) == 1 {
+		out.Follow = true
+	}
 	if len(want) > 1000 {
 		want = want[:1000]
 		out.Notes = append(out.Notes, "Only the first 1,000 songs are shown.")
@@ -187,14 +316,14 @@ func (s *Server) look(a *ask, text string) (looked, error) {
 }
 
 // follow finds out what a link leads to. A note says why when that is less than one would expect.
-func (s *Server) follow(a *ask, l links.Link) (f reached) {
+func (s *Server) follow(ctx context.Context, l links.Link) (f reached) {
 	open := s.db.Setting("linkSongs") == "1"
 	if open && l.Kind != "song" {
 		read := s.tubeMusic
 		if l.Service == "spotify" {
 			read = s.spotifyList
 		}
-		f, err := read(a.Context(), l)
+		f, err := read(ctx, l)
 		if err == nil {
 			f.kind = kindOf(f.kind, l.Kind)
 			return f
@@ -220,7 +349,7 @@ func (s *Server) follow(a *ask, l links.Link) (f reached) {
 	if l.Service == "spotify" {
 		base = s.urls.spotify
 	}
-	if err := s.get(a.Context(), base+"/oembed?format=json&url="+url.QueryEscape(l.Clean), &o); err != nil || o.Title == "" {
+	if err := s.get(ctx, base+"/oembed?format=json&url="+url.QueryEscape(l.Clean), &o); err != nil || o.Title == "" {
 		f.note = "One link could not be opened. It may be private or removed."
 		return
 	}
@@ -235,7 +364,7 @@ func (s *Server) follow(a *ask, l links.Link) (f reached) {
 		f.note = "Spotify does not say who sings “" + o.Title + "”. Please check the artist."
 	case l.Service == "youtube" && key != "":
 		var err error
-		if f.songs, err = s.tubeList(a, l.ID, key); err != nil {
+		if f.songs, err = s.tubeList(ctx, l.ID, key); err != nil {
 			f.note = "YouTube did not give the songs of “" + o.Title + "”. Ask the owner to check the Google key, or try again later."
 		}
 	case open:
@@ -260,7 +389,7 @@ func kindOf(page, link string) string {
 	return link
 }
 
-func (s *Server) tubeList(a *ask, id, key string) (l []store.Want, err error) {
+func (s *Server) tubeList(ctx context.Context, id, key string) (l []store.Want, err error) {
 	page := ""
 	for range 20 {
 		var r struct {
@@ -273,7 +402,7 @@ func (s *Server) tubeList(a *ask, id, key string) (l []store.Want, err error) {
 			}
 		}
 		q := url.Values{"part": {"snippet"}, "maxResults": {"50"}, "playlistId": {id}, "key": {key}, "pageToken": {page}}
-		if err = s.get(a.Context(), s.urls.google+"/youtube/v3/playlistItems?"+q.Encode(), &r); err != nil {
+		if err = s.get(ctx, s.urls.google+"/youtube/v3/playlistItems?"+q.Encode(), &r); err != nil {
 			return
 		}
 		for _, i := range r.Items {
@@ -363,19 +492,29 @@ type added struct {
 	Error string `json:"error"`
 }
 
+// upload takes files from the owner. With a song of a request in the address, the file is for that song.
 func (s *Server) upload(a *ask) (any, error) {
+	to, ok := s.fetching.folder()
+	if !ok {
+		return nil, bad(409, "Add a music folder first.")
+	}
 	folders, err := s.db.Folders()
 	if err != nil {
 		return nil, err
 	}
-	if len(folders) == 0 {
-		return nil, bad(409, "Add a music folder first.")
-	}
-	to := folders[0]
 	for _, f := range folders {
 		if strconv.FormatInt(f.ID, 10) == a.q("folder") {
 			to = f
 		}
+	}
+	x := s.filing(to).of(a.user.Name, "", 0)
+	var d store.Download
+	if a.q("song") != "" {
+		id, _ := strconv.ParseInt(a.q("song"), 10, 64)
+		if d, err = s.db.OneDownload(id); err != nil {
+			return nil, err
+		}
+		x = x.of(d.By, d.For, d.No)
 	}
 	mr, err := a.MultipartReader()
 	if err != nil {
@@ -383,7 +522,7 @@ func (s *Server) upload(a *ask) (any, error) {
 	}
 	out := []added{}
 	good := 0
-	for {
+	for d.ID == 0 || good == 0 {
 		p, err := mr.NextPart()
 		if errors.Is(err, io.EOF) {
 			break
@@ -394,95 +533,37 @@ func (s *Server) upload(a *ask) (any, error) {
 		if p.FileName() == "" {
 			continue
 		}
-		x := added{Name: filepath.Base(p.FileName())}
+		one := added{Name: filepath.Base(p.FileName())}
 		var k kept
-		k, err = keep(to.Path, x.Name, p)
-		if x.Title, x.By = k.title, k.by; err != nil {
-			said := store.Said{Text: "Grooly could not write to the music folder."}
+		if d.ID == 0 {
+			k, err = x.keep(one.Name, p)
+		} else {
+			s.fetching.drop(func(n *fetchNow) bool { return n.ID == d.ID })
+			if d.Old == "" { // the file it has now, if it was downloaded
+				d.Old = s.db.DownloadedPath(d.ID)
+			}
+			_, err = s.replacing(d, func() (string, error) {
+				var err error
+				k, err = x.keep(cmp.Or(d.Artist, "Unknown artist")+" - "+d.Title+filepath.Ext(one.Name), p)
+				return k.path, err
+			})
+			if err == nil {
+				err = s.db.OwnFile(d.ID, k.path)
+			}
+		}
+		if one.Title, one.By = k.title, k.by; err != nil {
+			said := store.Said{Text: cmp.Or(writable(to.Path), "Grooly could not write to the music folder.")}
 			errors.As(err, &said)
-			x.Error = said.Text
+			one.Error = said.Text
 		} else {
 			good++
 		}
-		out = append(out, x)
+		out = append(out, one)
 	}
 	if good > 0 {
-		s.scan.start()
+		s.scan.only(to.ID, true)
 	}
 	return out, nil
-}
-
-// keep checks an arriving file, fills in a missing title and artist, and puts it under Artist/Album.
-// It never replaces a file.
-func keep(root, name string, from io.Reader) (k kept, err error) {
-	k.title, k.by, k.path, err = keepAt(root, name, from)
-	return
-}
-
-type kept struct{ title, by, path string }
-
-func keepAt(root, name string, from io.Reader) (title, by, path string, err error) {
-	ext := strings.ToLower(filepath.Ext(name))
-	if !store.AudioTypes[ext] {
-		return "", "", "", bad(400, "This is not a music file.")
-	}
-	tmp, err := os.CreateTemp(root, ".grooly-*"+ext)
-	if err != nil {
-		return "", "", "", err
-	}
-	at := tmp.Name()
-	tmp.Close()
-	os.Remove(at)
-	defer os.Remove(at) // gone already when all went well
-	if _, err = copyTo(at, from, 2<<30); err != nil {
-		return
-	}
-	if p, e := taglib.ReadProperties(at); e != nil || p.Length <= 0 {
-		return "", "", "", bad(400, "This file is damaged or is not music.")
-	}
-	tags, _ := taglib.ReadTags(at)
-	tag := func(k string) string { return strings.TrimSpace(strings.Join(tags[k], ", ")) }
-	title, by = tag("TITLE"), tag("ARTIST")
-	if title == "" || by == "" {
-		bare := strings.TrimSuffix(name, filepath.Ext(name))
-		if a, t, ok := strings.Cut(bare, " - "); ok {
-			by, title = cmp.Or(by, strings.TrimSpace(a)), cmp.Or(title, strings.TrimSpace(t))
-		}
-		title, by = cmp.Or(title, bare), cmp.Or(by, "Unknown artist")
-		if err = taglib.WriteTags(at, map[string][]string{"TITLE": {title}, "ARTIST": {by}}, 0); err != nil {
-			return
-		}
-	}
-	album := cmp.Or(tag("ALBUM"), "Singles")
-	dir := filepath.Join(root, safeName(cmp.Or(tag("ALBUMARTIST"), by)), safeName(album))
-	if err = os.MkdirAll(dir, 0o755); err != nil {
-		return
-	}
-	file := title
-	if n, _, _ := strings.Cut(tag("TRACKNUMBER"), "/"); n != "" {
-		if i, e := strconv.Atoi(n); e == nil && i > 0 {
-			file = fmt.Sprintf("%02d %s", i, title)
-		}
-	}
-	for i := 1; ; i++ {
-		to := filepath.Join(dir, safeName(file)+ext)
-		if i > 1 {
-			to = filepath.Join(dir, fmt.Sprintf("%s (%d)%s", safeName(file), i, ext))
-		}
-		// Claim the name first, so two arriving files can never overwrite each other.
-		c, e := os.OpenFile(to, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
-		if errors.Is(e, os.ErrExist) && i < 100 {
-			continue
-		}
-		if e != nil {
-			return "", "", "", e
-		}
-		c.Close()
-		if err = os.Rename(at, to); err != nil {
-			os.Remove(to)
-		}
-		return title, by, to, err
-	}
 }
 
 var reserved = regexp.MustCompile(`(?i)^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$`)

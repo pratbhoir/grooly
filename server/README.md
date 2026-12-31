@@ -41,9 +41,15 @@ On the Requests tab, "List the songs of links" (off at first) reads song names, 
 
 1. It searches YouTube Music for the song, and takes a recording only when title, artist, version and length fit. Otherwise it asks the owner to choose one.
 2. [yt-dlp](https://github.com/yt-dlp/yt-dlp) gets the sound, one song at a time. Opus and M4A are kept as YouTube has them; MP3 is converted.
-3. Grooly writes title, artist, album, year, track number and cover into the file, and puts it under Artist/Album in the music folder. It never replaces a file.
+3. Grooly writes title, artist, album, year, track number and cover into the file, and puts it in the folder the owner chose. It never replaces a file.
 
 It needs yt-dlp, ffmpeg and a JavaScript engine (QuickJS, Deno or Node); the Docker image has them. The music folder must be writable. YouTube changes often, so the page has a button that gets the newest yt-dlp from its makers and checks it before use. **YouTube's terms do not allow downloading without permission, and copying music can be against the law where you live. Use it only for music you may copy.**
+
+"Settings for requests" says where new songs go: a folder only for requests (files are called `Main artist - Title`) or the owner's own collection (Artist/Album folders). Names and folders can be changed for new songs, and songs downloaded earlier can be moved. Everyone who may play a folder sees its songs; the People page can hide it from somebody.
+
+Every request has a page of its own that shows who asked, what has come, what is being downloaded and what needs the owner. The owner can approve only some songs, reject with a reason, pause, stop, reopen and archive. Finished requests go to the archive after 7 days, unless that is switched off.
+
+A requested Spotify or YouTube playlist can be kept up with. Grooly looks at it again every hour, every 6 hours or once a day, and gets only the songs that were added: by itself, with a limit for each week, or after the owner says yes. Songs taken off the playlist stay in Grooly. Only public playlists work, and Spotify shows only the first 100 songs.
 
 Suggested song details wait under Tidy up, Songs. What you do not want to go through can be put aside: one match, several with Select, or many at once with Clean up, which picks out the unlikely ones, those without a match, or a folder. They stay under Skipped and can be brought back. "Never suggest" also keeps a song out of later searches, and a folder can be left out for new songs too. Problems you do not mind can be ignored. The notice on the home page can be hidden until there are new matches.
 
@@ -70,7 +76,7 @@ Two things need [ffmpeg](https://ffmpeg.org), and only these: Grooly works witho
 
 Settings, Playback decides how songs follow each other (as they are, without a gap, or fading), whether loud and quiet recordings play at the same level, and how shuffle works. These are kept in each browser. Even volume uses what Grooly measured, or else ReplayGain, R128 or iTunes notes in the music files; songs without either play as they are. Press `/` to search from any page.
 
-Grooly only reads the music folders. The one exception is a file the owner adds on the Requests page; it never replaces a file.
+Grooly only reads the music folders, except on the Requests page: there it saves files the owner adds and songs it downloads, and moves downloaded songs when the owner asks. It never replaces a file.
 Outside your home, put it behind HTTPS (a reverse proxy) or use a VPN.
 
 ## Docker

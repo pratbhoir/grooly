@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -21,7 +22,7 @@ type scanner struct {
 	s     *Server
 	mu    sync.Mutex
 	stop  context.CancelFunc
-	again bool
+	next  sweep // asked for while running
 	wg    sync.WaitGroup
 	ctx   context.Context // ends when the server stops
 	loud  sync.Mutex      // held while loudness is read
@@ -30,6 +31,7 @@ type scanner struct {
 
 type scanState struct {
 	Running  bool     `json:"running"`
+	Quiet    bool     `json:"quiet"` // only looks for songs that just arrived
 	Folder   string   `json:"folder"`
 	Done     int      `json:"done"`
 	All      int      `json:"all"`
@@ -42,35 +44,52 @@ type scanState struct {
 
 func (c *scanner) state() scanState { c.mu.Lock(); defer c.mu.Unlock(); return c.State }
 
+// sweep says what to look through: everything, or only some folders.
+type sweep struct {
+	all, last bool // last: no more songs are on their way, so the other work for new songs can begin
+	some      map[int64]bool
+}
+
 // start looks through every music folder. Asked while running, it runs once more afterwards.
-func (c *scanner) start() {
+func (c *scanner) start() { c.begin(sweep{all: true, last: true}) }
+
+// only looks through one folder, for songs that Grooly itself put there.
+func (c *scanner) only(folder int64, last bool) {
+	c.begin(sweep{last: last, some: map[int64]bool{folder: true}})
+}
+
+func (c *scanner) begin(x sweep) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.State.Running {
-		c.again = true
+		some := map[int64]bool{}
+		maps.Copy(some, c.next.some)
+		maps.Copy(some, x.some)
+		c.next = sweep{c.next.all || x.all, c.next.last || x.last, some}
 		return
 	}
 	if c.ctx == nil || c.ctx.Err() != nil {
 		c.ctx, c.stop = context.WithCancel(context.Background())
 	}
 	ctx := c.ctx
-	c.State = scanState{Running: true, Problems: []string{}}
+	c.State = scanState{Running: true, Quiet: !x.all, At: c.State.At, Problems: []string{}}
 	c.wg.Go(func() {
 		for {
-			c.run(ctx)
+			c.run(ctx, x)
 			c.mu.Lock()
-			if !c.again || ctx.Err() != nil {
+			x, c.next = c.next, sweep{}
+			if !x.all && len(x.some) == 0 || ctx.Err() != nil {
 				c.State.Running, c.State.At, c.State.Folder = false, time.Now().UnixMilli(), ""
 				c.mu.Unlock()
 				return
 			}
-			c.again = false
+			c.State.Quiet = !x.all
 			c.mu.Unlock()
 		}
 	})
 }
 
-func (c *scanner) run(ctx context.Context) {
+func (c *scanner) run(ctx context.Context, x sweep) {
 	began := time.Now()
 	folders, err := c.s.db.Folders()
 	if err != nil {
@@ -84,14 +103,19 @@ func (c *scanner) run(ctx context.Context) {
 		c.mu.Unlock()
 	}
 	for _, f := range folders {
+		if !x.all && !x.some[f.ID] {
+			continue
+		}
 		c.mu.Lock()
 		c.State.Folder, c.State.Done, c.State.All = f.Path, 0, 0
 		c.mu.Unlock()
+		c.s.files.Lock()
 		rep, err := c.s.db.Scan(ctx, f, min(max(runtime.NumCPU(), 4), 8), func(done, all int) {
 			c.mu.Lock()
 			c.State.Done, c.State.All = done, all
 			c.mu.Unlock()
 		})
+		c.s.files.Unlock()
 		if err != nil {
 			if ctx.Err() == nil {
 				note(f.Path + ": " + err.Error())
@@ -111,11 +135,14 @@ func (c *scanner) run(ctx context.Context) {
 	}
 	if ctx.Err() == nil {
 		err := c.s.db.FillGaps()
-		if err == nil { // only then is it sure that a file without a song is gone
+		if err == nil && x.all { // only then is it sure that a file without a song is gone
 			err = c.s.db.LostDownloads(began)
 		}
 		if err != nil {
 			log.Print("requests: ", err)
+		}
+		if !x.last {
+			return
 		}
 		c.wg.Go(func() { // on a large library the first time takes minutes, so nothing waits for it
 			defer c.s.volume.start()
@@ -145,6 +172,7 @@ func (s *Server) Keep(ctx context.Context) {
 		s.scan.start()
 	}
 	s.fetching.start()
+	s.fetching.wg.Go(s.fetching.watch)
 	t := time.NewTicker(time.Hour)
 	defer t.Stop()
 	for {

@@ -283,7 +283,7 @@ func TestDownloadTroubles(t *testing.T) {
 	// A folder that cannot be written to is said in plain words.
 	os.RemoveAll(x.music)
 	x.get(x.owner, "PUT", "/api/v1/downloads", m{"on": true}, nil)
-	if s := x.state(); !strings.Contains(s.Problem, "MUSIC_READ_ONLY=false") {
+	if s := x.state(); !strings.Contains(s.Problem, "is not there") {
 		t.Fatalf("%+v", s)
 	}
 }

@@ -286,7 +286,7 @@ func (s *Server) search(a *ask, id int64, text string) error {
 		if err != nil || l.Kind != "song" && l.Kind != "track" {
 			return bad(400, "Paste a link to one song on YouTube, YouTube Music or Spotify, or type its name.")
 		}
-		f := s.follow(a, l)
+		f := s.follow(a.Context(), l)
 		if len(f.songs) == 0 {
 			return bad(502, cmp.Or(f.note, "That link could not be opened."))
 		}

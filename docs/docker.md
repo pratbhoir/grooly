@@ -40,10 +40,39 @@ All of these go in `.env`, and all but `MUSIC` can be left out. Run `docker comp
 | `PUID`, `PGID` | `1000` | The user Grooly runs as. It must be allowed to read your music. `id -u` and `id -g` show yours |
 | `DATA` | a Docker volume | Where accounts, playlists and history are kept. A folder, such as `./data`, must belong to that user |
 | `MUSIC_READ_ONLY` | `true` | `false` lets the owner add music files and download songs on the Requests page. The user of `PUID` and `PGID` must be allowed to write there |
+| `REQUESTS` | | A folder only for requested songs, see [A folder for requested songs](#a-folder-for-requested-songs) |
 | `GROOLY_URL` | | The address phones use, such as `http://192.168.1.20:1971`. Needed only if you open Grooly as `localhost` |
 | `IMAGE` | `…/grooly:latest` | Another version, see below |
 
 Keep `DATA` on a drive inside the computer. The database can break on a network share. Music on a share is fine.
+
+## A folder for requested songs
+
+Downloaded songs, and files you add for a request, can stay apart from your own music. Your music can then stay read-only.
+
+1. Make a folder beside your music, not inside it. The user of `PUID` and `PGID` must be allowed to write there.
+2. Put [`compose.requests.yaml`](../compose.requests.yaml) beside `compose.yaml`, and add this to `.env`:
+
+       COMPOSE_FILE=compose.yaml:compose.requests.yaml
+       REQUESTS=/home/me/Requests
+
+3. Run `docker compose up -d`.
+4. Open This server, Requests, Settings for requests, and choose **A folder only for requests**.
+
+Songs that were downloaded into your own music before can be moved there on the same page. Grooly must still be
+allowed to write to your music while it moves them.
+
+**CasaOS, Portainer and others that take one file:** add this under `volumes:` of the service, with your own folder:
+
+```yaml
+      - type: bind
+        source: /home/me/Requests
+        target: /requests
+        read_only: false
+```
+
+`MUSIC_READ_ONLY`, `PUID` and `PGID` do nothing there unless the file uses them. What counts is `read_only:` of the
+`/music` volume, and `user:`.
 
 ## Everyday tasks
 

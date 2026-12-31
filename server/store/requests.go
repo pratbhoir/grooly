@@ -87,38 +87,93 @@ type Request struct {
 	Covers   IDs    `json:"covers"`
 	Missing  []Want `json:"missing"`
 	Coming   int    `json:"coming"` // missing songs that are being downloaded
+
+	Note     string `json:"note"`     // from the person who asked
+	Picture  string `json:"picture"`  // of the link
+	Link     string `json:"link"`     // where it came from
+	Held     bool   `json:"held"`     // the owner paused it
+	Archived int64  `json:"archived"` // when it was put away
+	Done     int64  `json:"done"`     // when everything was ready
+	Follow   string `json:"follow"`   // auto, ask, or empty when Grooly does not keep up with the playlist
+	Checked  int64  `json:"checked"`  // when the playlist was last looked at
+	Trouble  string `json:"trouble"`  // why that did not work
+	Long     bool   `json:"long"`     // the playlist may be longer than what can be read
+
+	// Songs by how far they are. The rest is here.
+	Waiting  int `json:"waiting"` // in the queue
+	Files    int `json:"files"`   // wait for a file from the owner
+	Look     int `json:"look"`    // a person should decide
+	Left     int `json:"left"`    // left out
+	New      int `json:"new"`     // added to the playlist later, not approved yet
+	Reported int `json:"reported"`
 }
 
 func (s *Store) Requests(where string, args ...any) ([]Request, error) {
 	l, err := list(s.r, func(r *sql.Rows, q *Request) error {
-		return r.Scan(&q.ID, &q.UserID, &q.By, &q.Name, &q.Source, &q.State, &q.Reason, &q.Playlist, &q.Auto, &q.Created, &q.Total, &q.Here)
-	}, `select q.id,q.user_id,u.name,q.name,q.source,q.state,q.reason,coalesce(q.playlist_id,0),q.auto,q.created,
-		(select count(*) from request_song where request_id=q.id),(select count(*) from request_song where request_id=q.id and song_id is not null)
-		from request q join user u on u.id=q.user_id where `+where+` order by q.created desc limit 200`, args...)
+		return r.Scan(&q.ID, &q.UserID, &q.By, &q.Name, &q.Source, &q.State, &q.Reason, &q.Playlist, &q.Auto, &q.Created, &q.Link,
+			&q.Note, &q.Picture, &q.Held, &q.Archived, &q.Done, &q.Follow, &q.Checked, &q.Trouble, &q.Long)
+	}, `select q.id,q.user_id,u.name,q.name,q.source,q.state,q.reason,coalesce(q.playlist_id,0),q.auto,q.created,q.link,
+		coalesce(m.note,''),coalesce(m.picture,''),coalesce(m.held,0),coalesce(m.archived,0),coalesce(m.ready,0),coalesce(m.follow,''),coalesce(m.checked,0),coalesce(m.trouble,''),coalesce(m.long,0)
+		from request q join user u on u.id=q.user_id left join request_more m on m.id=q.id where `+where+` order by q.created desc limit 500`, args...)
+	on, paused := s.Setting("download") == "1", s.Setting("downloadPaused") == "1"
 	for i := range l {
 		if err != nil {
 			break
 		}
 		q := &l[i]
+		if err = s.r.QueryRow(`select count(*),count(r.song_id),count(*) filter (where r.song_id is null and d.state='skipped'),count(*) filter (where r.song_id is null and d.state='asked'),
+			count(*) filter (where (r.song_id is null or m.old_song<>0) and d.state='failed'),
+			count(*) filter (where (r.song_id is null or m.old_song<>0) and coalesce(d.state,'waiting') in ('waiting','getting','placed')),count(*) filter (where m.reported<>0)
+			from request_song r left join download d on d.id=r.id left join request_song_more m on m.id=r.id where r.request_id=?`, q.ID).Scan(&q.Total, &q.Here, &q.Left, &q.New, &q.Look, &q.Waiting, &q.Reported); err != nil {
+			break
+		}
 		if q.Covers, err = list(s.r, one[int64], "select s.album_id from request_song r join song s on s.id=r.song_id where r.request_id=? and "+can(q.UserID)+" group by 1 order by min(r.pos) limit 4", q.ID); err != nil {
 			break
 		}
-		q.Missing, err = list(s.r, func(r *sql.Rows, w *Want) error { return r.Scan(&w.Title, &w.Artist, &w.Ms) },
-			"select title,artist,ms from request_song where request_id=? and song_id is null order by pos", q.ID)
-		if err == nil && q.State == "approved" && len(q.Missing) > 0 && s.Setting("download") == "1" {
-			err = s.r.QueryRow("select count(*)"+downloading+"q.id=? and d.state in ('waiting','getting','placed')", q.ID).Scan(&q.Coming)
+		if q.Missing, err = list(s.r, func(r *sql.Rows, w *Want) error { return r.Scan(&w.Title, &w.Artist, &w.Ms) },
+			"select title,artist,ms from request_song where request_id=? and song_id is null order by pos", q.ID); err != nil {
+			break
 		}
-		if q.State == "approved" && len(q.Missing) == 0 {
+		if !on {
+			q.Files, q.Look, q.Waiting = q.Look+q.Waiting, 0, 0
+		}
+		if q.State == "approved" && on && !paused && !q.Held {
+			q.Coming = q.Waiting
+		}
+		if q.State == "approved" && q.Here+q.Left == q.Total {
 			q.State = "ready"
 		}
 	}
 	return l, err
 }
 
+// OneRequest is a request as its own person or the owner may see it. uid 0 is the owner.
+func (s *Store) OneRequest(uid, id int64) (Request, error) {
+	l, err := s.Requests("q.id=? and (?2=0 or q.user_id=?2) and q.state<>'cancelled'", id, uid)
+	if err == nil && len(l) == 0 {
+		err = say(404, "This request is not here any more.")
+	}
+	if err != nil {
+		return Request{}, err
+	}
+	return l[0], nil
+}
+
 const weekly = 50 // songs a person may add without the owner looking
 
-// Ask records a request. Songs already here are linked at once; asking for nothing new only makes the playlist.
-func (s *Store) Ask(u User, name, source, link string, want []Want, playlist bool) (q Request, err error) {
+// Asking is what a person may say with a request besides the songs.
+type Asking struct {
+	Note, Picture string
+	Left          []Want // songs of the link that are not wanted
+	Follow        bool   // keep up with the playlist
+}
+
+func (s *Store) Ask(u User, name, source, link string, want []Want, playlist bool) (Request, error) {
+	return s.AskFor(u, name, source, link, want, playlist, Asking{})
+}
+
+// AskFor records a request. Songs already here are linked at once; asking for nothing new only makes the playlist.
+func (s *Store) AskFor(u User, name, source, link string, want []Want, playlist bool, more Asking) (q Request, err error) {
 	if name, err = plName(name); err != nil {
 		return
 	}
@@ -129,11 +184,16 @@ func (s *Store) Ask(u User, name, source, link string, want []Want, playlist boo
 		return q, say(400, "Ask for between 1 and 1,000 songs at a time.")
 	}
 	missing := 0
+	seen := map[string]bool{}
+	for _, w := range more.Left {
+		seen[seenKey(w)] = true
+	}
 	for i := range want {
 		want[i].Title, want[i].Artist = strings.TrimSpace(want[i].Title), strings.TrimSpace(want[i].Artist)
 		if want[i].Title == "" && want[i].Song == 0 {
 			return q, say(400, "Each song needs a title.")
 		}
+		seen[seenKey(want[i])] = true
 		if want[i].Song == 0 {
 			missing++
 			want[i].Album = cut(strings.TrimSpace(want[i].Album), 200)
@@ -173,6 +233,29 @@ func (s *Store) Ask(u User, name, source, link string, want []Want, playlist boo
 		if _, err := tx.Exec("insert into request(id,user_id,name,source,link,state,playlist_id,auto,created,updated) values(?,?,?,?,?,?,?,?,?,?)", id, u.ID, name, source, link, state, pid, auto, now, now); err != nil {
 			return err
 		}
+		ready, follow := int64(0), ""
+		if missing == 0 {
+			ready = now
+		}
+		if more.Follow {
+			follow = map[bool]string{true: "auto", false: "ask"}[u.Role == "owner"]
+		}
+		if _, err := tx.Exec("insert into request_more(id,note,picture,ready,follow,checked) values(?,?,?,?,?,?)", id, cut(strings.TrimSpace(more.Note), 300), cut(more.Picture, 1000), ready, follow, now); err != nil {
+			return err
+		}
+		if err := event(tx, id, "asked", u.ID, len(want), 0, ""); err != nil {
+			return err
+		}
+		if auto {
+			if err := event(tx, id, "auto", 0, 0, 0, ""); err != nil {
+				return err
+			}
+		}
+		for k := range seen {
+			if _, err := tx.Exec("insert or ignore into request_seen values(?,?)", id, k); err != nil {
+				return err
+			}
+		}
 		for i, w := range want {
 			var song any
 			if w.Song != 0 {
@@ -200,23 +283,98 @@ func (s *Store) Ask(u User, name, source, link string, want []Want, playlist boo
 	return
 }
 
-// Decide approves or declines a request that is waiting.
-func (s *Store) Decide(id int64, approve bool, reason string) error {
-	state := "declined"
-	if approve {
-		state, reason = "approved", ""
-	}
-	if r := []rune(reason); len(r) > 300 {
-		reason = string(r[:300])
-	}
-	r, err := s.w.Exec("update request set state=?,reason=?,updated=? where id=? and state='asked'", state, strings.TrimSpace(reason), time.Now().UnixMilli(), id)
+const answered = "This request was already answered or cancelled."
+
+// Approve lets a waiting request go ahead, without the songs to leave out. For a request that was approved before
+// it does the same with songs that were added to its playlist since.
+func (s *Store) Approve(id, who int64, leaveOut []int64) error {
+	err := s.amend(0, id, func(tx *sql.Tx, q Request) error {
+		var fresh []Want
+		if q.State == "approved" {
+			l, err := newSongs(tx, id)
+			if err != nil {
+				return err
+			}
+			fresh = l
+		}
+		if q.State != "asked" && len(fresh) == 0 {
+			return say(409, answered)
+		}
+		out := 0
+		for _, x := range leaveOut {
+			if _, err := tx.Exec("insert or ignore into download(id) select id from request_song where id=? and request_id=? and song_id is null", x, id); err != nil {
+				return err
+			}
+			n, err := affected(tx.Exec(`update download set state='skipped' where id=(select id from request_song where id=? and request_id=? and song_id is null) and (?3 or state='asked')`, x, id, q.State == "asked"))
+			if err != nil {
+				return err
+			}
+			out += n
+		}
+		if q.State == "approved" {
+			l, err := newSongs(tx, id) // without those that were just left out
+			if err != nil {
+				return err
+			}
+			if err := joinPlaylist(tx, q, l); err != nil {
+				return err
+			}
+			if _, err := tx.Exec("update download set state='waiting' where state='asked' and id in (select id from request_song where request_id=?)", id); err != nil {
+				return err
+			}
+			return event(tx, id, "added", who, len(l), out, "")
+		}
+		if _, err := tx.Exec("update request set state='approved',reason='',updated=? where id=?", time.Now().UnixMilli(), id); err != nil {
+			return err
+		}
+		var n int
+		if err := tx.QueryRow("select count(*) from request_song where request_id=? and song_id is null", id).Scan(&n); err != nil {
+			return err
+		}
+		if err := event(tx, id, "approved", who, n-out, out, ""); err != nil || who == q.UserID {
+			return err
+		}
+		return s.tell(tx, id, "approved")
+	})
 	if err != nil {
 		return err
 	}
-	if n, _ := r.RowsAffected(); n == 0 {
-		return say(409, "This request was already answered or cancelled.")
-	}
 	return s.FillGaps()
+}
+
+func newSongs(tx *sql.Tx, id int64) ([]Want, error) {
+	return list(tx, func(r *sql.Rows, w *Want) error { return r.Scan(&w.Title, &w.Artist, &w.Ms) },
+		"select r.title,r.artist,r.ms from request_song r join download d on d.id=r.id where r.request_id=? and r.song_id is null and d.state='asked' order by r.pos", id)
+}
+
+// Decline turns down a waiting request, or only the songs that were added to its playlist since.
+func (s *Store) Decline(id, who int64, reason string) error {
+	reason = cut(strings.TrimSpace(reason), 300)
+	return s.amend(0, id, func(tx *sql.Tx, q Request) error {
+		now := time.Now().UnixMilli()
+		if q.State == "approved" {
+			n, err := affected(tx.Exec("update download set state='skipped',at=? where state='asked' and id in (select id from request_song where request_id=? and song_id is null)", now, id))
+			if err != nil {
+				return err
+			}
+			if n > 0 { // nothing new came, so nobody is told that it is ready
+				if _, err := tx.Exec("update request_more set ready=? where id=? and exists(select 1 from request q where q.id=request_more.id and "+complete+")", now, id); err != nil {
+					return err
+				}
+				return event(tx, id, "refused", who, n, 0, reason)
+			}
+		}
+		if q.State != "asked" {
+			return say(409, answered)
+		}
+		if _, err := tx.Exec("update request set state='declined',reason=?,updated=? where id=?", reason, now, id); err != nil {
+			return err
+		}
+		if err := event(tx, id, "declined", who, 0, 0, reason); err != nil || who == q.UserID {
+			return err
+		}
+		return s.tell(tx, id, "declined")
+	})
 }
 
 func (s *Store) CancelRequest(uid, id int64) error {
@@ -259,5 +417,32 @@ func (s *Store) FillGaps() error {
 			}
 		}
 	}
-	return nil
+	if err := s.joinArrived(); err != nil {
+		return err
+	}
+	return s.Tend(time.Now())
+}
+
+// joinArrived is for songs that were added to a playlist later and came here in another way before the owner
+// answered: there is nothing left to approve.
+func (s *Store) joinArrived() error {
+	type row struct {
+		id int64
+		q  Request
+		w  Want
+	}
+	l, err := list(s.r, func(r *sql.Rows, x *row) error {
+		return r.Scan(&x.id, &x.q.ID, &x.q.UserID, &x.q.Playlist, &x.w.Title, &x.w.Artist, &x.w.Ms, &x.w.Song)
+	}, "select r.id,q.id,q.user_id,coalesce(q.playlist_id,0),r.title,r.artist,r.ms,r.song_id from download d join request_song r on r.id=d.id join request q on q.id=r.request_id where d.state='asked' and r.song_id is not null order by r.pos")
+	for _, x := range l {
+		if err == nil {
+			err = s.tx(func(tx *sql.Tx) error {
+				if _, err := tx.Exec("update download set state='placed' where id=?", x.id); err != nil {
+					return err
+				}
+				return joinPlaylist(tx, x.q, []Want{x.w})
+			})
+		}
+	}
+	return err
 }

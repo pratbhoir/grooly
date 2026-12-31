@@ -1,34 +1,30 @@
 <script lang="ts">
-  import { clock, del, get, many, post, put, type Folder } from '../api'
+  // How approved songs are downloaded, where they go and what they are called.
+  import { get, many, post, put, type Disk, type Fetching, type Folder } from '../api'
   import { notes, trying } from '../state.svelte'
+  import { example, everyHours } from '../requests'
   import Icon from './Icon.svelte'
   import Switch from './Switch.svelte'
-  type Failed = { id: string; title: string; artist: string; ms: number; for: string; by: string; why: string }
-  type State = { on: boolean; ready: boolean; version: string; format: 'opus' | 'm4a' | 'mp3'; folder: string; problem: string; until: number; now: { id: string; title: string; artist: string; step: 'looking' | 'downloading' | 'adding'; percent: number } | null; waiting: number; placed: number; failed: Failed[]; updating: boolean }
-  type Offer = { title: string; artist: string; album: string; ms: number; video: string; sure: boolean }
-  // changed: something arrived, so the lists around this part are out of date.
   let { folders, changed }: { folders: Folder[]; changed: () => void } = $props()
-  let d = $state.raw<State | null>(null), error = $state(''), updating = $state(false)
-  let picking = $state(''), q = $state(''), offers = $state.raw<Offer[] | null>(null), perr = $state(''), all = $state(false)
+  let d = $state.raw<Fetching | null>(null), error = $state(''), updating = $state(false)
+  let choosing = $state(false), path = $state(''), disk = $state.raw<Disk | null>(null), perr = $state('')
   const formats = [['opus', 'Opus', 'Best sound. Kept exactly as YouTube has it'], ['m4a', 'M4A', 'Kept as YouTube has it. For older Apple devices'], ['mp3', 'MP3', 'Plays everywhere. Converted, so larger but not better']] as const
-  const steps = { looking: 'Looking for the right recording', downloading: 'Downloading', adding: 'Adding names and cover' }
-  const at = (t: number) => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+  const names = [['artist', 'Main artist - Title'], ['artists', 'All artists - Title'], ['number', 'Number and title']] as const
+  const trees = [['none', 'No folders'], ['person', 'By person'], ['request', 'By request'], ['artist', 'By artist'], ['album', 'By artist and album']] as const
 
-  let before = ''
-  function take(s: State) {
-    d = s
-    error = ''
-    const now = `${s.waiting} ${s.placed} ${s.failed.length}`
-    if (before && before !== now) changed()
-    before = now
-  }
-  const load = () => get<State>('/downloads').then(take).catch((e) => (error = e.message))
+  const load = () => get<Fetching>('/downloads').then((s) => { d = s; error = '' }).catch((e) => (error = e.message))
   load()
-  const lively = $derived(!!d?.on && (!!d.now || d.waiting + d.placed > 0) && !d.until)
-  $effect(() => { const t = setInterval(load, lively ? 1500 : 10000); return () => clearInterval(t) })
-  const set = async (o: Partial<{ on: boolean; format: string; folder: string }>) => { const s = await trying(() => put<State>('/downloads', o)); if (s) take(s); else load() }
-  const act = async (f: () => Promise<unknown>, done?: string) => { await trying(f, done); await load() }
-
+  $effect(() => { const t = setInterval(load, d?.moving.running ? 1000 : 10000); return () => clearInterval(t) })
+  const set = async (o: Record<string, unknown>) => { const s = await trying(() => put<Fetching>('/downloads', o)); if (s) d = s; else load(); return !!s }
+  const apart = $derived(folders.find((f) => f.id === d?.apart)), others = $derived(folders.filter((f) => f.id !== d?.apart)), goes = $derived(folders.find((f) => f.id === d?.folder))
+  const separate = $derived(!!d?.apart && d.apart === d.folder)
+  async function make(p: string) {
+    perr = ''
+    try { d = await put<Fetching>('/downloads', { apart: p }); choosing = false; disk = null; notes.say('New songs go to ' + p); changed() } catch (e) { perr = (e as Error).message }
+  }
+  const browse = (p: string) => get<Disk>('/disk?path=' + encodeURIComponent(p)).then((x) => { disk = x; path = x.path; perr = '' }).catch((e) => (perr = e.message))
+  function requests() { if (apart) set({ folder: apart.id }); else { choosing = true; path = d?.offered ?? '' } }
+  async function move() { const s = await trying(() => post<Fetching>('/downloads/move')); if (s) d = s }
   async function update() {
     updating = true
     const had = d?.version
@@ -37,68 +33,60 @@
     if (r) notes.say(r.version === had ? 'yt-dlp is already the newest' : `yt-dlp ${r.version} is in use`)
     load()
   }
-  async function search(id: string, words = '') {
-    offers = null
-    perr = ''
-    try {
-      const r = await get<{ q: string; offers: Offer[] }>(`/downloads/${id}/offers?q=${encodeURIComponent(words)}`)
-      if (picking !== id) return
-      offers = r.offers
-      q = r.q
-    } catch (e) { if (picking === id) perr = (e as Error).message }
-  }
-  function pick(id: string) { if (picking === id) picking = ''; else { picking = id; q = ''; search(id) } }
-  const choose = (id: string, video: string) => { picking = ''; act(() => post('/downloads/' + id, { video }), 'Chosen. It downloads next.') }
 </script>
+
+{#snippet pills(label: string, l: readonly (readonly [string | number, string, ...string[]])[], value: string | number, key: string)}<div class="tabs" role="group" aria-label={label}>{#each l as [k, t]}<button type="button" class="f" aria-pressed={value === k} onclick={() => set({ [key]: k })}>{t}</button>{/each}</div>{/snippet}
 
 <Switch title="Download approved songs" sub="Finds each approved song on YouTube Music and saves its sound to your music folder, with names and cover. YouTube’s terms do not allow this without permission, and copying music can be against the law where you live. Use it only for music you may copy." on={!!d?.on} set={(on) => set({ on })} />
 {#if error}<p class="err" role="alert">{error}</p>{/if}
-{#if d?.on}{@const s = d}
-  <div class="set wrap"><span class="words"><b>Kind of file</b><span class="small soft">{formats.find(([k]) => k === s.format)?.[2]}</span></span>
-    <div class="tabs" role="group" aria-label="Kind of file">{#each formats as [k, t]}<button type="button" class="f" aria-pressed={s.format === k} onclick={() => set({ format: k })}>{t}</button>{/each}</div></div>
-  {#if folders.length > 1}<div class="set wrap"><label for="dlf" class="words"><b>Put new songs in</b><span class="small soft">Under a folder for the artist and the album</span></label><select id="dlf" class="in" style="height:44px;width:auto;max-width:100%" value={s.folder} onchange={(e) => set({ folder: e.currentTarget.value })}>{#each folders as f (f.id)}<option value={f.id}>{f.path}</option>{/each}</select></div>{/if}
-  <div class="set wrap"><span class="words"><b>yt-dlp{s.version ? ' ' + s.version : ''}</b><span class="small soft">The free program that gets the sound. YouTube changes often: update it when downloads stop working</span></span><button type="button" class="f" disabled={updating || s.updating} onclick={update}>{updating || s.updating ? 'Updating…' : 'Update'}</button></div>
-
-  <div class="panel live" role="status">
-    {#if s.problem}<span class="mark"><Icon name={s.until ? 'clock' : 'alert'} size={26} /></span><span class="words"><b>{s.until ? `Paused until ${at(s.until)}` : 'Downloads cannot go on'}</b><span class="small soft">{s.problem}{s.waiting ? ` ${many(s.waiting, 'song waits', 'songs wait')}.` : ''}</span></span>
-    {:else if s.now}{@const n = s.now}<span class="mark"><Icon name="into" size={26} /></span><span class="words"><b class="cut">{n.title}</b><span class="small soft cut">{n.artist ? n.artist + ' · ' : ''}{steps[n.step]}{n.step === 'downloading' && n.percent ? ` · ${n.percent}%` : ''}</span><span class="track" aria-hidden="true"><span class:busy={!n.percent} style="width:{Math.max(n.percent, 12)}%"></span></span></span><span class="num">{s.waiting > 1 ? `${s.waiting - 1} more` : 'Last one'}</span>
-    {:else if s.waiting}<span class="mark"><Icon name="clock" size={26} /></span><span class="words"><b>{many(s.waiting, 'song waits', 'songs wait')}</b><span class="small soft">The next one starts by itself. Songs that did not work are tried again later.</span></span>
-    {:else if s.placed}<span class="mark"><Icon name="into" size={26} /></span><span class="words"><b>Adding {many(s.placed, 'song')} to the library</b><span class="small soft">Grooly is reading the new files.</span></span>
-    {:else}<span class="mark"><Icon name="check" size={26} /></span><span class="words"><b>Nothing to download</b><span class="small soft">Approved songs start by themselves.</span></span>{/if}
-  </div>
-{/if}
-
-{#if d?.on && d.failed.length}{@const l = d.failed}
-  <section class="sec look"><div class="head" style="flex-wrap:wrap"><h3>{many(l.length, 'song needs', 'songs need')} a look</h3><button type="button" class="f" onclick={() => act(() => post('/downloads/again'), 'Trying again')}>Try all again</button></div>
-    <ul class="fails">{#each all ? l : l.slice(0, 8) as f (f.id)}<li class="panel"><div class="row"><span class="words"><b>{f.title}{f.ms ? ` · ${clock(f.ms)}` : ''}</b><span class="small soft">{[f.artist, `“${f.for}”`, f.by].filter(Boolean).join(' · ')}</span><span class="small why">{f.why}</span></span>
-        <span class="acts"><button type="button" class="f" class:solid={picking === f.id} aria-expanded={picking === f.id} onclick={() => pick(f.id)}>Choose</button><button type="button" class="f" onclick={() => act(() => post('/downloads/' + f.id, {}), 'Trying again')}>Try again</button><button type="button" class="f" onclick={() => act(() => del('/downloads/' + f.id), 'Left out. You can still add a file.')}>Leave out</button></span></div>
-      {#if picking === f.id}<div class="pick"><form class="row" style="flex-wrap:nowrap;gap:10px" onsubmit={(e) => { e.preventDefault(); search(f.id, q) }}><label class="hid" for="dlq">Search on YouTube Music</label><input id="dlq" class="in" placeholder="Artist and title" autocomplete="off" maxlength="200" bind:value={q}><button class="f">Search</button></form>
-        {#if perr}<p class="err" role="alert">{perr}</p>{:else if !offers}<p class="soft" role="status">Searching…</p>{:else if !offers.length}<p class="soft">Nothing found. Try other words.</p>
-        {:else}<ul class="list">{#each offers as o (o.video)}<li class="r"><span class="words"><b class="cut">{o.title}</b><span class="small soft cut">{[o.artist, o.album].filter(Boolean).join(' · ')}</span></span>{#if o.sure}<span class="fits"><Icon name="check" size={18} />Fits</span>{/if}<span class="num">{o.ms ? clock(o.ms) : ''}</span><a class="i" style="width:44px;height:44px" href="https://music.youtube.com/watch?v={o.video}" target="_blank" rel="noreferrer" aria-label="Listen to {o.title} by {o.artist} on YouTube Music" title="Listen on YouTube Music"><Icon name="play" /></a><button type="button" class="f" aria-label="Use {o.title} by {o.artist}" onclick={() => choose(f.id, o.video)}>Use</button></li>{/each}</ul>{/if}</div>{/if}</li>{/each}</ul>
-    {#if l.length > 8 && !all}<button type="button" class="f" style="align-self:flex-start" onclick={() => (all = true)}>Show all {l.length}</button>{/if}</section>
+{#if d}{@const s = d}
+  {#if s.on && s.problem && !s.until}<p class="panel row" role="status" style="flex-wrap:nowrap;margin:14px 0;line-height:24px"><Icon name="alert" size={26} /><span>{s.problem}</span></p>{/if}
+  <section class="block"><div><h3>Where new songs go</h3><p class="small soft">Downloads, and files you add for a request</p></div>
+    <div class="ways" role="group" aria-label="Where new songs go">
+      <button type="button" class="way" aria-pressed={separate} onclick={requests}><Icon name="into" size={26} /><span><b>A folder only for requests</b><span class="small soft">{apart ? apart.path : 'Kept apart from your own collection, which can stay read-only'}</span></span></button>
+      <button type="button" class="way" aria-pressed={!separate && !!goes} disabled={!others.length} onclick={() => { choosing = false; if (separate) set({ folder: others[0].id }) }}><Icon name="folder" size={26} /><span><b>My own collection</b><span class="small soft">{!separate && goes ? goes.path : others[0]?.path ?? 'No other music folder'}</span></span></button></div>
+    {#if choosing}<form class="panel make" onsubmit={(e) => { e.preventDefault(); make(path) }}><p class="small" style="color:#ddd">Choose an empty folder beside your collection, not inside it. With Docker or CasaOS, first add the folder to the app’s volumes, for example as /requests, and let Grooly write to it.</p>
+        <label for="apart">Folder</label><div class="row" style="flex-wrap:nowrap;gap:10px"><input id="apart" class="in" required placeholder="/requests" autocomplete="off" bind:value={path}><button type="button" class="f" onclick={() => browse(path)}>Browse</button></div>
+        {#if disk}<div class="disk"><button type="button" class="r pick" disabled={!disk.path} onclick={() => browse(disk!.up)}><Icon name="back" />Up</button>{#each disk.folders as x (x.path)}<button type="button" class="r pick" onclick={() => browse(x.path)}><Icon name="folder" /><span class="cut">{x.name}</span></button>{/each}</div>{/if}
+        {#if perr}<p class="err" role="alert">{perr}</p>{/if}<div class="row" style="gap:10px"><button class="p solid" disabled={!path.trim()}>Use this folder</button><button type="button" class="p" onclick={() => { choosing = false; disk = null }}>Cancel</button></div></form>{/if}
+    {#if !separate && others.length > 1}<div class="row small"><label for="dlf">Put them in</label><select id="dlf" class="in" style="height:44px;width:auto;max-width:100%" value={s.folder} onchange={(e) => set({ folder: e.currentTarget.value })}>{#each others as f (f.id)}<option value={f.id}>{f.path}</option>{/each}</select></div>{/if}
+    {#if s.moving.running}<div class="panel" role="status"><b>Moving songs: {s.moving.done} of {s.moving.all}</b><span class="track"><span style="width:{(100 * s.moving.done) / Math.max(1, s.moving.all)}%"></span></span></div>
+    {:else if s.elsewhere && goes}<div class="panel row"><div style="flex:1;min-width:220px"><b>{many(s.elsewhere, 'downloaded song is', 'downloaded songs are')} in another folder</b><p class="small soft">Move {s.elsewhere === 1 ? 'it' : 'them'} to {goes.path}, with the new names. Playlists and play counts stay. Only songs that Grooly put there for requests are moved.</p></div><button type="button" class="p" onclick={move}>Move {many(s.elsewhere, 'song')}</button></div>{/if}
+    {#if s.moving.problem && !s.moving.running}<p class="err" role="alert">{s.moving.problem}</p>{/if}
+  </section>
+  <section class="block"><div><h3>What files are called</h3><p class="small soft">For new songs. Files that are here keep their names</p></div>
+    <div class="set wrap"><span class="words"><b>File name</b></span>{@render pills('File name', names, s.names, 'names')}</div>
+    <div class="set wrap"><span class="words"><b>Folders inside</b></span>{@render pills('Folders inside', trees, s.tree, 'tree')}</div>
+    <div class="set wrap"><span class="words"><b>Kind of file</b><span class="small soft">{formats.find(([k]) => k === s.format)?.[2]}</span></span>{@render pills('Kind of file', formats, s.format, 'format')}</div>
+    {#if goes}<p class="panel like"><span class="small soft">It will look like this</span><span>{example(s, goes.path)}</span></p>{/if}</section>
+  <section class="block"><div><h3>Playlists that grow</h3><p class="small soft">Grooly can look at a requested playlist again and get the songs that were added. You switch it on for each request.</p></div>
+    <div class="set wrap"><span class="words"><b>Look for new songs</b><span class="small soft">{everyHours(s.hours).replace(/^e/, 'E').replace(/^o/, 'O')}. Looking more often could get this server blocked</span></span>{@render pills('Look for new songs', [[1, 'Every hour'], [6, 'Every 6 hours'], [24, 'Once a day']], s.hours, 'hours')}</div>
+    <div class="set wrap"><span class="words"><b>Most songs a week</b><span class="small soft">For each automatic playlist. More than that waits for you</span></span>{@render pills('Most songs a week', [[20, '20'], [50, '50'], [100, '100'], [500, '500']], s.weekly, 'weekly')}</div></section>
+  <section class="block"><h3>People and requests</h3><div>
+    <div class="set wrap"><span class="words"><b>Who can play these songs</b><span class="small soft">Everyone. {separate ? 'To hide this folder from somebody, untick it for them on the People page' : 'With a folder only for requests you can choose people'}</span></span><a class="f open" href="/server?tab=People">People</a></div>
+    <Switch title="Tell people when something changes" sub="A short message when their request is approved, rejected or ready" on={s.tell} set={(tell) => set({ tell })} />
+    <Switch title="Archive finished requests" sub="After 7 days. Songs and playlists stay" on={s.archive} set={(archive) => set({ archive })} /></div></section>
+  <section class="block"><h3>The program that downloads</h3><div class="set wrap"><span class="words"><b>yt-dlp{s.version ? ' ' + s.version : ''}</b><span class="small soft">Free. YouTube changes often: update it when downloads stop working</span></span><button type="button" class="f" disabled={updating || s.updating} onclick={update}>{updating || s.updating ? 'Updating…' : 'Update'}</button></div></section>
 {/if}
 
 <style>
   b { font-size: 16px; line-height: 22px; font-weight: 500 }
-  h3 { font-size: 18px; line-height: 26px; font-weight: 700 }
-  .words { flex: 1; min-width: 0; display: flex; flex-direction: column }
-  .wrap { flex-wrap: wrap }
-  .wrap .words { min-width: min(260px, 100%) }
-  .live { display: flex; align-items: center; gap: 18px; margin: 6px 0 20px }
-  .live .words { gap: 2px }
-  .mark { width: 48px; height: 48px; border-radius: 50%; background: rgba(255,255,255,.1); display: flex; align-items: center; justify-content: center; flex: none }
-  .track { display: block; height: 6px; border-radius: 3px; background: rgba(255,255,255,.16); overflow: hidden; margin-top: 10px }
-  .track span { display: block; height: 100%; border-radius: 3px; background: #fff; transition: width .4s }
-  .busy { animation: breathe 1.4s ease-in-out infinite alternate }
-  @keyframes breathe { from { opacity: .35 } to { opacity: 1 } }
-  @media (prefers-reduced-motion: reduce) { .busy { animation: none } }
-  .look { padding-bottom: 20px }
-  .fails { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px }
-  .fails .words { min-width: min(260px, 100%) }
-  .why { color: #e2e2e2; margin-top: 6px; max-width: 80ch }
-  .acts { display: flex; gap: 8px; flex-wrap: wrap }
-  .pick { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; padding-top: 16px; border-top: 1px solid rgba(255,255,255,.12) }
-  .pick .words { min-width: 0 }
-  .fits { display: flex; align-items: center; gap: 6px; font-size: 14px; color: #ddd; flex: none }
-  @media (max-width: 760px) { .fits, .pick .num { display: none } .live { gap: 14px } }
+  h3 { font-size: 20px; line-height: 28px; font-weight: 700 }
+  .block { display: flex; flex-direction: column; gap: 14px; padding: 30px 0 26px; border-top: 1px solid rgba(255,255,255,.12) }
+  .words { flex: 1; min-width: min(260px, 100%); display: flex; flex-direction: column }
+  .wrap { flex-wrap: wrap; border-top: 0; padding: 4px 0; min-height: 56px }
+  .ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 14px }
+  .way { display: flex; align-items: center; gap: 16px; text-align: left; min-height: 92px; padding: 16px 20px; border-radius: 18px; border: 2px solid transparent; background: #1d1d1d; color: #fff; font: inherit; cursor: pointer }
+  .way span { min-width: 0; overflow-wrap: anywhere }
+  .way .small { display: block }
+  .way[aria-pressed=true] { border-color: #fff }
+  .way:hover { background: #262626 }
+  .way:disabled { opacity: .5; cursor: default }
+  .make { display: flex; flex-direction: column; gap: 14px }
+  .disk { max-height: 260px; overflow: auto; border: 1px solid rgba(255,255,255,.14); border-radius: 12px; padding: 6px }
+  .pick { width: 100%; min-height: 44px; border: 0; background: none; color: #fff; font: 400 15px Roboto, system-ui, sans-serif; text-align: left; cursor: pointer }
+  .track { display: block; height: 6px; border-radius: 3px; background: rgba(255,255,255,.16); overflow: hidden; margin-top: 12px }
+  .track span { display: block; height: 100%; background: #fff; transition: width .4s }
+  .like { display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere }
+  .open { display: inline-flex; align-items: center; text-decoration: none }
 </style>

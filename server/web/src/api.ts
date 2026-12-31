@@ -7,7 +7,14 @@ export type Group = { name: string; songs: number }
 export type Item = { id: string; song: Song | null; title: string; artist: string }
 export type User = { id: string; name: string; role: 'owner' | 'member' | 'child' | 'guest'; created: number; closed: string[] | null }
 export type Want = { title: string; artist: string; ms: number; song: string; album?: string; video?: string }
-export type Request = { id: string; by: string; name: string; source: string; state: 'asked' | 'approved' | 'declined' | 'ready'; reason: string; playlist: string; auto: boolean; created: number; total: number; here: number; covers: string[]; missing: Want[]; coming?: number }
+export type Request = { id: string; by: string; name: string; source: string; state: 'asked' | 'approved' | 'declined' | 'ready'; reason: string; playlist: string; auto: boolean; created: number; total: number; here: number; covers: string[]; missing: Want[]; coming?: number
+  note: string; picture: string; link: string; held: boolean; archived: number; done: number; follow: '' | 'ask' | 'auto'; checked: number; trouble: string; long: boolean
+  waiting: number; files: number; look: number; left: number; new: number; reported: number }
+export type Piece = { id: string; title: string; artist: string; ms: number; state: 'here' | 'got' | 'waiting' | 'getting' | 'placed' | 'file' | 'look' | 'asked' | 'left'; why: string; place: number; percent: number; song: Song | null; reported: boolean; fresh: boolean; swap: boolean; path: string }
+export type Told = { at: number; kind: string; who: string; n: number; m: number; text: string }
+export type Detail = { request: Request; songs: Piece[]; events: Told[]; still: '' | 'paused' | 'blocked'; folder: string; canFollow: boolean; hours: number; weekly: number }
+export type Fetching = { on: boolean; ready: boolean; version: string; format: 'opus' | 'm4a' | 'mp3'; folder: string; problem: string; until: number; now: { id: string; request: string; for: string; title: string; artist: string; step: 'looking' | 'downloading' | 'adding'; percent: number } | null; waiting: number; placed: number; failed: { id: string }[]; updating: boolean; paused: boolean
+  names: 'artist' | 'artists' | 'number'; tree: 'none' | 'person' | 'request' | 'artist' | 'album'; apart: string; offered: string; elsewhere: number; moving: { running: boolean; done: number; all: number; problem: string }; hours: number; weekly: number; archive: boolean; tell: boolean }
 export type Folder = { id: string; path: string; lang: string; scanned: number; songs: number; missing: number }
 
 export type Field = { value: string; from: '' | 'you' | 'online' | 'tidied' | 'file' | 'name' | 'artist' | 'folder' | 'script'; file: string }

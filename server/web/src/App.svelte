@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { get, onSignedOut, type User } from './api'
-  import { me, over, player, router } from './state.svelte'
+  import { get, many, onSignedOut, post, type User } from './api'
+  import { me, notes, over, player, router } from './state.svelte'
   import Bar from './parts/Bar.svelte'
   import Icon from './parts/Icon.svelte'
   import Logo from './parts/Logo.svelte'
@@ -48,6 +48,18 @@
     if (e.key === '/') { e.preventDefault(); over.quick = true }
     if (e.key.toLowerCase() === 'l' && player.song && at !== 'sing') { e.preventDefault(); if (at === 'playing') router.back(); else router.go('/playing?lyrics') }
   }
+  // Messages about one's own requests: each is given once.
+  type News = { id: string; name: string; kind: 'approved' | 'declined' | 'ready' | 'grew'; reason: string; playlist: string }
+  async function hear() {
+    if (document.hidden) return
+    const l = await post<News[]>('/requests/news').catch(() => [])
+    const show = (n: News) => ({ label: 'Open', run: () => router.go('/add?tab=mine&open=' + n.id) })
+    if (l.length > 2) notes.say(`${many(l.length, 'request has', 'requests have')} news`, { label: 'Open', run: () => router.go('/add?tab=mine') })
+    else for (const n of l) notes.say(n.kind === 'ready' ? `“${n.name}” is ready` : n.kind === 'grew' ? `New songs of “${n.name}” are ready` : n.kind === 'approved' ? `“${n.name}” was approved` : `“${n.name}” was not approved${n.reason ? `: ${n.reason}` : ''}`, show(n))
+    if (l.length) me.refresh()
+  }
+  const listens = $derived(!!me.user && !me.guest && !first)
+  $effect(() => { if (!listens) return; hear(); const t = setInterval(hear, 60000); return () => clearInterval(t) })
   $effect(() => { const s = player.song; document.title = s && player.playing ? `${s.title} · ${s.artist}` : `${names[at] ? names[at] + ' · ' : ''}Grooly` })
 </script>
 

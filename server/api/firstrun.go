@@ -16,7 +16,7 @@ func (c *scanner) halt() {
 	if c.stop != nil {
 		c.stop()
 	}
-	c.again = false
+	c.next = sweep{}
 	c.mu.Unlock()
 	c.wg.Wait()
 }

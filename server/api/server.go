@@ -38,7 +38,10 @@ type Server struct {
 	volume    measurer
 	copies    *copying
 	casting   *casting
-	fetching  *fetcher // songs of approved requests
+	fetching  *fetcher      // songs of approved requests
+	files     sync.Mutex    // held while music files are read or moved
+	looking   sync.Mutex    // one playlist at a time
+	rest      time.Duration // before a playlist is looked at again by hand
 	photos    *http.Client
 	turn      turn
 	archive   *http.Client
@@ -54,7 +57,7 @@ type Server struct {
 }
 
 func New(db *store.Store, data string, web fs.FS) *Server {
-	s := &Server{Data: data, SetupCode: rand.Text()[:8], db: db, web: web, urls: public, covers: make(chan struct{}, 3), linked: make(chan struct{}, 8), draw: drawing{slots: make(chan struct{}, 3), patience: 4 * time.Second}, hashing: make(chan struct{}, 2)}
+	s := &Server{Data: data, SetupCode: rand.Text()[:8], db: db, web: web, urls: public, covers: make(chan struct{}, 3), linked: make(chan struct{}, 8), draw: drawing{slots: make(chan struct{}, 3), patience: 4 * time.Second}, hashing: make(chan struct{}, 2), rest: 30 * time.Second}
 	leftBackups(data)
 	s.copies = newCopying(s)
 	s.casting = newCasting(s)

@@ -48,6 +48,8 @@ type offer struct {
 
 type fetchNow struct {
 	ID      int64  `json:"id,string"`
+	Request int64  `json:"request,string"`
+	For     string `json:"for"`
 	Title   string `json:"title"`
 	Artist  string `json:"artist"`
 	Step    string `json:"step"` // looking, downloading, adding
@@ -67,6 +69,18 @@ type fetchState struct {
 	Placed   int              `json:"placed"`
 	Failed   []store.Download `json:"failed"`
 	Updating bool             `json:"updating"`
+	Paused   bool             `json:"paused"` // by the owner
+
+	Names     string    `json:"names"`
+	Tree      string    `json:"tree"`
+	Apart     string    `json:"apart"`     // the folder only for requests, if there is one
+	Offered   string    `json:"offered"`   // a folder on this computer that could become it
+	Elsewhere int       `json:"elsewhere"` // downloaded songs in other folders than the chosen one
+	Moving    moveState `json:"moving"`
+	Hours     int       `json:"hours"`  // between two looks at a playlist
+	Weekly    int       `json:"weekly"` // songs a week that a playlist may bring by itself
+	Archive   bool      `json:"archive"`
+	Tell      bool      `json:"tell"`
 }
 
 type fetcher struct {
@@ -79,6 +93,7 @@ type fetcher struct {
 	hub     string        // where new versions of yt-dlp are
 	sound   func(ctx context.Context, video, format, dir string, at func(int)) (string, error)
 	changes sync.Mutex // one new version at a time
+	moving  mover
 
 	mu       sync.Mutex
 	running  bool
@@ -91,6 +106,7 @@ type fetcher struct {
 	fresh    int // files that wait for a scan
 	updating bool
 	knows    map[string]string // versions of the programs that were found
+	broken   string            // the yt-dlp that could not be asked for its version
 	albums   map[string]reached
 	seen     map[string]offer // recordings that searches gave, by video
 }
@@ -157,6 +173,35 @@ func (c *fetcher) end() {
 	c.wg.Wait()
 }
 
+func (c *fetcher) paused() bool { return c.s.db.Setting("downloadPaused") == "1" }
+
+// drop ends the song in the making if it is one of these, for when it is not wanted any more or has to wait.
+func (c *fetcher) drop(these func(*fetchNow) bool) {
+	c.mu.Lock()
+	if c.now != nil && c.halt != nil && these(c.now) {
+		c.halt()
+	}
+	c.mu.Unlock()
+}
+
+// doing gives the song in the making, and why nothing goes on: paused, blocked or nothing.
+func (c *fetcher) doing() (now *fetchNow, still string) {
+	paused := c.on() && c.paused()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.now != nil {
+		n := *c.now
+		now = &n
+	}
+	switch {
+	case paused:
+		still = "paused"
+	case now == nil && (c.problem != "" || time.Now().Before(c.until)):
+		still = "blocked"
+	}
+	return
+}
+
 func (c *fetcher) run() {
 	for {
 		c.mu.Lock()
@@ -192,6 +237,11 @@ func (c *fetcher) turn(first bool) time.Duration {
 		log.Print("downloads: ", err)
 		return time.Minute
 	}
+	if c.paused() {
+		c.say("")
+		c.settle(true)
+		return time.Hour
+	}
 	d, ok, at, err := c.s.db.NextDownload(time.Now())
 	if err != nil {
 		log.Print("downloads: ", err)
@@ -214,7 +264,14 @@ func (c *fetcher) turn(first bool) time.Duration {
 	return c.gap
 }
 
-func (c *fetcher) say(problem string) { c.mu.Lock(); c.problem = problem; c.mu.Unlock() }
+func (c *fetcher) say(problem string) {
+	c.mu.Lock()
+	if problem != "" && problem != c.problem {
+		log.Print("downloads: waiting: ", problem)
+	}
+	c.problem = problem
+	c.mu.Unlock()
+}
 
 func (c *fetcher) step(what string, percent int) {
 	c.mu.Lock()
@@ -224,11 +281,16 @@ func (c *fetcher) step(what string, percent int) {
 	c.mu.Unlock()
 }
 
-// settle scans the music folders for songs that were added. It waits for a few, because a scan of a large
-// library takes a while.
+// settle has the library read songs that were added. A folder only for requests is small, so there every song can be
+// played at once. In a large collection it waits for a few.
 func (c *fetcher) settle(all bool) {
+	f, ok := c.folder()
+	few := settleAt
+	if ok && c.s.apart(f) {
+		few = 1
+	}
 	c.mu.Lock()
-	due := c.fresh >= settleAt || all && c.fresh > 0
+	due := c.fresh >= few || all && c.fresh > 0
 	if due {
 		c.fresh = 0
 	}
@@ -236,8 +298,8 @@ func (c *fetcher) settle(all bool) {
 		clear(c.albums)
 	}
 	c.mu.Unlock()
-	if due && c.ctx.Err() == nil {
-		c.s.scan.start()
+	if due && ok && c.ctx.Err() == nil {
+		c.s.scan.only(f.ID, all)
 	}
 }
 
@@ -256,38 +318,35 @@ func (c *fetcher) folder() (store.Folder, bool) {
 }
 
 // ready says in plain words what is missing, if anything.
-func (c *fetcher) ready() (folder, problem string) {
+func (c *fetcher) ready() (folder store.Folder, problem string) {
 	if name, _, _ := c.program(); name == "" {
-		return "", "yt-dlp was not found on the server. The Docker image of this version has it."
+		return folder, "yt-dlp was not found on the server. The Docker image of this version has it."
 	}
 	if ffmpeg() == "" {
-		return "", "ffmpeg was not found on the server. Downloads need it."
+		return folder, "ffmpeg was not found on the server. Downloads need it."
 	}
 	f, ok := c.folder()
 	if !ok {
-		return "", "Add a music folder first, so that there is a place for the songs."
+		return folder, "Add a music folder first, so that there is a place for the songs."
 	}
-	t, err := os.CreateTemp(f.Path, ".grooly-*")
-	if err != nil {
-		return "", "Grooly may not write to " + f.Path + ". With Docker, set MUSIC_READ_ONLY=false, and let PUID and PGID be a user who may write there."
+	if p := writable(f.Path); p != "" {
+		return folder, p
 	}
-	t.Close()
-	os.Remove(t.Name())
 	for _, p := range []string{f.Path, c.s.Data} {
 		if n, err := room(p); err == nil && n < roomLeast {
-			return "", "Less than 1 GB is free on the drive of " + p + ". Downloads go on when there is room."
+			return folder, "Less than 1 GB is free on the drive of " + p + ". Downloads go on when there is room."
 		}
 	}
-	return f.Path, ""
+	return f, ""
 }
 
 // one gets a single song, or decides what becomes of it.
-func (c *fetcher) one(d store.Download, folder string) {
+func (c *fetcher) one(d store.Download, folder store.Folder) {
 	ctx, stop := context.WithTimeout(c.ctx, 15*time.Minute)
 	defer stop()
 	c.mu.Lock()
 	c.halt = stop
-	c.now = &fetchNow{ID: d.ID, Title: d.Title, Artist: d.Artist, Step: "looking"}
+	c.now = &fetchNow{ID: d.ID, Request: d.Request, For: d.For, Title: d.Title, Artist: d.Artist, Step: "looking"}
 	c.mu.Unlock()
 	defer func() { c.mu.Lock(); c.halt, c.now = nil, nil; c.mu.Unlock() }()
 
@@ -296,40 +355,49 @@ func (c *fetcher) one(d store.Download, folder string) {
 			log.Print("downloads: ", err)
 		}
 	}
-	note(c.s.db.DownloadState(d.ID, "getting", ""))
+	if ok, err := c.s.db.Getting(d.ID); err != nil || !ok { // left out a moment ago
+		note(err)
+		return
+	}
+	log.Printf("downloads: %s - %s, for “%s” by %s", d.Artist, d.Title, d.For, d.By)
 	why, err := c.get(ctx, d, folder)
 	switch {
 	case err == nil && why == "":
 		c.mu.Lock()
 		c.fresh++
+		if d.Old != "" { // the wrong file is gone, so the right one should not have to wait
+			c.fresh = settleAt
+		}
 		c.slow = 0
 		c.mu.Unlock()
 	case err == nil:
-		note(c.s.db.DownloadState(d.ID, "failed", why))
+		log.Printf("downloads: %s - %s: %s", d.Artist, d.Title, why)
+		note(c.s.db.DownloadFailed(d.ID, why))
 	case errors.Is(ctx.Err(), context.Canceled): // switched off, or the server stops
-		note(c.s.db.DownloadAgain(d.ID, d.Tries, time.Now(), ""))
+		note(c.s.db.DownloadAgain(d.ID, d.Tries, time.Now()))
 	case errors.Is(err, errSlow):
 		c.mu.Lock()
 		rest := min(15*time.Minute<<min(c.slow, 5), 6*time.Hour)
 		c.slow++
 		c.until = time.Now().Add(rest)
 		c.problem = "YouTube asked for a pause, which happens after many songs."
+		log.Printf("downloads: YouTube asked for a pause, until %s", c.until.Format("15:04"))
 		c.mu.Unlock()
-		note(c.s.db.DownloadAgain(d.ID, d.Tries, time.Now(), ""))
+		note(c.s.db.DownloadAgain(d.ID, d.Tries, time.Now()))
 	default:
 		log.Printf("downloads: %s - %s: %v", d.Artist, d.Title, err)
 		if d.Tries < len(tryAgain) {
-			note(c.s.db.DownloadAgain(d.ID, d.Tries+1, time.Now().Add(tryAgain[d.Tries]), ""))
+			note(c.s.db.DownloadAgain(d.ID, d.Tries+1, time.Now().Add(tryAgain[d.Tries])))
 			return
 		}
 		said := store.Said{Text: "It did not work after several tries. An update of yt-dlp often helps."}
 		errors.As(err, &said)
-		note(c.s.db.DownloadState(d.ID, "failed", said.Text))
+		note(c.s.db.DownloadFailed(d.ID, said.Text))
 	}
 }
 
 // get finds and downloads a song. why is set when only a person can help.
-func (c *fetcher) get(ctx context.Context, d store.Download, folder string) (why string, err error) {
+func (c *fetcher) get(ctx context.Context, d store.Download, folder store.Folder) (why string, err error) {
 	if !d.Chosen { // it may have arrived in another way
 		sure, l, err := c.s.db.Match(d.UserID, d.Want)
 		if err != nil {
@@ -348,10 +416,16 @@ func (c *fetcher) get(ctx context.Context, d store.Download, folder string) (why
 	}
 	for _, o := range offers[:min(len(offers), 3)] {
 		if p := c.s.db.DownloadedAs(o.Video); p != "" && exists(p) {
+			if p != d.Old {
+				if _, err := c.s.replacing(d, func() (string, error) { return p, nil }); err != nil {
+					return "", err
+				}
+			}
 			return "", c.s.db.Downloaded(d.ID, o.Video, p)
 		}
 		var path string
-		if path, err = c.bring(ctx, o, folder); err == nil {
+		if path, err = c.bring(ctx, o, d, folder); err == nil {
+			log.Print("downloads: saved ", path)
 			return "", c.s.db.Downloaded(d.ID, o.Video, path)
 		}
 		if !errors.Is(err, errGone) {
@@ -449,7 +523,7 @@ func asking(w store.Want) string {
 }
 
 // bring downloads a recording, names it and puts it in the music folder.
-func (c *fetcher) bring(ctx context.Context, o offer, folder string) (string, error) {
+func (c *fetcher) bring(ctx context.Context, o offer, d store.Download, folder store.Folder) (string, error) {
 	if err := os.MkdirAll(c.dir(), 0o755); err != nil {
 		return "", err
 	}
@@ -497,8 +571,10 @@ func (c *fetcher) bring(ctx context.Context, o offer, folder string) (string, er
 		return "", err
 	}
 	defer f.Close()
-	x, err := keep(folder, filepath.Base(at), f)
-	return x.path, err
+	return c.s.replacing(d, func() (string, error) {
+		k, err := c.s.filing(folder).of(d.By, d.For, d.No).keep(filepath.Base(at), f)
+		return k.path, err
+	})
 }
 
 // album looks up the album of a recording and its place there. Albums are remembered while the queue runs.
@@ -578,8 +654,13 @@ func (c *fetcher) versionOf(name string, args ...string) string {
 	var said strings.Builder
 	k.Stdout, k.WaitDelay = &said, 5*time.Second
 	if err := runQuietly(k); err != nil {
-		log.Print("yt-dlp: ", err)
-		return "" // asked again next time
+		c.mu.Lock()
+		if c.broken != key { // said once, but asked again next time
+			c.broken = key
+			log.Print("yt-dlp: ", err)
+		}
+		c.mu.Unlock()
+		return ""
 	}
 	if v = strings.TrimSpace(said.String()); !aVersion.MatchString(v) {
 		v = ""
@@ -760,7 +841,24 @@ func (c *fetcher) state() (x fetchState, err error) {
 	x.Waiting, x.Placed = n.Waiting, n.Placed
 	if f, ok := c.folder(); ok {
 		x.Folder = strconv.FormatInt(f.ID, 10)
+		n := c.s.filing(f)
+		x.Names, x.Tree = n.names, n.tree
+		l, folders, err := c.s.elsewhere(f)
+		if err != nil {
+			return x, err
+		}
+		x.Elsewhere = len(l)
+		for _, f := range folders {
+			if c.s.apart(f) {
+				x.Apart = strconv.FormatInt(f.ID, 10)
+			}
+		}
+		if st, err := os.Stat(usualFolder); x.Apart == "" && err == nil && st.IsDir() {
+			x.Offered = usualFolder
+		}
 	}
+	x.Paused, x.Moving, x.Hours, x.Weekly = c.paused(), c.moving.now(), c.s.every(), c.s.weekly()
+	x.Archive, x.Tell = c.s.db.Setting("archiveDone") != "0", c.s.db.Setting("tellPeople") != "0"
 	if x.On {
 		_, x.Problem = c.ready()
 	}
@@ -780,6 +878,8 @@ func (c *fetcher) state() (x fetchState, err error) {
 	return
 }
 
+const usualFolder = "/requests" // where the documentation says to put a folder only for requests
+
 func (s *Server) downloading(owner route) {
 	c := s.fetching
 	owner("GET /api/v1/downloads", func(a *ask) (any, error) { return c.state() })
@@ -787,6 +887,11 @@ func (s *Server) downloading(owner route) {
 		var b struct {
 			On             *bool
 			Format, Folder *string
+			Names, Tree    *string
+			Apart          *string // the path of a folder only for requests
+			Paused         *bool
+			Hours, Weekly  *int
+			Archive, Tell  *bool
 		}
 		if err := a.body(&b); err != nil {
 			return nil, err
@@ -808,15 +913,48 @@ func (s *Server) downloading(owner route) {
 			}
 			set["downloadFolder"] = *b.Folder
 		}
-		if b.On != nil {
-			set["download"] = map[bool]string{true: "1", false: "0"}[*b.On]
+		for k, v := range map[string]*bool{"download": b.On, "downloadPaused": b.Paused, "archiveDone": b.Archive, "tellPeople": b.Tell} {
+			if v != nil {
+				set[k] = map[bool]string{true: "1", false: "0"}[*v]
+			}
+		}
+		for _, x := range []struct {
+			key   string
+			v     *string
+			known []string
+		}{{"downloadNames", b.Names, nameStyles}, {"downloadTree", b.Tree, treeStyles}} {
+			if x.v != nil {
+				if !slices.Contains(x.known, *x.v) {
+					return nil, bad(400, "Grooly does not know this way of naming files.")
+				}
+				set[x.key] = *x.v
+			}
+		}
+		if b.Hours != nil {
+			if !slices.Contains(lookEvery, *b.Hours) {
+				return nil, bad(400, "Choose every hour, every 6 hours or once a day.")
+			}
+			set["syncHours"] = strconv.Itoa(*b.Hours)
+		}
+		if b.Weekly != nil {
+			if *b.Weekly < 1 || *b.Weekly > 1000 {
+				return nil, bad(400, "Choose between 1 and 1,000 songs a week.")
+			}
+			set["syncMost"] = strconv.Itoa(*b.Weekly)
+		}
+		if b.Apart != nil {
+			id, err := s.setApart(*b.Apart)
+			if err != nil {
+				return nil, err
+			}
+			set["requestsFolder"], set["downloadFolder"] = id, id
 		}
 		for k, v := range set {
 			if err := s.db.Set(k, v); err != nil {
 				return nil, err
 			}
 		}
-		if b.On != nil && !*b.On {
+		if b.On != nil && !*b.On || b.Paused != nil && *b.Paused {
 			c.off()
 		}
 		c.start()
@@ -850,10 +988,18 @@ func (s *Server) downloading(owner route) {
 		return m{}, err
 	})
 	owner("DELETE /api/v1/downloads/{id}", func(a *ask) (any, error) {
-		if _, err := s.db.OneDownload(a.id("id")); err != nil {
+		id := a.id("id")
+		if err := s.db.Leave(id); err != nil {
 			return nil, err
 		}
-		return m{}, s.db.DownloadState(a.id("id"), "skipped", "")
+		c.drop(func(n *fetchNow) bool { return n.ID == id })
+		return m{}, s.db.Tend(time.Now())
+	})
+	owner("POST /api/v1/downloads/move", func(a *ask) (any, error) {
+		if err := c.moveAll(); err != nil {
+			return nil, err
+		}
+		return c.state()
 	})
 	owner("GET /api/v1/downloads/{id}/offers", func(a *ask) (any, error) {
 		d, err := s.db.OneDownload(a.id("id"))
@@ -875,4 +1021,37 @@ func (s *Server) downloading(owner route) {
 		}
 		return m{"q": q, "offers": out[:min(len(out), 12)]}, nil
 	})
+}
+
+// setApart makes a folder the one only for requests, and gives its ID. It becomes a music folder like the others.
+func (s *Server) setApart(path string) (string, error) {
+	path = filepath.Clean(strings.TrimSpace(path))
+	find := func() (store.Folder, error) {
+		l, err := s.db.Folders()
+		for _, f := range l {
+			if f.Path == path {
+				return f, nil
+			}
+		}
+		return store.Folder{}, err
+	}
+	f, err := find()
+	if err != nil {
+		return "", err
+	}
+	if f.ID == 0 {
+		if filepath.IsAbs(path) && exists(path) {
+			if p := writable(path); p != "" {
+				return "", bad(409, p)
+			}
+		}
+		if err := s.db.AddFolder(path, ""); err != nil {
+			return "", err
+		}
+		if f, err = find(); err != nil {
+			return "", err
+		}
+		s.scan.only(f.ID, true)
+	}
+	return strconv.FormatInt(f.ID, 10), nil
 }

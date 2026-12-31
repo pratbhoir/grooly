@@ -1,14 +1,16 @@
 <script lang="ts">
-  import { day, del, get, long, many, post, put, type Folder, type Request, type User } from '../api'
+  import { del, get, long, many, post, put, type Folder, type Request, type User } from '../api'
   import { me, notes, over, router, trying } from '../state.svelte'
   import Downloads from '../parts/Downloads.svelte'
   import Icon from '../parts/Icon.svelte'
-  import Mosaic from '../parts/Mosaic.svelte'
+  import Requests from '../parts/Requests.svelte'
+  import RequestView from '../parts/RequestView.svelte'
+  import { tint } from '../requests'
   import Switch from '../parts/Switch.svelte'
   import Tabs from '../parts/Tabs.svelte'
   import Reading from '../parts/Reading.svelte'
   import Tidy, { type Look } from '../parts/Tidy.svelte'
-  type Scan = { running: boolean; folder: string; done: number; all: number; at: number; new: number; changed: number; missing: number; problems: string[] | null }
+  type Scan = { running: boolean; quiet: boolean; folder: string; done: number; all: number; at: number; new: number; changed: number; missing: number; problems: string[] | null }
   type S = { version: string; totals: { songs: number; albums: number; artists: number; ms: number; bytes: number; missing: number }; scan: Scan; autoApprove: boolean; onlineLyrics: boolean; onlineCovers: boolean; covers: Look; onlineFaces: boolean; faces: Look; volume: Volume; copies: Copies; speakersAway: boolean; googleKey: boolean; linkSongs: boolean; onlineDetails: boolean; tidy: string }
   type Volume = { ready: boolean; on: boolean; running: boolean; paused: boolean; waiting: boolean; done: number; all: number; problem: string }
   type Copies = { ready: boolean; offer: boolean; highest: Quality; most: number; limit: number; used: number; count: number; making: number }
@@ -20,6 +22,7 @@
   type T = 'People' | 'Requests' | 'Folders' | 'Tidy' | 'Server'
   const asked = $derived(new URLSearchParams(router.path.split('?')[1] ?? '').get('tab') as T | null)
   const tab = $derived<T>(asked ?? 'People')
+  const opened = $derived(new URLSearchParams(router.path.split('?')[1] ?? '').get('open')), view = $derived(new URLSearchParams(router.path.split('?')[1] ?? '').get('view'))
   let s = $state.raw<S | null>(null), users = $state.raw<User[]>([]), folders = $state.raw<Folder[]>([]), requests = $state.raw<Request[]>([]), error = $state('')
   async function load() {
     try { [s, users, folders, requests] = await Promise.all([get<S>('/server'), get<User[]>('/users'), get<Folder[]>('/folders'), get<Request[]>('/requests')]); error = '' } catch (e) { error = (e as Error).message }
@@ -30,7 +33,6 @@
   const roles = [['owner', 'Owner'], ['member', 'Member'], ['child', 'Child'], ['guest', 'Guest']] as const
   const about = { owner: 'Runs the server', member: 'Own playlists, history and requests', child: 'Like a member; requests always wait for you', guest: 'Can only listen' }
   const languages = ['', 'English', 'Hindi', 'Punjabi', 'Marathi', 'Tamil', 'Telugu', 'Bengali', 'Gujarati', 'Kannada', 'Malayalam', 'Urdu', 'Haryanvi', 'Bhojpuri', 'Spanish', 'French', 'German', 'Italian', 'Portuguese', 'Russian', 'Japanese', 'Korean', 'Chinese', 'Arabic', 'Turkish', 'Persian']
-  const tint = (n: string) => `hsl(${[...n].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 9)} 38% 30%)`
 
   let nu = $state({ name: '', password: '', role: 'member' }), adding = $state(false), uerr = $state('')
   async function addUser(e: SubmitEvent) {
@@ -50,8 +52,7 @@
     try { await post('/folders', { path, lang }); disk = null; path = lang = ''; notes.say('Folder added. Grooly is reading it.'); load() } catch (x) { ferr = (x as Error).message }
   }
 
-  const waiting = $derived(requests.filter((r) => r.state === 'asked')), needs = $derived(requests.filter((r) => r.state === 'approved')), lately = $derived(requests.filter((r) => r.state === 'ready' || r.state === 'declined').slice(0, 20))
-  const missing = $derived(needs.reduce((n, r) => n + r.missing.length, 0)), coming = $derived(needs.reduce((n, r) => n + (r.coming ?? 0), 0))
+  const waiting = $derived(requests.filter((r) => !r.archived && (r.state === 'asked' || r.new || r.reported))), files_ = $derived(requests.reduce((n, r) => n + (r.state === 'approved' ? r.files + r.look : 0), 0))
   type Added = { name: string; title: string; by: string; error: string }
   let target = $state(''), sending = $state(false), added = $state.raw<Added[]>([]), hot = $state(false)
   async function files(l?: FileList | null) {
@@ -61,13 +62,12 @@
     sending = true
     added = []
     try {
-      const r = await fetch('/api/v1/add?folder=' + (target || folders[0]?.id), { method: 'POST', body: f }), v = await r.json()
+      const r = await fetch('/api/v1/add?folder=' + target, { method: 'POST', body: f }), v = await r.json()
       if (!r.ok) throw new Error(v.error)
       added = v
       setTimeout(load, 1500)
     } catch (e) { notes.say((e as Error).message) } finally { sending = false }
   }
-  const songs = (r: Request) => (over.ask = { title: r.name, text: r.missing.map((w) => (w.artist ? w.artist + ' - ' : '') + w.title).join('\n'), button: 'Copy the list', run: async () => { await navigator.clipboard.writeText(r.missing.map((w) => (w.artist ? w.artist + ' - ' : '') + w.title).join('\n')); notes.say('Copied') } })
 </script>
 
 {#snippet face(n: string)}<span class="face" aria-hidden="true" style="background:{tint(n)}">{n[0]?.toUpperCase()}</span>{/snippet}
@@ -76,7 +76,7 @@
 <header class="head" style="flex-wrap:wrap"><div><h1>This server</h1><p style="color:#d0d0d0">Only the owner sees this page. Grooly does not show the owner what other people play.</p></div><a class="p" href="/settings"><Icon name="back" size={22} />Back to settings</a></header>
 <Tabs label="Server" tabs={[['People', 'People'], ['Requests', waiting.length ? `Requests (${waiting.length})` : 'Requests'], ['Folders', 'Music folders'], ['Tidy', 'Tidy up'], ['Server', 'Server']]} value={tab} pick={(k) => router.go('/server?tab=' + k, true)} />
 {#if error}<p class="err" role="alert">{error}</p>{/if}
-{#if s?.scan.running}<Reading done={s.scan.done} all={s.scan.all} online={s.onlineDetails} tidy={s.tidy === 'on'} />{#if tab === 'Folders' && s.scan.folder}<p class="small soft cut">Now reading {s.scan.folder}</p>{/if}{/if}
+{#if s?.scan.running && !s.scan.quiet}<Reading done={s.scan.done} all={s.scan.all} online={s.onlineDetails} tidy={s.tidy === 'on'} />{#if tab === 'Folders' && s.scan.folder}<p class="small soft cut">Now reading {s.scan.folder}</p>{/if}{/if}
 
 {#if tab === 'People'}
   <ul class="cards many">{#each users as u (u.id)}
@@ -86,17 +86,20 @@
       {#if u.role !== 'owner' && folders.length > 1}<fieldset><legend class="small soft">Folders {u.name} can use</legend>{#each folders as f (f.id)}<label class="tick"><input type="checkbox" checked={!closed(u).includes(f.id)} onchange={(e) => edit(u, { closed: e.currentTarget.checked ? closed(u).filter((x) => x !== f.id) : [...closed(u), f.id] })}>{f.path.split(/[\\/]/).filter(Boolean).pop()}</label>{/each}</fieldset>{/if}</li>{/each}</ul>
   {#if adding}<form class="panel form" onsubmit={addUser}><h2>Add a person</h2><label>Name<input class="in" required maxlength="40" autocomplete="off" bind:value={nu.name}></label><label>First password<input class="in" type="password" required minlength="8" autocomplete="new-password" bind:value={nu.password}><span class="small soft">At least 8 characters. They can change it.</span></label><label>Role<select class="in" bind:value={nu.role}>{#each roles as [k, t]}<option value={k}>{t}: {about[k]}</option>{/each}</select></label>{#if uerr}<p class="err" role="alert">{uerr}</p>{/if}<div class="row"><button class="p solid">Add</button><button type="button" class="p" onclick={() => (adding = false)}>Cancel</button></div></form>
   {:else}<div><button type="button" class="p" onclick={() => (adding = true)}><Icon name="plus" size={22} />Add a person</button></div>{/if}
-{:else if tab === 'Requests'}
-  {#if s}<div style="border-bottom:1px solid rgba(255,255,255,.12)"><Switch title="Approve requests by themselves" sub="Off: you decide each one. On: members’ requests go straight ahead, up to 50 songs a week for each person, and still appear here." on={s.autoApprove} set={(v) => act(() => put('/server', { autoApprove: v }))} />
+{:else if tab === 'Requests' && opened}
+  <RequestView id={opened} owner back={() => router.back('/server?tab=Requests')} />
+{:else if tab === 'Requests' && view === 'settings'}
+  <div><button type="button" class="f" style="display:inline-flex;align-items:center;gap:8px" onclick={() => router.back('/server?tab=Requests')}><Icon name="back" size={20} />All requests</button></div>
+  <section class="sec"><h2>Settings for requests</h2>{#if s}<div>
+    <Switch title="Approve requests by themselves" sub="Off: you decide each one. On: members’ requests go straight ahead, up to 50 songs a week for each person, and still appear here." on={s.autoApprove} set={(v) => act(() => put('/server', { autoApprove: v }))} />
     <Switch title="List the songs of links" sub="Reads song names, artists, lengths and cover pictures from the public pages of Spotify and YouTube Music. No music is taken. These pages are not official services: they can stop working, and the terms of Spotify and YouTube may not allow it." on={s.linkSongs} set={(v) => act(() => put('/server', { linkSongs: v }))} />
-    <Downloads {folders} changed={load} /></div>{/if}
-  <section class="sec"><h2>Waiting for you</h2>{#if !waiting.length}<p class="soft">Nothing is waiting.</p>{/if}<ol class="cards">{#each waiting as r (r.id)}<li class="panel">{@render face(r.by)}<span style="flex:1;min-width:200px"><b>{r.name}</b><span class="small soft" style="display:block">{r.by} · {r.source} · {many(r.total, 'song')}, {r.here} already here</span></span><button type="button" class="f" onclick={() => songs(r)}>See songs</button><button type="button" class="f solid" onclick={() => act(() => post(`/requests/${r.id}/approve`), 'Approved')}>Approve</button><button type="button" class="f" onclick={() => (over.ask = { title: `Decline “${r.name}”?`, field: `Tell ${r.by} why (you can leave this empty)`, button: 'Decline', run: async (v) => { await post(`/requests/${r.id}/decline`, { reason: v }); load() } })}>Decline</button></li>{/each}</ol></section>
-  <section class="sec"><h2>Needs files</h2><p class="soft">{coming ? `${many(coming, 'song')} ${coming === 1 ? 'is' : 'are'} being downloaded. ` : ''}{missing - coming ? `${many(missing - coming, 'song')} in ${many(needs.length, 'approved request')} ${missing - coming === 1 ? 'waits' : 'wait'} for a file.` : coming ? '' : 'No approved request is waiting for a file.'} Use music you have the right to use, such as bought songs or your own CDs.</p>
-    <ol class="cards">{#each needs as r (r.id)}<li class="panel"><Mosaic covers={r.covers} size={56} /><span style="flex:1;min-width:200px"><b>{r.name}</b><span class="small soft" style="display:block">{r.by} · {r.here} of {r.total} ready{r.coming ? ` · ${r.coming} being downloaded` : ''}</span></span><button type="button" class="f" onclick={() => songs(r)}>See {many(r.missing.length, 'song')}</button></li>{/each}</ol>
-    {#if folders.length}<label class="drop" class:hot ondragover={(e) => { e.preventDefault(); hot = true }} ondragleave={() => (hot = false)} ondrop={(e) => { e.preventDefault(); hot = false; files(e.dataTransfer?.files) }}><Icon name="into" size={30} /><span style="flex:1;min-width:220px"><b style="font-size:17px">{sending ? 'Adding…' : 'Drop music files here, or choose them'}</b><span class="small soft" style="display:block">Grooly puts each song under Artist and Album, and completes the requests waiting for it. It never replaces a file.</span></span><span class="p" aria-hidden="true">Choose files</span><input class="hid" type="file" multiple accept="audio/*,.flac,.m4a,.opus,.wma" disabled={sending} onchange={(e) => { files(e.currentTarget.files); }}></label>
-      {#if folders.length > 1}<label class="row small">Put new music in<select class="in" style="height:44px;width:auto;max-width:100%" bind:value={target}>{#each folders as f}<option value={f.id}>{f.path}</option>{/each}</select></label>{/if}{:else}<p class="soft">Add a music folder first.</p>{/if}
+    <Downloads {folders} changed={load} /></div>{/if}</section>
+{:else if tab === 'Requests'}
+  <Requests {requests} changed={load} />
+  <section class="sec"><h2>Add your own files</h2><p class="soft">{files_ ? `${many(files_, 'requested song')} could use a file from you. ` : ''}Use music you have the right to use, such as bought songs or your own CDs.</p>
+    {#if folders.length}<label class="drop" class:hot ondragover={(e) => { e.preventDefault(); hot = true }} ondragleave={() => (hot = false)} ondrop={(e) => { e.preventDefault(); hot = false; files(e.dataTransfer?.files) }}><Icon name="into" size={30} /><span style="flex:1;min-width:220px"><b style="font-size:17px">{sending ? 'Adding…' : 'Drop music files here, or choose them'}</b><span class="small soft" style="display:block">Grooly names each file, and completes the requests waiting for it. It never replaces a file.</span></span><span class="p" aria-hidden="true">Choose files</span><input class="hid" type="file" multiple accept="audio/*,.flac,.m4a,.opus,.wma" disabled={sending} onchange={(e) => { files(e.currentTarget.files); }}></label>
+      {#if folders.length > 1}<label class="row small">Put new music in<select class="in" style="height:44px;width:auto;max-width:100%" bind:value={target}><option value="">The folder for new songs</option>{#each folders as f}<option value={f.id}>{f.path}</option>{/each}</select></label>{/if}{:else}<p class="soft">Add a music folder first.</p>{/if}
     {#if added.length}<ul class="list" role="status">{#each added as a}<li class="r"><Icon name={a.error ? 'x' : 'check'} /><span style="min-width:0"><b class="cut" style="display:block">{a.error ? a.name : a.title}</b><span class="small" class:err={!!a.error} class:soft={!a.error}>{a.error || a.by}</span></span></li>{/each}</ul>{/if}</section>
-  {#if lately.length}<section class="sec"><h2>Lately</h2><ol class="list">{#each lately as r (r.id)}<li class="r"><Mosaic covers={r.covers} /><span style="flex:1;min-width:0"><b class="cut" style="display:block">{r.name}</b><span class="small soft">{r.by} · {many(r.total, 'song')} · {day(r.created)}{r.auto ? ' · approved by itself' : ''}</span></span><span class="num">{r.state === 'ready' ? 'Ready' : 'Declined'}</span></li>{/each}</ol></section>{/if}
 {:else if tab === 'Folders'}
   <div class="two"><section class="sec"><h2>Your folders</h2>{#if !folders.length}<p class="soft">None yet. Add the first one here.</p>{/if}<ul class="cards">{#each folders as f (f.id)}<li class="panel"><Icon name="folder" size={30} /><span style="flex:1;min-width:200px"><b style="overflow-wrap:anywhere">{f.path}</b><span class="small soft" style="display:block">{f.scanned ? many(f.songs, 'file') : 'Being read for the first time'}{f.missing ? ` · ${f.missing} missing` : ''}</span></span>
     <label><span class="hid">Language of this folder</span><select class="in" style="height:44px" value={f.lang} onchange={(e) => act(() => put('/folders/' + f.id, { lang: e.currentTarget.value }), 'Saved')}>{#each languages as l}<option value={l}>{l || 'Mixed languages'}</option>{/each}</select></label>

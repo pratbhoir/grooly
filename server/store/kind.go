@@ -73,6 +73,9 @@ var (
 	whole = map[string]bool{"tylerthecreator": true, "earthwindfire": true, "crosbystillsnash": true, "crosbystillsnashyoung": true, "emersonlakepalmer": true, "bloodsweattears": true, "peterpaulandmary": true}
 )
 
+// MainArtist is the first one named, as in "A" of "A, B feat. C".
+func MainArtist(shown string) string { return split(shown)[0] }
+
 // split separates "A, B feat. C" into its artists. The first one leads.
 func split(shown string, lists ...[]string) []string {
 	var l []string

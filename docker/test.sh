@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tries a Grooly image the way a new user would: with compose.yaml, from the first start to a song,
-# and then on the computer's own network, on another port, with compose.host.yaml.
+# and then on the computer's own network, on another port, with compose.host.yaml and a folder for requests.
 #   docker/test.sh IMAGE
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -104,9 +104,10 @@ password=$(docker exec grooly grooly -reset-password Test | sed -n 's/^New passw
 [ -n "$password" ] || fail "no new password"
 ok "stops cleanly, and a new container keeps accounts and library"
 
-# As the documentation says to: both files beside a .env that names them.
-mkdir "$work/host" && cp compose.yaml compose.host.yaml "$work/host/"
-echo "COMPOSE_FILE=compose.yaml:compose.host.yaml" > "$work/host/.env"
+# As the documentation says to: the files beside a .env that names them.
+mkdir "$work/host" "$work/requests" && chmod 777 "$work/requests"
+cp compose.yaml compose.host.yaml compose.requests.yaml "$work/host/"
+printf '%s\n' "COMPOSE_FILE=compose.yaml:compose.host.yaml:compose.requests.yaml" "REQUESTS=$work/requests" > "$work/host/.env"
 there=$((PORT + 1))
 (cd "$work/host" && PORT=$there docker compose up -d --force-recreate)
 healthy
@@ -119,4 +120,9 @@ token=$(call -d "{\"name\":\"Test\",\"password\":\"$password\"}" "$at/signin" | 
 [ "$(call "$at/songs?limit=5" | jq -r '.[0].id')" = "$song" ] || fail "the library was lost on the computer's network"
 call "$at/speakers" | jq -e '.speakers | type == "array"' >/dev/null || fail "no list of speakers"
 ok "runs on the computer's network, on the port that was chosen"
+
+got=$(call -X PUT -d '{"on":true,"apart":"/requests"}' "$at/downloads")
+jq -e '.on and .problem == "" and .names == "artist" and .tree == "none"' >/dev/null <<<"$got" || fail "the folder for requests does not work: $got"
+call -X PUT -d '{"on":false}' "$at/downloads" >/dev/null
+ok "keeps requested songs in a folder of their own, while the music stays read-only"
 echo "All good. $(docker image inspect -f '{{.Size}}' "$image" | awk '{printf "Image size: %.0f MB", $1 / 1e6}')"

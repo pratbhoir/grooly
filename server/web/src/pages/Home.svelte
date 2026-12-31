@@ -22,7 +22,7 @@
       const [a, n, ar, hist, of, rq] = await Promise.all([get<Auto[]>('/autos?tz=' + tz()), get<Album[]>('/albums?by=new&limit=14'), get<Artist[]>('/artists?by=songs&limit=6'),
         me.guest ? [] : get<Play[]>('/history?limit=80'), me.guest ? [] : get<Song[]>('/songs?by=plays&limit=8'), me.owner ? get<Request[]>('/requests') : []])
       autos = a; fresh = n; artists = ar; often = of
-      waiting = rq.filter((r) => r.state === 'asked').length
+      waiting = rq.filter((r) => !r.archived && (r.state === 'asked' || r.new || r.reported)).length
       const seen = new Set<string>()
       recent = hist.map((p) => p.song).filter((s) => s.playable && !seen.has(s.albumId) && seen.add(s.albumId)).slice(0, 7).map((s) => ({ id: s.albumId, name: s.album, artist: s.artist, artistId: s.artistId, year: s.year, songs: 0, liked: false }))
       ready = true
