@@ -41,7 +41,7 @@ func TestHomeStages(t *testing.T) {
 		if h.Stage != want {
 			t.Fatalf("the stage is %s, not %s: %+v", h.Stage, want, h)
 		}
-		if (h.Growing || h.Soon) && want != "start" {
+		if h.Growing && want != "start" {
 			t.Fatal("mixes are promised at stage", want)
 		}
 		return h
@@ -63,28 +63,28 @@ func TestHomeStages(t *testing.T) {
 
 	play(u, all[0], now.Add(-time.Hour))
 	h := is(u, true, now, "start")
-	if !h.Growing || h.Soon || h.Plays != 1 || h.By != 1 || h.Last == nil || h.Last.Song.ID != all[0].ID || len(h.Recent) != 1 {
+	if !h.Growing || h.Plays != 1 || h.By != 1 || h.Last == nil || h.Last.Song.ID != all[0].ID || len(h.Recent) != 1 {
 		t.Fatalf("%+v", h)
 	}
 	is(u, false, now, "off")
 	is(u, true, now.AddDate(0, 0, 91), "away")
 
-	// Enough today is not enough before midnight.
+	// The first mix is there with the play that makes it enough, not the day after.
 	by := func(n int) Song {
 		return all[slices.IndexFunc(all, func(x Song) bool { return x.Artist == fmt.Sprintf("Artist %d", n) })]
 	}
 	for i := range 28 {
 		play(u, by(i%4), now.Add(-time.Duration(i)*time.Minute))
 	}
-	if h = is(u, true, now, "start"); h.Plays != 29 || h.Soon || h.NeedPlays != 30 || h.NeedArtists != 5 {
+	if h = is(u, true, now, "start"); h.Plays != 29 || !h.Growing || h.NeedPlays != 30 || h.NeedArtists != 5 {
 		t.Fatalf("%+v", h)
 	}
 	play(u, by(0), now)
-	if h = is(u, true, now, "start"); h.Plays != 30 || h.By != 4 || h.Soon {
+	if h = is(u, true, now, "start"); h.Plays != 30 || h.By != 4 || !h.Growing {
 		t.Fatalf("30 plays of 4 artists: %+v", h)
 	}
 	play(u, by(4), now)
-	if h = is(u, true, now, "start"); !h.Soon || !h.Growing {
+	if h = is(u, true, now, "regular"); h.Growing || h.Plays != 31 || h.By != 5 {
 		t.Fatalf("%+v", h)
 	}
 	is(u, true, now.AddDate(0, 0, 1), "regular")
@@ -331,4 +331,85 @@ func TestCardsCloseOnceTheyAreDone(t *testing.T) {
 	no(t, l.upgrade())
 	no(t, l.upgrade())
 	closed(other, "bring", "phone")
+}
+
+// The first mix comes with the 30th play, without waiting for the lists to be made again, and holds still for the day.
+func TestFirstMixComesAtOnce(t *testing.T) {
+	l := newLib(t)
+	u, other := l.user("U", "member"), l.user("O", "member")
+	all := l.fill(12, 8)
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	// Each artist in turn, and then other songs of theirs.
+	of := map[string][]Song{}
+	for _, x := range all {
+		of[x.Artist] = append(of[x.Artist], x)
+	}
+	song := func(i int) Song { return of[fmt.Sprintf("Artist %d", i%12)][i/12%8] }
+	play := func(i int, at time.Time) {
+		t.Helper()
+		no(t, l.Played(u.ID, song(i).ID, at.UnixMilli(), song(i).Ms, "Web"))
+	}
+	mixes := func(who User, at time.Time) (out []Auto) {
+		t.Helper()
+		autos, err := l.Autos(who.ID, at)
+		no(t, err)
+		for _, a := range autos {
+			if a.mix() {
+				out = append(out, a)
+			}
+		}
+		return
+	}
+	look := func(m []Auto) (out string) {
+		for _, a := range m {
+			out += a.Key + a.Sub
+			for _, x := range a.Songs {
+				out += fmt.Sprint(" ", x.ID, x.Why)
+			}
+		}
+		return
+	}
+	for i := range 20 { // on two days
+		play(i, now.AddDate(0, 0, -1).Add(time.Duration(i)*time.Minute))
+	}
+	for i := range 9 {
+		play(i, now.Add(time.Duration(i)*time.Minute))
+	}
+	if len(mixes(u, now.Add(10*time.Minute))) != 0 {
+		t.Fatal("a mix after 29 plays")
+	}
+	play(9, now.Add(10*time.Minute))
+	at := now.Add(11 * time.Minute)
+	first := mixes(u, at) // the lists were made a minute ago
+	if len(first) != 1 || first[0].Count < 20 {
+		t.Fatal(len(first), "mixes after 30 plays")
+	}
+	if h, err := l.Home(u, true, at); err != nil || h.Stage != "regular" || h.Growing {
+		t.Fatalf("%+v %v", h, err)
+	}
+	if len(mixes(other, at)) != 0 {
+		t.Fatal("somebody else has a mix")
+	}
+
+	// 90 more plays today, songs of the mix among them: the same mix until midnight, then three.
+	for i := range 90 {
+		x := first[0].Songs[i%len(first[0].Songs)]
+		if i%2 == 0 {
+			x = song(i)
+		}
+		no(t, l.Played(u.ID, x.ID, at.Add(time.Duration(i)*time.Minute).UnixMilli(), x.Ms, "Web"))
+	}
+	l.auto.clear()
+	if got := mixes(u, now.Add(11*time.Hour)); look(got) != look(first) {
+		t.Fatalf("the mix changed during the day:\n%s\n%s", look(first), look(got))
+	}
+	next := mixes(u, now.AddDate(0, 0, 1))
+	if len(next) != 3 || look(next[:1]) == look(first) {
+		t.Fatal(len(next), "mixes the day after")
+	}
+	l.auto.clear()
+	no(t, l.Played(u.ID, all[5].ID, now.AddDate(0, 0, 1).UnixMilli(), all[5].Ms, "Web"))
+	if got := mixes(u, now.AddDate(0, 0, 1).Add(time.Hour)); look(got) != look(next) {
+		t.Fatal("a play changed the mixes of a regular listener")
+	}
 }

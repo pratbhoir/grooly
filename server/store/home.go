@@ -85,7 +85,6 @@ type Home struct {
 	Recent      []Recent  `json:"recent"`
 	Last        *LastPlay `json:"last,omitempty"`
 	Growing     bool      `json:"growing"` // mixes are possible, and not there yet
-	Soon        bool      `json:"soon"`    // enough was played: they start tomorrow
 	Plays       int       `json:"plays"`
 	By          int       `json:"by"` // artists played
 	NeedPlays   int       `json:"needPlays"`
@@ -123,24 +122,17 @@ func (s *Store) Home(u User, keeps bool, now time.Time) (h Home, err error) {
 	if h.Recent, h.Last, err = s.recent(uid, autos, 7); err != nil {
 		return
 	}
-	// The same rules as for making the mixes: only plays from before this morning count for today's.
-	var ever, before, lately bool
-	morning := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).UnixMilli()
-	edge := now.UnixMilli() - mixDays*dayMs
-	if err = s.r.QueryRow("select exists(select 1 from play where user_id=?1 and counted=1),exists(select 1 from play where user_id=?1 and counted=1 and at>=?2)", uid, edge).Scan(&ever, &lately); err != nil {
+	plays, _, err := s.mixPlays(uid, now)
+	if err != nil {
 		return
 	}
-	enough := "select count(*),count(distinct s.artist_id) from play p join song s on s.id=p.song_id where p.user_id=? and p.counted=1 and p.at>=? and p.at<? and " + see
-	var n, by int
-	if err = s.r.QueryRow(enough, uid, edge, morning).Scan(&n, &by); err != nil {
-		return
-	}
-	before = mixesFor(n, by) > 0
-	if err = s.r.QueryRow(enough, uid, edge, int64(1)<<60).Scan(&h.Plays, &h.By); err != nil {
+	h.Plays, h.By = len(plays), artistsOf(plays)
+	var ever, lately bool
+	if err = s.r.QueryRow("select exists(select 1 from play where user_id=?1 and counted=1),exists(select 1 from play where user_id=?1 and counted=1 and at>=?2)", uid, now.UnixMilli()-mixDays*dayMs).Scan(&ever, &lately); err != nil {
 		return
 	}
 	switch {
-	case slices.ContainsFunc(autos, func(a Auto) bool { return len(a.Key) == 4 && a.Key[:3] == "mix" }):
+	case slices.ContainsFunc(autos, Auto.mix):
 		h.Stage = "regular"
 	case !keeps:
 		h.Stage = "off"
@@ -151,8 +143,7 @@ func (s *Store) Home(u User, keeps bool, now time.Time) (h Home, err error) {
 	default:
 		h.Stage = "start"
 		// Where enough was played and there is still no mix, the library is too small for one: promise nothing.
-		h.Growing = artists >= h.NeedArtists && room >= mixLeast && !before
-		h.Soon = h.Growing && mixesFor(h.Plays, h.By) > 0
+		h.Growing = artists >= h.NeedArtists && room >= mixLeast && mixesFor(h.Plays, h.By) == 0
 	}
 	return
 }

@@ -38,7 +38,12 @@
     const id = player.song?.id
     if (id === before) return
     before = id
-    const t = setTimeout(async () => { h = await info().catch(() => h) }, 1200)
+    const t = setTimeout(async () => {
+      const i = await info().catch(() => h)
+      // The first mix takes the place of the card at once, so both change together.
+      if (i?.stage === 'regular' && h?.stage !== 'regular') autos = await made().catch(() => autos)
+      h = i
+    }, 1200)
     return () => clearTimeout(t)
   })
 

@@ -11,9 +11,12 @@
 - **Tracked playlists:** songs added to a playlist later are asked for or downloaded too. Off until somebody asks for it.
 - **Casting from the web player** to Google Cast speakers, speaker groups and TVs.
 - **Song details:** see and correct them, find details and covers online, and save them in MP3, FLAC, M4A and Opus files.
-- **A home page that grows with you,** on the web and the phone. The first mix starts after 30 plays from 5 artists.
+- **A home page that grows with you,** on the web and the phone. The first mix appears right after 30 plays from
+  5 artists.
 - **Lyrics in English letters** for many more scripts.
 - **Android:** double tap to favourite, requests, song details, and the new home page.
+- **Android, without a network:** the next songs of the queue and the last ones played stay on the phone, so music goes on
+  when the connection drops. Automatic downloads can keep the most played songs, favourites and mixes there too.
 
 **Changed**
 

@@ -185,7 +185,7 @@ folder with `:ro` in the command above.
 <summary><b>How soon do my mixes start?</b></summary>
 <br>
 
-The day after about 30 plays from 5 artists. More mixes join as you listen.
+Right after about 30 plays from 5 artists. They change every day, and more mixes join as you listen.
 
 </details>
 

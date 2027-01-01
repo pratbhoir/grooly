@@ -46,7 +46,7 @@ class HomeInfo {
   final Track? last;
   final DateTime? lastAt;
 
-  /// Mixes are on their way, or start tomorrow.
+  /// Mixes are on their way. Servers before the first mix came at once also say [soon]: it starts tomorrow.
   final bool growing, soon;
 
   /// Plays so far, the artists they are from, and how many of each the mixes need.

@@ -21,6 +21,9 @@ func (s *Store) Played(uid, song, at, heard int64, device string, from ...Source
 	}
 	heard = max(heard, 0)
 	counted := Counts(heard, x.Ms)
+	if counted {
+		defer s.auto.played(uid)
+	}
 	return s.tx(func(tx *sql.Tx) error {
 		made, err := tx.Exec("insert into play(user_id,song_id,at,ms,counted,device) values(?,?,?,?,?,?)", uid, song, at, heard, counted, device)
 		if err != nil || !counted {

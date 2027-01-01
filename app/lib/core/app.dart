@@ -485,8 +485,9 @@ final homeProvider = FutureProvider<List<HomeRow>>((ref) async {
   ref.watch(reachableProvider);
   ref.watch(sessionProvider.select((s) => s?.base));
   final api = ref.watch(appProvider).api;
-  // Asked for again only when the server turns out to be another kind, not after every play.
-  return api.home(yours: await ref.watch(homeInfoProvider.selectAsync((h) => h != null)));
+  // Asked for again only when the server turns out to be another kind or the first mix is there, not after every play.
+  final (known, _) = await ref.watch(homeInfoProvider.selectAsync((h) => (h != null, h?.stage == Stage.regular)));
+  return api.home(yours: known);
 });
 final albumProvider = FutureProvider.autoDispose.family<AlbumPage, String>((ref, id) {
   ref.watch(libraryProvider);

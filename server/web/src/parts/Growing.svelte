@@ -5,7 +5,7 @@
   const bars = $derived([['Plays', h.plays, h.needPlays], ['Artists', h.by, h.needArtists]] as const)
 </script>
 
-<section class="panel grow"><div><h2>{h.soon ? 'Ready. Your mixes can start tomorrow.' : 'Your own mixes are on the way'}</h2><p class="soft">{h.soon ? 'Grooly makes them overnight from what you play.' : `They can start the day after about ${h.needPlays} plays from ${h.needArtists} artists. Songs you play in the phone app count too.`}</p></div>
+<section class="panel grow"><div><h2>Your own mixes are on the way</h2><p class="soft">The first one appears here after about {h.needPlays} plays from {h.needArtists} artists. Songs you play in the phone app count too.</p></div>
   <div class="bars">{#each bars as [name, n, need]}{@const v = Math.min(n, need)}
     <div><p class="row two-ends"><span>{name}</span><span>{v} of {need}</span></p><span class="track" role="progressbar" aria-label={name} aria-valuemin="0" aria-valuemax={need} aria-valuenow={v}><span style="width:{(100 * v) / need}%"></span></span></div>{/each}</div></section>
 

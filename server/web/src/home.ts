@@ -7,7 +7,7 @@ export type Tip = 'pick' | 'bring' | 'phone'
 export type Stage = 'empty' | 'guest' | 'regular' | 'off' | 'new' | 'away' | 'start'
 export type HomeInfo = {
   stage: Stage; songs: number; favourites: number; artists: number; closed: Tip[]; recent: Recent[]; last?: { at: number; song: Song }
-  growing: boolean; soon: boolean; plays: number; by: number; needPlays: number; needArtists: number; scanning: boolean; links: boolean
+  growing: boolean; plays: number; by: number; needPlays: number; needArtists: number; scanning: boolean; links: boolean
 }
 export type Part = 'top' | 'grow' | 'recent' | 'lists' | 'two' | 'tips' | 'fresh'
 

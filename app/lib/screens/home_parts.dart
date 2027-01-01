@@ -295,7 +295,7 @@ class Growing extends StatelessWidget {
         Text(
           home.soon
               ? 'Grooly makes them overnight from what you play.'
-              : 'They can start the day after about ${home.needPlays} plays from ${home.needArtists} artists.',
+              : 'The first one appears here after about ${home.needPlays} plays from ${home.needArtists} artists.',
           style: Type.second,
         ),
         const SizedBox(height: 14),

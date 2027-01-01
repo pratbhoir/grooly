@@ -96,8 +96,10 @@ void main() {
       expect(find.text('From a newer server'), findsNothing);
 
       // Regular: mixes first, as bars.
+      // The first mix is there after a play: it takes the place of the card without anybody asking.
       await h.demo('/demo/mixes?on=2');
-      await stage(3);
+      await h.demo('/demo/home?on=3');
+      h.app.plays.counted.value++;
       await h.until(find.text('Made for you'), 'the mixes');
       expect(y('Made for you'), lessThan(y('Recently played')));
       expect(find.byType(BarsArt), findsWidgets);
@@ -185,6 +187,10 @@ void main() {
       await h.demo('/demo/home?on=0');
       h.app.library.value++;
       await h.until(find.text('Jump back in'), 'the page for older servers');
+      // The rows from before stay until the new ones are here.
+      for (var i = 0; i < 40 && find.byType(BarsArt).evaluate().isNotEmpty; i++) {
+        await h.wait(100);
+      }
       expect(find.byType(BarsArt), findsNothing);
       expect(ProviderScope.containerOf(tester.element(find.text('Jump back in'))).read(homeProvider).value, isA<List<HomeRow>>());
     }),

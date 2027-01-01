@@ -51,6 +51,20 @@ func (c *autoCache) keep(uid int64, d autoDay, turn int) {
 	c.made[uid] = d
 }
 
+// played makes the lists of somebody without mixes again at once, since the first one may be due.
+// Everybody else's hold still.
+func (c *autoCache) played(uid int64) {
+	c.Lock()
+	defer c.Unlock()
+	if !slices.ContainsFunc(c.made[uid].l, Auto.mix) {
+		delete(c.made, uid)
+		c.turns++
+	}
+}
+
+// mix says whether this is one of the mixes made from what somebody plays.
+func (a Auto) mix() bool { return len(a.Key) == 4 && a.Key[:3] == "mix" }
+
 const dayMs = int64(24 * time.Hour / time.Millisecond)
 
 // Autos makes a person's automatic playlists. Lists of plays are refreshed every
@@ -121,19 +135,13 @@ func (s *Store) makeAutos(uid int64, now time.Time, day string) (out []Auto, err
 	}
 	out = []Auto{}
 
-	// Songs people play, with the first moment of the day as the edge, so mixes hold still.
-	morning := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).UnixMilli()
-	plays, err := list(s.r, func(r *sql.Rows, p *sat) error { return r.Scan(&p.at, &p.song, &p.artist) },
-		"select p.at,p.song_id,s.artist_id from play p join song s on s.id=p.song_id where p.user_id=? and p.counted=1 and p.at>=? and p.at<? and "+can(uid)+" order by p.at", uid, ms-mixDays*dayMs, morning)
+	plays, edge, err := s.mixPlays(uid, now)
 	if err != nil {
 		return nil, err
 	}
-	by := map[int64]bool{}
-	for _, p := range plays {
-		by[p.artist] = true
-	}
-	for most := mixesFor(len(plays), len(by)); most > 0; most-- {
-		mixes, err := s.mixes(uid, plays, morning, day, most)
+	plays = slices.DeleteFunc(plays, func(p sat) bool { return p.at >= edge })
+	for most := mixesFor(len(plays), artistsOf(plays)); most > 0; most-- {
+		mixes, err := s.mixes(uid, plays, edge, day, most)
 		if err != nil {
 			return nil, err
 		}
@@ -343,6 +351,35 @@ func spread(l []Song, n, each int) []Song {
 	return out
 }
 
+// mixPlays lists what somebody played lately, oldest first, and the moment up to which today's mixes go by it.
+// That is the start of the day, so that mixes hold still. On the day when enough was played for the
+// first one, it is that very moment, so that nobody has to wait for the next day.
+func (s *Store) mixPlays(uid int64, now time.Time) (plays []sat, edge int64, err error) {
+	edge = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).UnixMilli()
+	plays, err = list(s.r, func(r *sql.Rows, p *sat) error { return r.Scan(&p.at, &p.song, &p.artist) },
+		"select p.at,p.song_id,s.artist_id from play p join song s on s.id=p.song_id where p.user_id=? and p.counted=1 and p.at>=? and "+can(uid)+" order by p.at,p.id", uid, edge-mixDays*dayMs)
+	by := map[int64]bool{}
+	for i, p := range plays {
+		if p.at >= edge && mixesFor(i, len(by)) > 0 {
+			break // enough before today
+		}
+		by[p.artist] = true
+		if p.at >= edge && mixesFor(i+1, len(by)) > 0 {
+			edge = p.at + 1
+			break
+		}
+	}
+	return
+}
+
+func artistsOf(plays []sat) int {
+	by := map[int64]bool{}
+	for _, p := range plays {
+		by[p.artist] = true
+	}
+	return len(by)
+}
+
 type mix struct {
 	names string
 	songs []Song
@@ -398,6 +435,18 @@ func (s *Store) mixes(uid int64, plays []sat, now int64, day string, most int) (
 		}
 		return n
 	}
+	// What was played since then does not count yet, or songs would come and go while somebody listens.
+	type laterPlays struct{ song, plays, last int64 }
+	later, err := list(s.r, func(r *sql.Rows, x *laterPlays) error { return r.Scan(&x.song, &x.plays, &x.last) },
+		`select song_id,sum(at>=?2),coalesce(max(case when at<?2 then at end),0) from play where user_id=?1 and counted=1
+		and song_id in (select song_id from play where user_id=?1 and counted=1 and at>=?2) group by 1`, uid, now)
+	if err != nil {
+		return nil, err
+	}
+	after := map[int64]laterPlays{}
+	for _, x := range later {
+		after[x.song] = x
+	}
 	used := map[int64]bool{}
 	var out []mix
 	size := min(10, max(4, len(played)/most))
@@ -431,26 +480,32 @@ func (s *Store) mixes(uid int64, plays []sat, now int64, day string, most int) (
 		r := rand.New(rand.NewPCG(uint64(uid), uint64(seed(uid, day, "mix"+strconv.Itoa(len(out))))))
 		var known, back, fresh []Song
 		at := time.UnixMilli(now)
+		heard := map[int64]int{}
 		for _, x := range shuffleTop(all, r) {
+			n, last := x.Plays, x.Last
+			if l, ok := after[x.ID]; ok {
+				n, last = max(0, n-int(l.plays)), l.last
+			}
+			heard[x.ID] = n
 			switch {
-			case x.Plays == 0:
+			case n == 0:
 				x.Why = "New to you"
 				if score[x.ArtistID] > 0 {
 					x.Why = "You play " + x.Artist + ", but not this one yet"
 				}
 				fresh = append(fresh, x)
-			case x.Last < now-30*dayMs:
-				x.Why = since(x.Last, at)
+			case last < now-30*dayMs:
+				x.Why = since(last, at)
 				back = append(back, x)
 			default:
-				x.Why = times(x.Plays)
+				x.Why = times(n)
 				known = append(known, x)
 			}
 		}
 		// Weighted order: often-played songs first, but never the same order twice.
 		weight := map[int64]float64{}
 		for _, x := range known {
-			weight[x.ID] = r.Float64() * float64(1+min(x.Plays, 20))
+			weight[x.ID] = r.Float64() * float64(1+min(heard[x.ID], 20))
 		}
 		slices.SortFunc(known, func(a, b Song) int { return cmp.Compare(weight[b.ID], weight[a.ID]) })
 		take := slices.Concat(spread(known, 30, mixEach), spread(back, 13, mixEach), spread(fresh, 7, 2))
