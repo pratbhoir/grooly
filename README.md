@@ -29,6 +29,10 @@
 
 <img src="docs/pictures/hero.webp" width="100%" alt="Grooly in a browser and on an Android phone. The browser plays Harbour Lights, with mixes made for the listener below it.">
 
+**Watch the one-minute demo** (voice: [elevenlabs.io](https://elevenlabs.io))
+
+https://github.com/user-attachments/assets/1107b147-97a4-4e7e-b59a-63b967956eac
+
 ## Quick start
 
 You need [Docker](https://docs.docker.com/get-docker/) and a folder with music.
