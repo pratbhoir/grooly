@@ -97,6 +97,21 @@ void main() {
 
       await h.press(find.text('Search').last, 'Search tab');
       await h.shot('15-search');
+      // The keyboard stays open when the first results come, and when the text is cleared.
+      await tester.showKeyboard(find.byType(TextField));
+      final box = tester.state(find.byType(EditableText));
+      void typing(String when) {
+        expect(tester.state(find.byType(EditableText)), same(box), reason: 'the text box was made anew $when');
+        expect(tester.testTextInput.isVisible, isTrue, reason: 'the keyboard closed $when');
+      }
+
+      tester.testTextInput.enterText('m');
+      await h.until(find.text('Songs'), 'results for one letter');
+      await h.wait(400);
+      typing('after the first letter');
+      await tester.tap(find.byTooltip('Clear'));
+      await h.wait(400);
+      typing('after clearing');
       await tester.enterText(find.byType(TextField), 'mara');
       await h.until(find.text('Songs'), 'results');
       await h.wait(1200);

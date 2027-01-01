@@ -90,6 +90,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                 child: Semantics(header: true, child: const Text('Search', style: Type.page)),
               ),
             Padding(
+              // Keeps the text box, and so the keyboard, when the title above it comes and goes.
+              key: const ValueKey('box'),
               padding: const EdgeInsets.fromLTRB(gutter, 8, gutter, 8),
               child: TextField(
                 controller: _text,
