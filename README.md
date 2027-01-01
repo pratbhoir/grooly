@@ -148,7 +148,7 @@ playing after you close the page.
 
 ## Android app
 
-<img src="docs/pictures/phones.webp" width="100%" alt="The Android app: home, an album, now playing, and downloads.">
+<img src="docs/pictures/phones.webp" width="100%" alt="The Android app: home, an album, now playing, and music kept on the phone automatically.">
 
 Scan a code in the web player and you are signed in. Download albums or whole playlists for the road, play the music
 already on your phone, and share a link to Grooly straight from the Spotify or YouTube app.
