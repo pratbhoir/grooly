@@ -12,8 +12,10 @@ import 'core/models.dart';
 import 'core/requests.dart';
 import 'core/session.dart';
 import 'core/theme.dart';
+import 'downloads/shelf.dart';
 import 'screens/album.dart';
 import 'screens/artist.dart';
+import 'screens/automatic.dart';
 import 'screens/checks.dart';
 import 'screens/connect.dart';
 import 'screens/scan_code.dart';
@@ -100,6 +102,7 @@ GoRouter buildRouter(App app) {
           path: 'request/:id',
           builder: (_, s) => RequestScreen(s.pathParameters['id']!, review: s.uri.queryParameters['review'] == '1'),
         ),
+        GoRoute(path: 'kept/:kind', builder: (_, s) => KeptScreen(ShelfKind.values.asNameMap()[s.pathParameters['kind']] ?? ShelfKind.top)),
         GoRoute(path: 'favourites', builder: (_, _) => const FavouritesScreen()),
       ];
 
@@ -127,7 +130,7 @@ GoRouter buildRouter(App app) {
       final connecting = s.uri.path.startsWith('/connect');
       // An expired sign-in still leaves downloads usable, so only a phone with
       // nothing on it is sent to Connect.
-      if (!signedIn && !connecting && app.downloads.value.songs.isEmpty) return '/connect';
+      if (!signedIn && !connecting && app.downloads.value.songs.isEmpty && app.shelf.value.songs.isEmpty) return '/connect';
       if (signedIn && connecting) return '/home';
       return null;
     },
@@ -161,6 +164,7 @@ GoRouter buildRouter(App app) {
         routes: [
           GoRoute(path: 'checks', parentNavigatorKey: root, builder: (_, _) => const ChecksScreen()),
           GoRoute(path: 'playback', parentNavigatorKey: root, builder: (_, _) => const PlaybackScreen()),
+          GoRoute(path: 'automatic', parentNavigatorKey: root, builder: (_, _) => const AutomaticScreen()),
           GoRoute(path: 'quality', parentNavigatorKey: root, builder: (_, _) => const QualityScreen()),
         ],
       ),

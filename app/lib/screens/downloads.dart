@@ -13,6 +13,7 @@ import '../widgets/common.dart';
 import '../widgets/cover.dart';
 import '../widgets/download.dart';
 import '../widgets/rows.dart';
+import '../widgets/shelf.dart';
 import 'library.dart';
 
 /// Rows of songs under way. A folder of hundreds would bury everything below it.
@@ -26,7 +27,10 @@ class DownloadsView extends ConsumerWidget {
     final d = ref.watch(downloadsProvider);
     final app = ref.watch(appProvider);
     final limit = ref.watch(settingsProvider.select((s) => s.limitGb));
-    if (d.songs.isEmpty) return const _Empty();
+    if (d.songs.isEmpty) {
+      final on = ref.watch(settingsProvider.select((s) => s.auto));
+      return ListView(padding: const EdgeInsets.only(bottom: 24), children: [const ShelfSection(), if (!on) const _Empty()]);
+    }
 
     final done = d.done.toList()..sort((a, b) => b.at.compareTo(a.at));
     // Songs under way come first, so what is moving is always in sight.
@@ -70,6 +74,7 @@ class DownloadsView extends ConsumerWidget {
           ]),
         ),
       ),
+      const SliverToBoxAdapter(child: ShelfSection()),
       if (groups.isNotEmpty) ...[
         const SliverToBoxAdapter(child: SectionTitle('Collections', top: 12)),
         SliverList.builder(itemCount: groups.length, itemBuilder: (_, i) => _Group(groups[i])),
@@ -208,13 +213,11 @@ class _Active extends ConsumerWidget {
 class _Empty extends ConsumerWidget {
   const _Empty();
   @override
-  Widget build(BuildContext context, WidgetRef ref) => SingleChildScrollView(
-        child: Message(
-          icon: Icons.download_for_offline_outlined,
-          title: 'Take your music with you',
-          text: 'Download an album, a playlist, a folder or a song, and it plays with its cover and lyrics when your server is out of reach.',
-          action: 'Choose albums',
-          onAction: () => ref.read(libraryFilterProvider.notifier).set(LibraryFilter.albums),
-        ),
+  Widget build(BuildContext context, WidgetRef ref) => Message(
+        icon: Icons.download_for_offline_outlined,
+        title: 'Take your music with you',
+        text: 'Download an album, a playlist, a folder or a song, and it plays with its cover and lyrics when your server is out of reach.',
+        action: 'Choose albums',
+        onAction: () => ref.read(libraryFilterProvider.notifier).set(LibraryFilter.albums),
       );
 }

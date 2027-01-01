@@ -19,6 +19,8 @@ import '../core/phone.dart';
 import '../core/quality.dart';
 import '../core/settings.dart';
 import '../downloads/downloads.dart';
+import '../downloads/shelf.dart';
+import 'ahead.dart';
 import 'apart.dart' as player_apart;
 import 'levels.dart';
 import 'plays.dart';
@@ -102,7 +104,7 @@ class NowPlaying {
 
 /// Owns the queue. Screens, the lock screen and headset buttons all send it commands.
 class GroolyPlayer extends BaseAudioHandler with SeekHandler {
-  GroolyPlayer(this._disk, this._api, this._downloads, this._phone, this._plays, this._journal, this._settings, this._network, this._levels) {
+  GroolyPlayer(this._disk, this._api, this._downloads, this._phone, this._plays, this._journal, this._settings, this._network, this._levels, this._ahead, this._shelf) {
     _wire();
   }
 
@@ -115,6 +117,8 @@ class GroolyPlayer extends BaseAudioHandler with SeekHandler {
   final SettingsStore _settings;
   final Network _network;
   final Levels _levels;
+  final Ahead _ahead;
+  final Shelf _shelf;
 
   /// Even volume, fades and silence.
   late final sound = Sound(
@@ -184,6 +188,9 @@ class GroolyPlayer extends BaseAudioHandler with SeekHandler {
   List<int> _original = const [];
   var _nextId = 1;
   Future<void> _tail = Future.value();
+
+  /// Queue changes that run or wait.
+  var _changes = 0;
   var _editing = 0;
   var _failures = 0;
   var _recovering = false;
@@ -227,7 +234,12 @@ class GroolyPlayer extends BaseAudioHandler with SeekHandler {
       }
     });
     audio.errorStream.listen((e) => unawaited(_failed(e)));
-    _downloads.finished.listen((t) => unawaited(_swapIn(t)));
+    _downloads.finished.listen((t) {
+      _levels.want([t.id]);
+      unawaited(_freshen({t.id}));
+    });
+    _ahead.attach(now: now, playing: playing, waits: busy, casting: () => _deck != null, changed: _freshen);
+    _shelf.attach(now: now, playing: playing, waits: busy, casting: () => _deck != null, busy: () => _ahead.busy, changed: _freshen);
     // Position changes constantly, so it is saved at intervals and when pausing.
     Timer.periodic(const Duration(seconds: 10), (_) {
       if (!playing.value) return;
@@ -337,6 +349,7 @@ class GroolyPlayer extends BaseAudioHandler with SeekHandler {
   /// Runs queue changes one at a time. While one runs, index events are ignored,
   /// because the player reports positions in a list that is still changing.
   Future<void> _edit(Future<void> Function() change) {
+    _changes++;
     final run = _tail.then((_) async {
       _editing++;
       try {
@@ -347,11 +360,25 @@ class GroolyPlayer extends BaseAudioHandler with SeekHandler {
         // Reported through errorStream.
       } finally {
         _editing--;
+        _changes--;
         sound.aim();
+        _agree();
       }
     });
     _tail = run.catchError((Object e) => _journal.add('Queue change failed: $e'));
     return _tail;
+  }
+
+  Timer? _agreeing;
+
+  /// A song that began while the queue was changed went unheard. This catches up with it.
+  void _agree() {
+    _agreeing?.cancel();
+    _agreeing = Timer(const Duration(milliseconds: 600), () {
+      if (_editing > 0 || _deck != null || audio.processingState == ProcessingState.idle) return;
+      final i = audio.currentIndex;
+      if (i != null && i != now.value.index && audio.audioSources.length == now.value.queue.length) _arrive(i);
+    });
   }
 
   AudioSource _sourceOf(Entry e) {
@@ -359,7 +386,7 @@ class GroolyPlayer extends BaseAudioHandler with SeekHandler {
       final id = e.track.id.substring(phoneMark.length);
       return AudioSource.uri(Uri.parse('content://media/external/audio/media/$id'), tag: e);
     }
-    final file = _downloads.fileFor(e.track.id);
+    final file = _file(e.track.id);
     if (file != null) return AudioSource.file(file.path, tag: e);
     final s = _api.session;
     if (s == null) return AudioSource.uri(Uri.parse('http://127.0.0.1:1/${e.track.id}'), tag: e);
@@ -395,7 +422,11 @@ class GroolyPlayer extends BaseAudioHandler with SeekHandler {
   }
 
   /// True when the song plays without the server.
-  bool _here(Track t) => t.onPhone || _downloads.fileFor(t.id) != null;
+  /// A speaker gets songs from the server or the downloads, not from what is kept for the queue.
+  bool _here(Track t) => t.onPhone || (_deck == null ? _file(t.id) : _downloads.fileFor(t.id)) != null;
+
+  /// A download comes first: it has the quality the listener chose.
+  File? _file(String id) => _downloads.fileFor(id) ?? _shelf.fileFor(id) ?? _ahead.fileFor(id);
 
   void _announce() {
     final n = now.value;
@@ -488,14 +519,27 @@ class GroolyPlayer extends BaseAudioHandler with SeekHandler {
       final wanted = _deck?.playing ?? audio.playing;
       final position = this.position;
       _journal.add('Error on "${t.title}" (${t.type})${_deck == null ? '' : ' on the speaker'}: $why');
+      final source = _deck == null && at < audio.audioSources.length ? audio.audioSources[at] : null;
+      final better = source == null ? null : _sourceOf(now.value.queue[at]);
+      if (source is UriAudioSource && better is UriAudioSource && source.uri != better.uri &&
+          (source.uri.isScheme('file') || better.uri.isScheme('file'))) {
+        // Its file has come since it began, or has gone. Goes on where it stopped.
+        return await _restart(at, at == now.value.index ? position : Duration.zero, play: wanted);
+      }
+      if (_deck == null && !t.onPhone && _downloads.fileFor(t.id) == null && (_shelf.has(t.id) || _ahead.has(t.id))) {
+        await (_shelf.has(t.id) ? _shelf.spoiled(t.id) : _ahead.spoiled(t.id));
+        if (await _api.ping()) return await _restart(at, at == now.value.index ? position : Duration.zero, play: wanted);
+      }
       final local = _here(t);
       final reachable = local || await _api.ping();
       if (!reachable) {
-        // Away from home: carry on with the next song that is on the phone.
-        final next = _nextSaved(at);
+        // Away from home: carry on with the next song that is on the phone, or else with the last ones again.
+        final ahead = _nextSaved(at) ?? (wanted ? _more() : null), next = ahead ?? _lastSaved(at);
         problem.value = next == null
             ? 'Can\'t reach your server. Songs on this phone still play.'
-            : 'Can\'t reach your server. Playing songs on this phone.';
+            : ahead == null
+                ? 'Can\'t reach your server. Playing the last songs again.'
+                : 'Can\'t reach your server. Playing songs on this phone.';
         await _restart(next ?? at, next == null ? position : Duration.zero, play: wanted && next != null);
         return;
       }
@@ -516,6 +560,31 @@ class GroolyPlayer extends BaseAudioHandler with SeekHandler {
     return null;
   }
 
+  /// Adds songs that are kept automatically to the end of the queue, and gives the place of the
+  /// first. Null when there are none that are not in the queue already.
+  int? _more() {
+    if (_deck != null) return null;
+    final n = now.value, there = {for (final e in n.queue) e.track.id};
+    final more = [for (final k in _shelf.value.songs.values) if (!there.contains(k.track.id)) k.track]..shuffle();
+    if (more.isEmpty) return null;
+    final entries = [for (final t in more.take(25)) Entry(_nextId++, t)];
+    _original = [..._original, for (final e in entries) e.id];
+    now.value = n.copyWith(queue: [...n.queue, ...entries]);
+    _remember(soon: true);
+    return n.queue.length;
+  }
+
+  /// Where to go back to when nothing after [from] can play: up to ten songs that can.
+  int? _lastSaved(int from) {
+    int? first;
+    for (var i = from - 1, n = 0; i >= 0 && n < Ahead.past; i--) {
+      if (!_here(now.value.queue[i].track)) continue;
+      first = i;
+      n++;
+    }
+    return first;
+  }
+
   /// After an error the player is idle and ignores seeking, so the queue is loaded again.
   Future<void> _restart(int index, Duration position, {required bool play}) async {
     if (_deck != null) {
@@ -528,16 +597,25 @@ class GroolyPlayer extends BaseAudioHandler with SeekHandler {
     if (play) _start();
   }
 
-  /// Uses the file on the phone for a queued song that has just been downloaded.
-  Future<void> _swapIn(Track t) => _edit(() async {
-        _levels.want([t.id]);
-        if (_deck != null) return;
-        for (final (i, e) in now.value.queue.indexed) {
-          if (e.track.id != t.id || i == now.value.index) continue;
-          await audio.insertAudioSource(i + 1, _sourceOf(e));
-          await audio.removeAudioSourceAt(i);
-        }
-      });
+  /// Points queued songs to where they are now: a file that has come, or the server when it went.
+  Future<void> _freshen(Set<String> ids) async {
+    // Not while one song hands over to the next.
+    final length = audio.duration, edge = Duration(seconds: 5 + (_settings.value.fade ? _settings.value.fadeSeconds : 0));
+    if (_deck == null && audio.playing && length != null) {
+      final left = length - audio.position;
+      if (left < edge && left > Duration.zero) await Future<void>.delayed(left + const Duration(seconds: 1));
+    }
+    await _edit(() async {
+      if (_deck != null) return;
+      for (final (i, e) in now.value.queue.indexed) {
+        if (!ids.contains(e.track.id) || i == now.value.index || i == audio.currentIndex || i >= audio.audioSources.length) continue;
+        final have = audio.audioSources[i], want = _sourceOf(e);
+        if (have is UriAudioSource && want is UriAudioSource && have.uri == want.uri) continue;
+        await audio.insertAudioSource(i + 1, want);
+        await audio.removeAudioSourceAt(i);
+      }
+    });
+  }
 
   /// Queued songs carry the old token, so everything but the current song is replaced.
   Future<void> signInChanged() => _edit(() async {
@@ -685,6 +763,11 @@ class GroolyPlayer extends BaseAudioHandler with SeekHandler {
   }
 
   Future<void> _go(int i) async {
+    // The queue may be about to change, and the place of the song with it.
+    final id = now.value.queue[i].id;
+    if (_changes > 0) await _tail;
+    i = now.value.queue.indexWhere((e) => e.id == id);
+    if (i < 0) return;
     sound.settle();
     if (_deck != null) {
       _arrive(i);
@@ -692,7 +775,16 @@ class GroolyPlayer extends BaseAudioHandler with SeekHandler {
     } else if (audio.processingState == ProcessingState.idle) {
       await _restart(i, Duration.zero, play: true);
     } else {
-      await audio.seek(sound.headOf(now.value.queue[i].track), index: i);
+      final move = audio.seek(sound.headOf(now.value.queue[i].track), index: i).then((_) {
+        final at = audio.currentIndex;
+        if (_editing > 0 || at == null || at == now.value.index) return;
+        _arrive(at);
+        sound.arrived();
+      });
+      // A queue change that comes now, as when Wi-Fi ends, has to know the new song.
+      final before = _tail;
+      _tail = move.catchError((Object _) {}).then((_) => before);
+      await move;
       _start();
     }
   }

@@ -349,6 +349,9 @@ class Api {
   Future<List<Track>> folderTracks(String path) async =>
       readSongs(_map(await _json('GET', '/browse', query: {'path': folderQuery(path), 'deep': 1}))['songs']);
 
+  /// The first songs in the order of "plays" or "liked", as they are now.
+  Future<List<Track>> songsBy(String by, int limit) async => readSongs(await _json('GET', '/songs', query: {'by': by, 'limit': limit}));
+
   Future<List<Track>> favorites() async {
     final out = <Track>[];
     while (true) {

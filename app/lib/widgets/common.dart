@@ -196,6 +196,16 @@ class SavedTick extends StatelessWidget {
   );
 }
 
+/// Next to a song that is here by itself, not because somebody downloaded it.
+class KeptMark extends StatelessWidget {
+  const KeptMark({super.key});
+  @override
+  Widget build(BuildContext context) => const Padding(
+    padding: EdgeInsets.only(right: 6),
+    child: Icon(Icons.autorenew_rounded, size: 16, color: Shade.soft, semanticLabel: 'Kept automatically'),
+  );
+}
+
 /// Shows [data], or a calm loading, empty or error state.
 class Loaded<T> extends StatelessWidget {
   const Loaded(this.value, {super.key, required this.data, required this.onRetry, this.loading});
@@ -352,10 +362,12 @@ class ActionBar extends ConsumerWidget {
 /// With the server away, only songs on the phone can play.
 List<Track> playable(WidgetRef ref, List<Track> tracks) {
   if (ref.watch(reachableProvider)) return tracks;
-  final saved = ref.watch(downloadsProvider);
+  ref.watch(downloadsProvider);
+  ref.watch(aheadProvider);
+  ref.watch(shelfProvider);
   return [
     for (final t in tracks)
-      if (t.onPhone || saved.has(t.id)) t,
+      if (ref.read(appProvider).here(t)) t,
   ];
 }
 
@@ -366,7 +378,7 @@ void playFrom(WidgetRef ref, List<Track> tracks, Track t, PlaySource source) {
       ? tracks
       : [
           for (final e in tracks)
-            if (e.onPhone || app.downloads.value.has(e.id)) e,
+            if (app.here(e)) e,
         ];
   final i = list.indexWhere((e) => identical(e, t));
   app.player.playAll(list, source, start: i < 0 ? 0 : i);

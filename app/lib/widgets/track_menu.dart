@@ -11,6 +11,7 @@ import 'common.dart';
 import 'cover.dart';
 import 'download.dart';
 import 'playlists.dart';
+import 'shelf.dart';
 
 /// The same sheet, in the same order, wherever a song appears.
 /// [inPlayer] closes Now Playing before opening another page.
@@ -42,6 +43,7 @@ class _TrackMenu extends ConsumerWidget {
     final app = ref.watch(appProvider);
     final fav = ref.watch(favoritesProvider)[track.id] ?? track.favorite;
     final saved = ref.watch(downloadsProvider.select((d) => d.songs[track.id]));
+    final shelf = ref.watch(shelfProvider);
 
     final about = [
       if (track.type.isNotEmpty) track.type.toUpperCase(),
@@ -67,6 +69,7 @@ class _TrackMenu extends ConsumerWidget {
                   art: Cover(image: track.image, albumId: track.albumId, size: 54),
                   title: track.title,
                   subtitle: track.artistLine,
+                  note: saved?.state == SaveState.done ? null : keptBecause(shelf, track.id),
                 ),
               ),
               if (!track.onPhone) FavoriteButton(track: track, on: fav),
@@ -105,6 +108,12 @@ class _TrackMenu extends ConsumerWidget {
             'Add to playlist',
             () => close(() => showAddToPlaylist(page, SaveWhat('song:${track.id}', track.title, load: () async => [track]))),
           ),
+          if (shelf.has(track.id) && saved == null && !shelf.never.containsKey(track.id))
+            MenuItem(Icons.file_download_off_outlined, 'Don\'t keep this song', () {
+              close();
+              app.shelf.setNever(track, true).ignore();
+              say(page, 'Not kept any more', action: 'Undo', onAction: () => app.shelf.setNever(track, false).ignore());
+            }),
           if (onRemove != null)
             MenuItem(Icons.playlist_remove_rounded, removeText, () => close(onRemove)),
           if (!track.onPhone)
@@ -136,9 +145,12 @@ class _TrackMenu extends ConsumerWidget {
 
 /// Picture and two lines at the top of a sheet.
 class MenuHead extends StatelessWidget {
-  const MenuHead({super.key, required this.art, required this.title, required this.subtitle});
+  const MenuHead({super.key, required this.art, required this.title, required this.subtitle, this.note});
   final Widget art;
   final String title, subtitle;
+
+  /// Why the song is on the phone.
+  final String? note;
 
   @override
   Widget build(BuildContext context) => Row(children: [
@@ -148,6 +160,11 @@ class MenuHead extends StatelessWidget {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 2, children: [
             Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: Type.title.copyWith(fontSize: 16)),
             Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: Type.second),
+            if (note case final note?)
+              Row(children: [
+                const KeptMark(),
+                Expanded(child: Text(note, maxLines: 1, overflow: TextOverflow.ellipsis, style: Type.second)),
+              ]),
           ]),
         ),
       ]);

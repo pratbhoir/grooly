@@ -159,7 +159,13 @@ class Downloads extends ValueNotifier<SavedState> {
   }
 
   final _covers = <String>{};
-  File? coverFor(String albumId) => _covers.contains(albumId) ? _cover(albumId) : null;
+  File? coverFor(String albumId) => _covers.contains(albumId) ? _cover(albumId) : otherCover?.call(albumId);
+
+  /// Only covers of songs the listener downloaded.
+  File? savedCover(String albumId) => _covers.contains(albumId) ? _cover(albumId) : null;
+
+  /// Covers that are on the phone for another reason.
+  File? Function(String albumId)? otherCover;
 
   /// The words kept for a song: those seen last, or else those saved with its download.
   Future<Map<String, dynamic>> keptWords(String id) async {
@@ -656,18 +662,26 @@ class Downloads extends ValueNotifier<SavedState> {
     responseType: ResponseType.bytes,
   ));
 
+  /// The cover of [t], or null when its album has none. Throws when the server is away.
+  Future<List<int>?> pictureOf(Track t) async {
+    final url = _api.coverUrl(t.image, 'large');
+    if (url == null) return null;
+    final r = await _pictures.get<List<int>>(url, options: Options(headers: _api.pictureHeaders));
+    // "no-store" marks the server's stand-in for a missing cover.
+    final real = !'${r.headers.value('cache-control')}'.contains('no-store') && (r.data?.isNotEmpty ?? false);
+    return real ? r.data : null;
+  }
+
   /// With [again] the picture that is here is replaced, and stays if the server is away.
   Future<void> _picture(Track t, {bool again = false}) async {
     if (again || !_covers.contains(t.albumId)) {
       try {
-        final url = _api.coverUrl(t.image, 'large');
-        if (url != null) {
-          final r = await _pictures.get<List<int>>(url, options: Options(headers: _api.pictureHeaders));
-          // "no-store" marks the server's stand-in for a missing cover.
-          if (!'${r.headers.value('cache-control')}'.contains('no-store') && (r.data?.isNotEmpty ?? false)) {
+        if (_api.coverUrl(t.image, 'large') != null) {
+          final picture = await pictureOf(t);
+          if (picture != null) {
             final f = _cover(t.albumId);
             await f.parent.create(recursive: true);
-            await f.writeAsBytes(r.data!, flush: true);
+            await f.writeAsBytes(picture, flush: true);
             _covers.add(t.albumId);
           } else if (again && _covers.remove(t.albumId)) {
             await _remove(_cover(t.albumId));
@@ -683,15 +697,21 @@ class Downloads extends ValueNotifier<SavedState> {
   Future<void> _extras(Track t) async {
     await _picture(t);
     if (_settings.value.saveLyrics) {
-      try {
-        final before = await keptWords(t.id);
-        final body = keptLyrics((await _api.lyrics(t)).body, before);
-        // The song is not marked as downloaded yet, so its own copy is written here.
-        await rememberWords(t.id, body, changed: jsonEncode(body) != jsonEncode(before), save: false);
-        if (body.isNotEmpty) await _disk.write('lyrics/${t.id}.json', body);
-      } on Exception {
-        // Asked for again when the lyrics page opens.
-      }
+      final body = await keepWords(t);
+      // The song is not marked as downloaded yet, so its own copy is written here.
+      if (body.isNotEmpty) await _disk.write('lyrics/${t.id}.json', body);
+    }
+  }
+
+  /// Gets the words of [t], to have them without the server. Empty when that fails.
+  Future<Map<String, dynamic>> keepWords(Track t) async {
+    try {
+      final before = await keptWords(t.id);
+      final body = keptLyrics((await _api.lyrics(t)).body, before);
+      await rememberWords(t.id, body, changed: jsonEncode(body) != jsonEncode(before), save: false);
+      return body;
+    } on Exception {
+      return const {}; // asked for again when the lyrics page opens
     }
   }
 

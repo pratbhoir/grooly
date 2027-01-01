@@ -380,7 +380,8 @@ class Handler(BaseHTTPRequestHandler):
             case "POST", "signout": TOKENS.discard(token)
             case "GET", "qualities": return self.send(["original"])
             case "GET", "autos", key:
-                return self.send({"key": key, "title": "Mix 1", "sub": "Mara Voss, Ilse Brandt and more", "count": 12, "color": 0, "covers": list(ALB)[:4], "songs": songs(list(SONGS.values())[:12])})
+                n = int(key[3:]) - 1 if key in ("mix2", "mix3") else 0
+                return self.send({"key": key, "title": f"Mix {n + 1}", "sub": "Mara Voss, Ilse Brandt and more", "count": 12, "color": n, "covers": list(ALB)[n:n + 4], "songs": songs(list(SONGS.values())[n * 6:n * 6 + 12])})
             case "GET", "autos":
                 made = [("mix1", "Mix 1", "Mara Voss, Ilse Brandt and more")] * (OPTS["mixes"] > 1)
                 made += [("lang:English", "English", "34 songs in your library"), ("genre:Dance", "Dance", "28 songs in your library"),

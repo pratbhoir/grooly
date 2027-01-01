@@ -91,7 +91,7 @@ class NewPlaylistRow extends StatelessWidget {
 Future<void> playPlaylist(BuildContext context, App app, Playlist list, {bool shuffle = false}) async {
   try {
     var all = (await app.api.playlist(list.id)).tracks;
-    if (!app.reachable.value) all = [for (final t in all) if (app.downloads.value.has(t.id)) t];
+    if (!app.reachable.value) all = [for (final t in all) if (app.here(t)) t];
     if (all.isEmpty) {
       if (context.mounted) {
         say(context, app.reachable.value ? '"${list.name}" is empty' : 'Can\'t reach your server');

@@ -25,6 +25,11 @@ class QueueScreen extends ConsumerWidget {
     final track = n.track;
     if (track == null) return const Scaffold();
     final next = n.upNext;
+    ref.watch(downloadsProvider);
+    ref.watch(aheadProvider);
+    ref.watch(shelfProvider);
+    // How many of the next songs play without a network, up to the first that does not.
+    final ready = next.takeWhile((e) => ref.read(appProvider).here(e.track)).length;
 
     return Scaffold(
       body: TintedPage(
@@ -86,6 +91,23 @@ class QueueScreen extends ConsumerWidget {
                           style: Type.second.copyWith(color: const Color(0xFFB5ABB0)),
                         ),
                       ),
+                      if (ready > 0)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(gutter, 3, gutter, 0),
+                          child: Row(spacing: 6, children: [
+                            const Icon(Icons.offline_pin_outlined, size: 16, color: Color(0xFFB5ABB0)),
+                            Expanded(
+                              child: Text(
+                                ready == next.length
+                                    ? 'All of them play without a network'
+                                    : ready == 1
+                                        ? 'The next song plays without a network'
+                                        : 'The next $ready play without a network',
+                                style: Type.second.copyWith(color: const Color(0xFFB5ABB0)),
+                              ),
+                            ),
+                          ]),
+                        ),
                       const SizedBox(height: 8),
                       PillStrip([
                         Pill('Shuffle', icon: Icons.shuffle_rounded, on: n.shuffled, onTap: player.toggleShuffle),

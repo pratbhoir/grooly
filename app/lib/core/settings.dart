@@ -5,7 +5,7 @@ import 'quality.dart';
 
 @immutable
 class Settings {
-  const Settings({this.wifiOnly = true, this.limitGb = 10, this.saveLyrics = true, this.letters = false, this.history = true, this.lyricSize = 27, this.recent = const [], this.hidden = const [], this.fade = false, this.fadeSeconds = 6, this.even = true, this.skip = false, this.apart = true, this.heartTip = false, this.wifi = Quality.original, this.mobile = Quality.normal, this.keep = Quality.original});
+  const Settings({this.wifiOnly = true, this.limitGb = 10, this.saveLyrics = true, this.letters = false, this.history = true, this.lyricSize = 27, this.recent = const [], this.hidden = const [], this.fade = false, this.fadeSeconds = 6, this.even = true, this.skip = false, this.apart = true, this.ready = true, this.auto = false, this.autoTop = true, this.autoLiked = true, this.autoMixes = true, this.autoGb = 1, this.autoAsked = false, this.heartTip = false, this.wifi = Quality.original, this.mobile = Quality.normal, this.keep = Quality.original});
   final bool wifiOnly, saveLyrics;
 
   /// Whether Punjabi, Hindi and Gujarati lyrics are written in English letters.
@@ -34,6 +34,16 @@ class Settings {
   /// Whether shuffling keeps songs of one artist apart.
   final bool apart;
 
+  /// Whether songs of the queue are kept on the phone, to play on without a network.
+  final bool ready;
+
+  /// Automatic downloads: whether they are on, what they keep, and how many GB they may use.
+  final bool auto, autoTop, autoLiked, autoMixes;
+  final int autoGb;
+
+  /// Whether they have been offered and answered.
+  final bool autoAsked;
+
   /// Whether the player has mentioned tapping the cover twice.
   final bool heartTip;
 
@@ -48,7 +58,7 @@ class Settings {
   /// Recent searches, newest first.
   final List<String> recent;
 
-  Settings copyWith({bool? wifiOnly, int? limitGb, bool? saveLyrics, bool? letters, bool? history, int? lyricSize, List<String>? recent, List<String>? hidden, bool? fade, int? fadeSeconds, bool? even, bool? skip, bool? apart, bool? heartTip, Quality? wifi, Quality? mobile, Quality? keep}) => Settings(
+  Settings copyWith({bool? wifiOnly, int? limitGb, bool? saveLyrics, bool? letters, bool? history, int? lyricSize, List<String>? recent, List<String>? hidden, bool? fade, int? fadeSeconds, bool? even, bool? skip, bool? apart, bool? ready, bool? auto, bool? autoTop, bool? autoLiked, bool? autoMixes, int? autoGb, bool? autoAsked, bool? heartTip, Quality? wifi, Quality? mobile, Quality? keep}) => Settings(
         wifiOnly: wifiOnly ?? this.wifiOnly,
         limitGb: limitGb ?? this.limitGb,
         saveLyrics: saveLyrics ?? this.saveLyrics,
@@ -62,6 +72,13 @@ class Settings {
         even: even ?? this.even,
         skip: skip ?? this.skip,
         apart: apart ?? this.apart,
+        ready: ready ?? this.ready,
+        auto: auto ?? this.auto,
+        autoTop: autoTop ?? this.autoTop,
+        autoLiked: autoLiked ?? this.autoLiked,
+        autoMixes: autoMixes ?? this.autoMixes,
+        autoGb: autoGb ?? this.autoGb,
+        autoAsked: autoAsked ?? this.autoAsked,
         heartTip: heartTip ?? this.heartTip,
         wifi: wifi ?? this.wifi,
         mobile: mobile ?? this.mobile,
@@ -82,6 +99,13 @@ class Settings {
         'even': even,
         'skip': skip,
         'apart': apart,
+        'ready': ready,
+        'auto': auto,
+        'autoTop': autoTop,
+        'autoLiked': autoLiked,
+        'autoMixes': autoMixes,
+        'autoGb': autoGb,
+        'autoAsked': autoAsked,
         'heartTip': heartTip,
         'wifi': wifi.name,
         'mobile': mobile.name,
@@ -103,6 +127,13 @@ class Settings {
           even: j['even'] != false,
           skip: j['skip'] == true,
           apart: j['apart'] != false,
+          ready: j['ready'] != false,
+          auto: j['auto'] == true,
+          autoTop: j['autoTop'] != false,
+          autoLiked: j['autoLiked'] != false,
+          autoMixes: j['autoMixes'] != false,
+          autoGb: const [1, 2, 5].contains(j['autoGb']) ? j['autoGb'] as int : 1,
+          autoAsked: j['autoAsked'] == true,
           heartTip: j['heartTip'] == true,
           wifi: Quality.of(j['wifi'], Quality.original),
           mobile: Quality.of(j['mobile'], Quality.normal),

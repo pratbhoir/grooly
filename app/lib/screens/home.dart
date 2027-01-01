@@ -328,7 +328,12 @@ class _OnThisPhone extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final saved = ref.watch(downloadsProvider).done.toList()..sort((a, b) => b.at.compareTo(a.at));
-    if (saved.isEmpty) {
+    final kept = [
+      for (final k in {...ref.watch(aheadProvider), ...ref.watch(shelfProvider).songs}.values)
+        if (!ref.watch(downloadsProvider).has(k.track.id)) k,
+    ]
+      ..sort((a, b) => b.at.compareTo(a.at));
+    if (saved.isEmpty && kept.isEmpty) {
       return Message(
         icon: Icons.download_rounded,
         title: 'No downloads yet',
@@ -337,8 +342,8 @@ class _OnThisPhone extends ConsumerWidget {
         onAction: () => ref.read(appProvider).api.ping(),
       );
     }
-    final tracks = [for (final s in saved) s.track];
-    const source = PlaySource('', 'Downloads', 'Downloads');
+    final tracks = [for (final s in saved) s.track, for (final k in kept) k.track];
+    final source = saved.isEmpty ? const PlaySource('', 'Phone', 'On this phone') : const PlaySource('', 'Downloads', 'Downloads');
     return Column(children: [
       SectionTitle(
         'On this phone',

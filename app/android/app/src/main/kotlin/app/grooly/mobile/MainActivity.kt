@@ -3,6 +3,8 @@ package app.grooly.mobile
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import android.os.BatteryManager
+import android.os.StatFs
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -33,6 +35,20 @@ class MainActivity : AudioServiceActivity() {
         }
         pictures = Pictures(this).also {
             MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.grooly/picture").setMethodCallHandler(it)
+        }
+        val files = applicationContext.filesDir.path
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.grooly/storage").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "free" -> result.success(StatFs(files).availableBytes)
+                "battery" -> {
+                    val battery = applicationContext.getSystemService(BATTERY_SERVICE) as BatteryManager
+                    result.success(mapOf(
+                        "level" to battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY),
+                        "charging" to battery.isCharging,
+                    ))
+                }
+                else -> result.notImplemented()
+            }
         }
         Speakers(this).also {
             EventChannel(flutterEngine.dartExecutor.binaryMessenger, "app.grooly/speakers").setStreamHandler(it)

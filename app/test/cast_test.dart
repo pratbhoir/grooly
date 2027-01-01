@@ -13,6 +13,7 @@ import 'package:grooly/cast/link.dart';
 import 'package:grooly/cast/relay.dart';
 import 'package:grooly/core/models.dart';
 import 'package:grooly/main.dart';
+import 'package:grooly/player/ahead.dart';
 import 'package:grooly/player/player.dart';
 
 import 'harness.dart';
@@ -136,6 +137,13 @@ void main() {
       await h.wait(600);
       expect(player.audio.playing, isFalse);
       expect(find.text('Playing on Kitchen speaker'), findsOneWidget);
+      // The speaker gets its own music, so none is fetched for the queue.
+      final kept = app.ahead.value.length;
+      Ahead.patience = Duration.zero;
+      app.ahead.look();
+      await h.wait(1200);
+      expect(app.ahead.value.length, kept);
+      Ahead.patience = const Duration(minutes: 5);
       await h.shot('103-mini');
       var first = (await loads()).single;
       expect(first['title'], good[0].title);

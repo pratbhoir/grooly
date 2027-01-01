@@ -55,6 +55,30 @@ class PretendPlayer extends AudioPlayerPlatform {
     ),
   );
 
+  /// Stops the way Android does when a song cannot be read.
+  void fail() {
+    at = position;
+    clock
+      ..stop()
+      ..reset();
+    _events.add(
+      PlaybackEventMessage(
+        processingState: ProcessingStateMessage.idle,
+        updateTime: DateTime.now(),
+        updatePosition: at,
+        bufferedPosition: at,
+        duration: length,
+        icyMetadata: null,
+        currentIndex: index,
+        androidAudioSessionId: null,
+        errorCode: 2000 + (_fails++),
+        errorMessage: 'Source error',
+      ),
+    );
+  }
+
+  static var _fails = 0;
+
   @override
   Stream<PlaybackEventMessage> get playbackEventMessageStream => _events.stream;
   @override

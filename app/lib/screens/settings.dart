@@ -11,6 +11,7 @@ import '../widgets/lyrics_size.dart';
 import '../widgets/page.dart';
 import '../widgets/scan.dart';
 import '../widgets/server_card.dart';
+import '../widgets/shelf.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -21,6 +22,8 @@ class SettingsScreen extends ConsumerWidget {
     final s = ref.watch(settingsProvider);
     final session = ref.watch(sessionProvider);
     final reachable = ref.watch(reachableProvider);
+    final kept = ref.watch(aheadProvider).values.fold(0, (n, k) => n + k.size);
+    final shelf = ref.watch(shelfProvider);
     void change(Settings Function(Settings) f) => app.settings.change(f);
     const title = TextStyle(fontSize: 16);
 
@@ -51,10 +54,36 @@ class SettingsScreen extends ConsumerWidget {
             trailing: const Icon(Icons.chevron_right_rounded),
             onTap: () => context.push('/settings/quality'),
           ),
+        if (session != null)
+          SwitchListTile(
+            title: const Text('Keep the queue ready', style: title),
+            subtitle: Text(
+              s.ready && kept > 0
+                  ? 'Music goes on for a while without a network. ${bytes(kept)} used'
+                  : 'Saves the next songs while one plays, so music goes on for a while without a network',
+              style: Type.second,
+            ),
+            value: s.ready,
+            onChanged: (v) => change((x) => x.copyWith(ready: v)),
+          ),
         const SectionTitle('Downloads'),
+        if (session != null)
+          ListTile(
+            title: const Text('Automatic downloads', style: title),
+            subtitle: Text(
+              !s.auto
+                  ? 'Off. Can keep your most played songs, favourites and mixes on this phone'
+                  : shelf.songs.isEmpty
+                      ? shelfNote(context, shelf, s)
+                      : '${plural(shelf.songs.length, 'song')} ready, ${bytes(shelf.used)}',
+              style: Type.second,
+            ),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () => context.push('/settings/automatic'),
+          ),
         SwitchListTile(
           title: const Text('Only on Wi-Fi', style: title),
-          subtitle: const Text('Applies to new downloads', style: Type.second),
+          subtitle: const Text('Applies to downloads you start yourself', style: Type.second),
           value: s.wifiOnly,
           onChanged: (v) => change((x) => x.copyWith(wifiOnly: v)),
         ),
@@ -131,7 +160,7 @@ class SettingsScreen extends ConsumerWidget {
         ),
         const SectionTitle('About'),
         ListTile(
-          title: const Text('Grooly 1.15, test build', style: title),
+          title: const Text('Grooly 1.25, early version', style: title),
           subtitle: const Text('Your music from your own server. Free software under GPL-3.0.', style: Type.second),
           onTap: () => showLicensePage(context: context, applicationName: 'Grooly'),
         ),

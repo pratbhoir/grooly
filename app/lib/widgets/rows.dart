@@ -93,7 +93,8 @@ class TrackRow extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final current = ref.watch(nowProvider.select((n) => n.track?.id == track.id));
     final saved = ref.watch(downloadsProvider.select((d) => d.has(track.id)));
-    final away = !ref.watch(reachableProvider) && !saved && !track.onPhone;
+    final kept = !saved && ref.watch(shelfProvider.select((s) => s.has(track.id)));
+    final away = !ref.watch(reachableProvider) && !saved && !kept && !track.onPhone && !ref.watch(aheadProvider.select((k) => k.containsKey(track.id)));
     final playing = current && ref.watch(playingProvider);
 
     final Widget lead;
@@ -135,7 +136,7 @@ class TrackRow extends ConsumerWidget {
                 Expanded(
                   child: Opacity(
                     opacity: away ? .55 : 1,
-                    child: _TwoLines(track.title, subtitle ?? track.artistLine, saved),
+                    child: _TwoLines(track.title, subtitle ?? track.artistLine, saved, kept),
                   ),
                 ),
                 trailing ??
@@ -154,9 +155,9 @@ class TrackRow extends ConsumerWidget {
 }
 
 class _TwoLines extends StatelessWidget {
-  const _TwoLines(this.title, this.subtitle, this.saved);
+  const _TwoLines(this.title, this.subtitle, this.saved, [this.kept = false]);
   final String title, subtitle;
-  final bool saved;
+  final bool saved, kept;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -169,6 +170,7 @@ class _TwoLines extends StatelessWidget {
             Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: Type.title),
             Row(children: [
               if (saved) const SavedTick(),
+              if (kept) const KeptMark(),
               Expanded(child: Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: Type.second)),
             ]),
           ],

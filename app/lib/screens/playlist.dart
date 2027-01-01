@@ -254,6 +254,26 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen> {
           style: const TextStyle(fontSize: 14, color: Color(0xFFCFCFCF)),
         ),
       ),
+      if (away && tracks.isNotEmpty)
+        if (playable(ref, tracks).length case final here)
+          Container(
+            margin: const EdgeInsets.fromLTRB(gutter, 14, gutter, 4),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+            decoration: BoxDecoration(color: const Color(0x1AFFFFFF), borderRadius: BorderRadius.circular(14)),
+            child: Row(spacing: 14, children: [
+              const Icon(Icons.cloud_off_rounded, size: 22, color: Color(0xFFC8C0CD)),
+              Expanded(
+                child: Text(
+                  here == tracks.length
+                      ? 'Can\'t reach your server. All of these songs are on this phone.'
+                      : here == 0
+                          ? 'Can\'t reach your server. None of these songs are on this phone.'
+                          : 'Can\'t reach your server. $here of ${tracks.length} songs are on this phone. The others are grey until it is back.',
+                  style: const TextStyle(fontSize: 14, height: 19 / 14),
+                ),
+              ),
+            ]),
+          ),
       if (list.note.isNotEmpty)
         Padding(
           padding: const EdgeInsets.fromLTRB(gutter, 4, gutter, 0),

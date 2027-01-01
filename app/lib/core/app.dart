@@ -11,8 +11,10 @@ import 'package:path_provider/path_provider.dart';
 
 import '../cast/cast.dart';
 import '../downloads/downloads.dart';
+import '../downloads/shelf.dart';
 import '../player/history.dart';
 import '../player/levels.dart';
+import '../player/ahead.dart';
 import '../player/player.dart';
 import '../player/plays.dart';
 import '../widgets/cover.dart' show forgetCover;
@@ -56,6 +58,8 @@ class App with WidgetsBindingObserver {
   final library = ValueNotifier(0);
   late final PlayCounter plays;
   final network = Network();
+  late final ahead = Ahead(disk, api, downloads, settings, network, reachable, journal);
+  late final shelf = Shelf(disk, api, downloads, settings, network, reachable, journal);
   late final levels = Levels(disk, api);
   late final GroolyPlayer player;
 
@@ -96,9 +100,14 @@ class App with WidgetsBindingObserver {
     await phone.open();
     await levels.open();
     await network.open();
+    stage('the songs of the queue');
+    downloads.otherCover = (id) => shelf.coverFor(id) ?? ahead.coverFor(id);
+    ahead.elsewhere = shelf.has;
+    await ahead.open();
+    await shelf.open();
     stage('the player');
     player = await AudioService.init(
-      builder: () => GroolyPlayer(disk, api, downloads, phone, plays, journal, settings, network, levels),
+      builder: () => GroolyPlayer(disk, api, downloads, phone, plays, journal, settings, network, levels, ahead, shelf),
       config: const AudioServiceConfig(
         androidNotificationChannelId: 'app.grooly.playback',
         androidNotificationChannelName: 'Playback',
@@ -146,8 +155,10 @@ class App with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused) {
       _knock?.cancel();
+      shelf.shown(false);
       journal.add('App in the background or screen off');
     } else if (state == AppLifecycleState.resumed) {
+      shelf.shown(true);
       journal.add('App opened');
       unawaited(phone.refresh());
       if (session.value != null) unawaited(_wake());
@@ -181,6 +192,8 @@ class App with WidgetsBindingObserver {
   Future<void> _clear() async {
     scan.forget();
     await player.forget();
+    await ahead.clear();
+    await shelf.clear();
     await downloads.removeAll();
     await plays.forget();
     history.set(const []);
@@ -256,6 +269,9 @@ class App with WidgetsBindingObserver {
     return downloads.savedIn(path);
   }
 
+  /// Whether [t] plays without the server.
+  bool here(Track t) => t.onPhone || downloads.value.has(t.id) || shelf.has(t.id) || ahead.has(t.id);
+
   /// Goes up whenever a playlist changes, so every page showing one reads it again.
   final lists = ValueNotifier(0);
 
@@ -285,6 +301,7 @@ class App with WidgetsBindingObserver {
       final names = {for (final t in now) t.id: t};
       await player.learn(names);
       history.learn(names);
+      shelf.learn(names);
       final albums = <String, Album>{};
       for (final id in downloads.albumsOf(names)) {
         albums[id] = (await api.album(id)).album;
@@ -315,6 +332,8 @@ class App with WidgetsBindingObserver {
     }
     api.coverTurns.value = {...api.coverTurns.value, for (final id in ids) id: (api.coverTurns.value[id] ?? 0) + 1};
     for (final id in ids) {
+      ahead.forgetCover(id);
+      shelf.forgetCover(id);
       await downloads.freshCover(id);
     }
   }
@@ -367,6 +386,8 @@ final sessionProvider = _watch((a) => a.session);
 final reachableProvider = _watch((a) => a.reachable);
 final settingsProvider = _watch<Settings>((a) => a.settings);
 final downloadsProvider = _watch<SavedState>((a) => a.downloads);
+final aheadProvider = _watch((a) => a.ahead);
+final shelfProvider = _watch<ShelfState>((a) => a.shelf);
 final nowProvider = _watch((a) => a.player.now);
 final problemProvider = _watch((a) => a.player.problem);
 final favoritesProvider = _watch((a) => a.favorites);
