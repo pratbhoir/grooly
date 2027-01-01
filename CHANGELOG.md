@@ -1,6 +1,6 @@
 # What changed
 
-## Not released yet
+## 0.2.0 (1 January 2027)
 
 **New**
 
