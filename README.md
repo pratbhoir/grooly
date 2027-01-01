@@ -29,6 +29,10 @@
 
 <img src="docs/pictures/hero.webp" width="100%" alt="Grooly in a browser and on an Android phone. The browser plays Harbour Lights, with mixes made for the listener below it.">
 
+**Watch the one-minute demo** (voice: [elevenlabs.io](https://elevenlabs.io))
+
+https://github.com/user-attachments/assets/1107b147-97a4-4e7e-b59a-63b967956eac
+
 ## Quick start
 
 You need [Docker](https://docs.docker.com/get-docker/) and a folder with music.
@@ -131,9 +135,20 @@ playing after you close the page.
 - **Your listening**: time, top artists, albums and songs, and a history by day
 - **Slow connections**: smaller copies at 256, 128 or 64 kbps, made when they are needed
 
+### What Grooly does not do yet
+
+- **Subsonic apps**: Symfonium, DSub and similar apps cannot connect. Use the web player or the Android app.
+- **iPhone app**: in progress. The web player works in the phone's browser.
+- **Android Auto**
+- **Last.fm and ListenBrainz**: your listening history stays in Grooly.
+- **Single sign-on**: accounts are made in Grooly itself.
+- **AirPlay, Sonos and DLNA**: only Google Cast speakers and TVs for now.
+- **Equaliser**
+- **Podcasts and audiobooks**: Grooly is for music only.
+
 ## Android app
 
-<img src="docs/pictures/phones.webp" width="100%" alt="The Android app: home, an album, now playing, and downloads.">
+<img src="docs/pictures/phones.webp" width="100%" alt="The Android app: home, an album, now playing, and music kept on the phone automatically.">
 
 Scan a code in the web player and you are signed in. Download albums or whole playlists for the road, play the music
 already on your phone, and share a link to Grooly straight from the Spotify or YouTube app.
@@ -202,6 +217,16 @@ Open the web player in the phone's browser. The iPhone app is being worked on.
 <br>
 
 Yes. Put Grooly behind HTTPS or use a VPN. In the Android app you can also download music and play it without a connection.
+
+</details>
+
+<details>
+<summary><b>Was Grooly made with AI?</b></summary>
+<br>
+
+Yes. Most of the code was written with Claude, an AI coding assistant. I decide what gets built and how it should work, and
+I run it on my own server at home. Automated tests run on every release. If you find something wrong, please
+[open an issue](https://github.com/pratbhoir/grooly/issues/new/choose).
 
 </details>
 
