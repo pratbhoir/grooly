@@ -2,7 +2,7 @@
 # Grooly in one small image: the server, the web player, ffmpeg, and yt-dlp with the small JavaScript engine it needs.
 #   docker build -t grooly server
 
-FROM --platform=$BUILDPLATFORM node:24-alpine3.25 AS web
+FROM --platform=$BUILDPLATFORM node:26-alpine3.25 AS web
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
