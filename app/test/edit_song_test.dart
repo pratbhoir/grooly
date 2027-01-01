@@ -25,6 +25,7 @@ void main() {
       Finder field(String k) => find.byKey(ValueKey(k));
       String text(String k) => tester.widget<TextField>(field(k)).controller!.text;
       Future<void> see(Finder f) async {
+        await h.until(f, 'the field');
         await tester.ensureVisible(f);
         await h.wait(200);
       }

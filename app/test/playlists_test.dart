@@ -150,6 +150,9 @@ void main() {
       await h.press(find.text('Delete playlist'), 'delete');
       await h.press(find.text('Delete'), 'yes');
       await h.until(find.text('New playlist').hitTestable(), 'the list again');
+      for (var i = 0; i < 20 && find.text('Late drive home').hitTestable().evaluate().isNotEmpty; i++) {
+        await h.wait(150);
+      }
       expect(find.text('Late drive home').hitTestable(), findsNothing);
 
       // An album goes in whole, into a playlist made on the way.

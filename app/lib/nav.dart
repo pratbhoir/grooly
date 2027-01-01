@@ -72,12 +72,12 @@ void _openPhone(BuildContext context, String kind, String id, bool fromPlayer) =
 void openPhoneFolder(BuildContext context, String path, {bool fromPlayer = false}) =>
     _openPhone(context, 'folder', path, fromPlayer);
 
-void openPlaylist(BuildContext context, String id) =>
-    openPage(context, id == favouritesList ? 'favourites' : 'playlist/${Uri.encodeComponent(id)}');
+void openPlaylist(BuildContext context, String id, {bool fromPlayer = false}) =>
+    openPage(context, id == favouritesList ? 'favourites' : 'playlist/${Uri.encodeComponent(id)}', fromPlayer: fromPlayer);
 
 /// Opens one request for music. With [review] the owner chooses songs at once.
-void openRequest(BuildContext context, String id, {bool review = false}) =>
-    openPage(context, 'request/$id', query: review ? const {'review': '1'} : null);
+void openRequest(BuildContext context, String id, {bool review = false, bool fromPlayer = false}) =>
+    openPage(context, 'request/$id', query: review ? const {'review': '1'} : null, fromPlayer: fromPlayer);
 
 GoRouter buildRouter(App app) {
   final root = GlobalKey<NavigatorState>();
@@ -97,7 +97,7 @@ GoRouter buildRouter(App app) {
         ),
         GoRoute(path: 'history', builder: (_, _) => const HistoryScreen()),
         GoRoute(path: 'listening', builder: (_, _) => const ListeningScreen()),
-        GoRoute(path: 'requests', builder: (_, s) => RequestsScreen(text: s.uri.queryParameters['text'] ?? '')),
+        GoRoute(path: 'requests', builder: (_, s) => RequestsScreen(text: s.uri.queryParameters['text'] ?? '', turn: s.uri.queryParameters['turn'] ?? '')),
         GoRoute(
           path: 'request/:id',
           builder: (_, s) => RequestScreen(s.pathParameters['id']!, review: s.uri.queryParameters['review'] == '1'),
@@ -237,6 +237,8 @@ class _ShellState extends ConsumerState<Shell> {
     if (mounted) openPage(context, page, fromPlayer: true);
   }
 
+  var _shares = 0;
+
   /// A link from another app opens the page that asks for music.
   void _link() {
     final app = _app;
@@ -244,7 +246,7 @@ class _ShellState extends ConsumerState<Shell> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final text = app.shared.use();
       if (text == null || !mounted) return;
-      context.go(Uri(path: '/home/requests', queryParameters: {'text': text}).toString());
+      context.go(Uri(path: '/home/requests', queryParameters: {'text': text, 'turn': '${++_shares}'}).toString());
     });
   }
 
@@ -292,7 +294,7 @@ class _ShellState extends ConsumerState<Shell> {
   }
 }
 
-class _Tab extends StatelessWidget {
+class _Tab extends ConsumerWidget {
   const _Tab(this.shell, this.index, this.label, this.icon, this.active, {this.waiting = 0});
   final StatefulNavigationShell shell;
   final int index;
@@ -303,7 +305,7 @@ class _Tab extends StatelessWidget {
   final int waiting;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final on = shell.currentIndex == index;
     final colour = on ? Shade.text : const Color(0xFFC4C4C4);
     return Expanded(
@@ -311,8 +313,12 @@ class _Tab extends StatelessWidget {
         button: true,
         selected: on,
         child: InkResponse(
-          // Tapping the open tab again returns to its first page.
-          onTap: () => shell.goBranch(index, initialLocation: on),
+          // Tapping the open tab again returns to its first page. A list open in the
+          // library is not a page of its own, so it is closed here too.
+          onTap: () {
+            if (on && index == 2) ref.read(libraryFilterProvider.notifier).set(null);
+            shell.goBranch(index, initialLocation: on);
+          },
           radius: 48,
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 7),

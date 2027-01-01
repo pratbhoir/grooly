@@ -138,9 +138,9 @@ void main() {
       app.reachable.value = true;
 
       await h.press(find.text('Library').last, 'Library');
-      // The tab comes back on the page it was left at; a second tap goes to its start.
+      // The tab comes back on the page it was left at; a second tap goes to its start, without the list.
       await h.press(find.text('Library').last, 'Library');
-      await h.press(find.byTooltip('Clear filter').hitTestable(), 'clear');
+      expect(find.byTooltip('Clear filter'), findsNothing);
       await h.press(find.text('Home').last, 'Home');
 
       expect(app.history.value, isNotEmpty);

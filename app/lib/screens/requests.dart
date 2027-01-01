@@ -18,10 +18,13 @@ import '../widgets/track_menu.dart';
 /// Ask for music with a link or a list, and see what became of earlier requests.
 /// The owner answers everyone's here too.
 class RequestsScreen extends ConsumerStatefulWidget {
-  const RequestsScreen({super.key, this.text = ''});
+  const RequestsScreen({super.key, this.text = '', this.turn = ''});
 
   /// Shared from another app.
   final String text;
+
+  /// Another one each time something is shared, so the same link counts again.
+  final String turn;
 
   @override
   ConsumerState<RequestsScreen> createState() => _RequestsScreenState();
@@ -64,7 +67,7 @@ class _RequestsScreenState extends ConsumerState<RequestsScreen> with Refreshing
   @override
   void didUpdateWidget(RequestsScreen old) {
     super.didUpdateWidget(old);
-    if (old.text == widget.text || widget.text.trim().isEmpty) return;
+    if (old.text == widget.text && old.turn == widget.turn || widget.text.trim().isEmpty) return;
     _text.text = widget.text;
     WidgetsBinding.instance.addPostFrameCallback((_) => _find());
   }
@@ -147,6 +150,8 @@ class _RequestsScreenState extends ConsumerState<RequestsScreen> with Refreshing
         _text.clear();
         _group = WishGroup.open;
       });
+      // The message stays longer than this page may, so it opens things from the app itself.
+      final top = Navigator.of(context, rootNavigator: true).context;
       say(
         context,
         switch (w.state) {
@@ -157,8 +162,10 @@ class _RequestsScreenState extends ConsumerState<RequestsScreen> with Refreshing
         },
         action: w.playlist.isEmpty && !w.full ? null : 'Open',
         onAction: () {
-          if (!mounted) return;
-          w.playlist.isNotEmpty && (w.state == 'ready' || !w.full) ? openPlaylist(context, w.playlist) : openRequest(context, w.id);
+          if (!top.mounted) return;
+          w.playlist.isNotEmpty && (w.state == 'ready' || !w.full)
+              ? openPlaylist(top, w.playlist, fromPlayer: true)
+              : openRequest(top, w.id, fromPlayer: true);
         },
       );
     } on Exception catch (e) {

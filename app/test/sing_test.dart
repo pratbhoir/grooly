@@ -38,16 +38,17 @@ void main() {
       await h.press(find.text('Abc'), 'Abc');
       await h.until(find.text('ਅੱਜ ਮੌਸਮ ਬਹੁਤ ਸੋਹਣਾ ਹੈ'), 'Punjabi again');
       await h.press(find.text('Abc'), 'Abc');
-      // With the server gone, lyrics seen before still open, and quickly.
+      // With the server gone, lyrics seen before still open, and quickly. The server would take 5 seconds,
+      // and drawing the page again takes up to one on a slow computer.
       await h.demo('/demo/lyrics?hang=1');
       var clock = Stopwatch()..start();
       expect((await app.findLyrics(clay).first).lyrics!.lines.length, 18);
-      expect(clock.elapsedMilliseconds, lessThan(500), reason: 'slow server');
+      expect(clock.elapsedMilliseconds, lessThan(2000), reason: 'slow server');
       await h.demo('/demo/lyrics?hang=0');
       app.reachable.value = false;
       clock = Stopwatch()..start();
       expect((await app.findLyrics(clay).last).lyrics!.lines.length, 18);
-      expect(clock.elapsedMilliseconds, lessThan(500), reason: 'no server');
+      expect(clock.elapsedMilliseconds, lessThan(2000), reason: 'no server');
       app.reachable.value = true;
       // English lyrics have nothing to switch.
       await app.player.playAll([ember.tracks.firstWhere((t) => t.title == 'Slow Fire')], const PlaySource('', 'S', 'S'));

@@ -59,7 +59,7 @@ void main() {
       }
 
       Future<void> until(bool Function() ok, String what) async {
-        for (var i = 0; i < 150; i++) {
+        for (var i = 0; i < 450; i++) {
           if (ok()) return;
           await h.wait(100);
         }

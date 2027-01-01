@@ -285,6 +285,8 @@ class Harness {
 
   Future<void> press(Finder f, String what) async {
     await until(f, what);
+    // It is there, but a page that is still sliding in takes no taps.
+    await until(f.hitTestable(), '$what, to tap');
     await tester.tap(f.hitTestable().first);
     await wait(500);
   }

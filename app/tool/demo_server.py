@@ -502,6 +502,13 @@ class Handler(BaseHTTPRequestHandler):
             case "requests", "POST", "undelete":
                 WISHES.update({i: GONE.pop(i) for i in body["ids"]})
                 for i in [i for i in GONE["order"] if i in WISHES]: WISHES[i] = WISHES.pop(i)
+            case "requests", "POST":
+                id = number()
+                ask(id, me, body["name"], "approved" if OPTS["owner"] else "asked", [("waiting" if OPTS["owner"] else "asked", w["title"], w["artist"]) for w in body["songs"]], source=body.get("source", ""))
+                if body.get("playlist"):
+                    LISTS[list_ := number()] = {"name": body["name"], "pinned": False, "items": []}
+                    WISHES[id]["playlist"] = list_
+                return self.send(wish(WISHES[id]))
             case "requests", "GET", "waiting": return self.send({"waiting": sum(not w["archived"] and w["state"] == "asked" for w in WISHES.values())})
             case "requests", "POST", "songs", id, "wrong": find(id)[1]["reported"] = body["on"]
             case "requests", "GET", id, "added": return self.send({"songs": 4, "names": ["Night Boats", "Ferry", "Last Light"]})
