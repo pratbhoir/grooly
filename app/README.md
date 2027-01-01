@@ -6,8 +6,12 @@
 
 An Android player for your own music, streamed from your own Grooly server (`../server`).
 
-This is an **early version**. There is no ready-made file to install yet, so you build it
-yourself.
+This is an **early version**. [Download the APK](https://github.com/pratbhoir/grooly/releases/latest) from the newest release and open it on
+your phone (Android 7 or later). Allow your browser or file app to install it when Android asks. To update, install the newer
+file over it.
+
+You can also [build it yourself](#build). Android treats an app with another signing key as a different one, so uninstall
+yours before changing between the two. That removes its downloads and settings from the phone.
 
 ## What works
 

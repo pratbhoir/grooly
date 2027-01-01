@@ -141,7 +141,7 @@ already on your phone, and share a link to Grooly straight from the Spotify or Y
 | Where | State |
 |---|---|
 | Web player | Ready |
-| Android | Early version, [build it yourself](app/README.md#build) for now |
+| Android | Early version, [download the APK](https://github.com/pratbhoir/grooly/releases/latest) for Android 7 or later |
 | iPhone and iPad | In progress |
 | Google Cast | Ready, from web and Android |
 
