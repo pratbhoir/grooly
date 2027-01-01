@@ -9,19 +9,40 @@ import 'core/app.dart';
 import 'core/theme.dart';
 import 'nav.dart';
 
-Future<void> main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  SystemChrome.setSystemUIOverlayStyle(barStyle);
-  await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  // A car or a headset starts the app without its screen. The services open all the same, and
+  // nothing here may wait for the screen: Android would never answer.
+  final opening = Opening();
+  _dress();
+  AppLifecycleListener(onResume: _dress);
   // Covers fill the screen while scrolling, so more of them are kept decoded.
   PaintingBinding.instance.imageCache.maximumSizeBytes = 160 << 20;
-  runApp(const Starter());
+  runApp(Starter(opening: opening));
+}
+
+/// The bars of the phone at the top and bottom. Asked for again when a screen comes later.
+void _dress() {
+  SystemChrome.setSystemUIOverlayStyle(barStyle);
+  unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
+}
+
+/// The services being opened, with or without a screen.
+class Opening {
+  Opening() {
+    app = App.open((s) => stage.value = s)..ignore();
+  }
+  final stage = ValueNotifier('');
+  late final Future<App> app;
 }
 
 /// Opens the app's services. Something is on screen from the first moment, and a
 /// step that gets stuck or fails is named instead of leaving a blank screen.
 class Starter extends StatefulWidget {
-  const Starter({super.key});
+  const Starter({super.key, this.opening});
+
+  /// Null opens the services together with the screen, as tests do.
+  final Opening? opening;
   @override
   State<Starter> createState() => _StarterState();
 }
@@ -29,7 +50,7 @@ class Starter extends StatefulWidget {
 class _StarterState extends State<Starter> {
   App? _app;
   GoRouter? _router;
-  var _stage = '';
+  late final _opening = widget.opening ?? Opening();
   Object? _error;
   Timer? _patience;
   var _slow = false;
@@ -38,15 +59,17 @@ class _StarterState extends State<Starter> {
   void initState() {
     super.initState();
     _patience = Timer(const Duration(seconds: 6), () => setState(() => _slow = true));
+    _opening.stage.addListener(_moved);
     _open();
+  }
+
+  void _moved() {
+    if (_slow && mounted) setState(() {});
   }
 
   Future<void> _open() async {
     try {
-      final app = await App.open((s) {
-        _stage = s;
-        if (_slow && mounted) setState(() {});
-      });
+      final app = await _opening.app;
       _patience?.cancel();
       if (!mounted) return;
       setState(() {
@@ -62,6 +85,7 @@ class _StarterState extends State<Starter> {
   @override
   void dispose() {
     _patience?.cancel();
+    _opening.stage.removeListener(_moved);
     super.dispose();
   }
 
@@ -77,9 +101,9 @@ class _StarterState extends State<Starter> {
       );
     }
     final text = _error != null
-        ? 'Could not open $_stage.\n\n$_error\n\nClose the app fully and open it again.'
+        ? 'Could not open ${_opening.stage.value}.\n\n$_error\n\nClose the app fully and open it again.'
         : _slow
-            ? 'Still opening $_stage'
+            ? 'Still opening ${_opening.stage.value}'
             : '';
     return MaterialApp(
       debugShowCheckedModeBanner: false,

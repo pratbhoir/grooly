@@ -305,6 +305,22 @@ void main() {
       expect(player.cast.value.on, isFalse);
       await tell('back');
 
+      // Play, pressed in the car, brings the music from the speaker to the car. So does a list there.
+      final phone = h.binding.defaultBinaryMessenger;
+      for (final start in [player.play, () => player.playFromMediaId('album:${good[0].albumId}')]) {
+        phone.setMockMethodCallHandler(const MethodChannel('app.grooly/phone'), null);
+        await player.play();
+        await again();
+        await player.pause();
+        await settle(() => !player.playing.value, 'pause before driving');
+        phone.setMockMethodCallHandler(const MethodChannel('app.grooly/phone'), (c) async => c.method == 'car' ? true : null);
+        await start();
+        await settle(() => player.audio.playing && !player.cast.value.on, 'music in the car');
+        await h.wait(600);
+        expect((await tell('state'))['app'], isNull);
+      }
+      phone.setMockMethodCallHandler(const MethodChannel('app.grooly/phone'), null);
+
       // Signing out silences the speaker.
       await player.play();
       await again();

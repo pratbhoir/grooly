@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 
@@ -66,6 +68,7 @@ class Api {
   /// not mean the server is away.
   Future<Response<dynamic>> _send(String method, String path,
       {Object? body, Map<String, dynamic>? query, Duration? patience}) async {
+    if (Zone.current[#copies] == true) throw const Unreachable();
     final used = session;
     if (used == null) throw const ServerSaid(401, 'Sign in first');
     Future<Response<dynamic>> go(Session s) => _dio.request<dynamic>(
@@ -110,9 +113,14 @@ class Api {
     return r.data;
   }
 
+  /// Runs [ask] with the copies on the phone only, so nothing waits for a server that is away.
+  /// Throws [Unreachable] where there is no copy.
+  static Future<T> copies<T>(Future<T> Function() ask) => runZoned(ask, zoneValues: {#copies: true});
+
   /// Like [_json], but keeps a copy for when the server is out of reach.
   Future<Object?> _saved(String key, String path, {Map<String, dynamic>? query}) async {
     final name = cacheName(key);
+    if (Zone.current[#copies] == true) return await disk.read(name) ?? (throw const Unreachable());
     try {
       final data = await _json('GET', path, query: query);
       disk.write(name, data).ignore();

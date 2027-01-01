@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../car/car.dart';
 import '../cast/cast.dart';
 import '../downloads/downloads.dart';
 import '../downloads/shelf.dart';
@@ -62,6 +63,7 @@ class App with WidgetsBindingObserver {
   late final shelf = Shelf(disk, api, downloads, settings, network, reachable, journal);
   late final levels = Levels(disk, api);
   late final GroolyPlayer player;
+  late final car = Car(this);
 
   static const _vault = FlutterSecureStorage();
   Timer? _knock;
@@ -107,8 +109,9 @@ class App with WidgetsBindingObserver {
     await shelf.open();
     stage('the player');
     player = await AudioService.init(
-      builder: () => GroolyPlayer(disk, api, downloads, phone, plays, journal, settings, network, levels, ahead, shelf),
+      builder: () => GroolyPlayer(disk, api, downloads, phone, plays, journal, settings, network, levels, ahead, shelf)..car = car,
       config: const AudioServiceConfig(
+        androidBrowsableRootExtras: Car.style,
         androidNotificationChannelId: 'app.grooly.playback',
         androidNotificationChannelName: 'Playback',
         androidNotificationIcon: 'drawable/ic_stat_music',
@@ -121,6 +124,7 @@ class App with WidgetsBindingObserver {
     stage('the last queue');
     await player.open();
     WidgetsBinding.instance.addObserver(this);
+    await car.open();
     await shared.open();
     if (session.value != null) unawaited(_wake());
   }
@@ -147,14 +151,14 @@ class App with WidgetsBindingObserver {
       if (yes) unawaited(plays.send());
     }
     _knock?.cancel();
-    // While the server is away, look for it now and then, but only with the app open.
+    // While the server is away, look for it now and then, but only with the app open or in a car.
     if (!yes) _knock = Timer(const Duration(seconds: 20), () => unawaited(api.ping()));
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused) {
-      _knock?.cancel();
+      if (!car.near) _knock?.cancel();
       shelf.shown(false);
       journal.add('App in the background or screen off');
     } else if (state == AppLifecycleState.resumed) {

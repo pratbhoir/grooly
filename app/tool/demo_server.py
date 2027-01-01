@@ -21,6 +21,7 @@ While it runs, these addresses change how it behaves:
     /demo/clash?song=ID  somebody else changes the title of a song
     /demo/saves          what was sent to be saved
     /demo/scans          how many scans have run
+    /demo/down?on=1      as if the server were switched off
     /demo/log            what the app asked for, and the plays it reported
 """
 import argparse, json, math, re, secrets, struct, threading, time, zlib
@@ -32,7 +33,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 HERE = Path(__file__).parent
 RATE = 22050
 GONE = {}  # deleted requests, for Undo
-OPTS = {"slow": 0, "cut": 0, "hang": 0, "online": 1, "owner": 1, "mixes": 0, "wishes": 0, "edits": 0, "finds": 1, "home": 0}
+OPTS = {"slow": 0, "cut": 0, "hang": 0, "online": 1, "owner": 1, "mixes": 0, "wishes": 0, "edits": 0, "finds": 1, "home": 0, "down": 0}
 CLOSED = set()
 SAVES, SENT = [], {}
 WISHES, NEWS = {}, [{"id": "4", "name": "Sunday Morning", "kind": "ready", "reason": "", "playlist": "0"}]
@@ -341,6 +342,7 @@ class Handler(BaseHTTPRequestHandler):
         LOG.append(f"{time.strftime('%H:%M:%S')} {self.command} {path} {self.headers.get('Range') or ''}".strip())
         try:
             if path.startswith("/demo/"): return self.control(path[6:], q)
+            if OPTS["down"]: raise ConnectionAbortedError
             if not path.startswith("/api/v1/"): return self.no(404, "There is nothing here.")
             self.answer(self.command, path[8:].split("/"), q, raw if path.endswith("/pictures") else json.loads(raw) if raw else {})
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
@@ -356,7 +358,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send({})
         if what == "scans": return self.send(SCAN)
         if what == "log": return self.send({"requests": LOG[-200:], "plays": PLAYS})
-        key, name = {"slow": ("slow", "kb"), "cut": ("cut", "after"), "lyrics": ("hang", "hang"), "online": ("online", "on"), "owner": ("owner", "on"), "mixes": ("mixes", "on"), "wishes": ("wishes", "on"), "edits": ("edits", "on"), "finds": ("finds", "on"), "home": ("home", "on")}[what]
+        key, name = {"slow": ("slow", "kb"), "cut": ("cut", "after"), "lyrics": ("hang", "hang"), "online": ("online", "on"), "owner": ("owner", "on"), "mixes": ("mixes", "on"), "wishes": ("wishes", "on"), "edits": ("edits", "on"), "finds": ("finds", "on"), "home": ("home", "on"), "down": ("down", "on")}[what]
         OPTS[key] = int(q[name])
         self.send(OPTS)
 

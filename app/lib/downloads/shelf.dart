@@ -580,7 +580,7 @@ class Shelf extends ValueNotifier<ShelfState> {
 
 const _storage = MethodChannel('app.grooly/storage');
 
-/// Android's word on it, or false when it says nothing.
+/// Android's word on it, or false when it says nothing. True as long as the app has had no screen.
 Future<bool> _batteryLow() async {
   try {
     final j = await _storage.invokeMapMethod<String, Object?>('battery');
@@ -589,6 +589,7 @@ Future<bool> _batteryLow() async {
   } on PlatformException {
     return false;
   } on MissingPluginException {
-    return false;
+    // Started by a car or a headset, where nobody tells about the battery or the free space either.
+    return true;
   }
 }
