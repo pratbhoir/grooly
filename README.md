@@ -139,7 +139,6 @@ playing after you close the page.
 
 - **Subsonic apps**: Symfonium, DSub and similar apps cannot connect. Use the web player or the Android app.
 - **iPhone app**: in progress. The web player works in the phone's browser.
-- **Android Auto**
 - **Last.fm and ListenBrainz**: your listening history stays in Grooly.
 - **Single sign-on**: accounts are made in Grooly itself.
 - **AirPlay, Sonos and DLNA**: only Google Cast speakers and TVs for now.
@@ -159,6 +158,7 @@ already on your phone, and share a link to Grooly straight from the Spotify or Y
 | Android | Early version, [download the APK](https://github.com/pratbhoir/grooly/releases/latest) for Android 7 or later |
 | iPhone and iPad | In progress |
 | Google Cast | Ready, from web and Android |
+| Android Auto | New, [set it up once](app/README.md#android-auto). Comes with the first release after 0.2.0 |
 
 ## Private by design
 

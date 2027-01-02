@@ -13,6 +13,17 @@ const _hues = [283.0, 200.0, 131.0, 328.0, 224.0, 26.0, 172.0, 350.0];
 /// Which of the shapes a list gets. The web client counts in the same way.
 int shapeOf(String key) => key.codeUnits.fold(7, (h, c) => (h * 31 + c) & 0xffffffff) % _shapes.length;
 
+/// The bars of a list the server makes, and its colours. Android Auto gets the same picture.
+({List<int> heights, Color back, Color under}) looksOf(Playlist list) {
+  final hue = _hues[(list.color ?? 0) % _hues.length];
+  final key = list.id.startsWith(autoMark) ? list.id.substring(autoMark.length) : list.id;
+  return (
+    heights: _shapes[shapeOf(key)],
+    back: HSLColor.fromAHSL(1, hue, .40, .14).toColor(),
+    under: HSLColor.fromAHSL(1, hue, .34, .34).toColor(),
+  );
+}
+
 /// Part of a cover, as wide as the bar and as high.
 class _Bar extends StatelessWidget {
   const _Bar(this.cover, this.width, this.height, this.under);
@@ -50,20 +61,18 @@ class BarsArt extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final hue = _hues[(list.color ?? 0) % _hues.length], covers = list.images;
-    final key = list.id.startsWith(autoMark) ? list.id.substring(autoMark.length) : list.id;
+    final look = looksOf(list), covers = list.images;
     return ExcludeSemantics(
       child: Container(
         width: size,
         height: size,
         decoration: BoxDecoration(
-          color: HSLColor.fromAHSL(1, hue, .40, .14).toColor(),
+          color: look.back,
           borderRadius: BorderRadius.circular(radius),
         ),
         child: Row(mainAxisAlignment: MainAxisAlignment.center, spacing: size * .055, children: [
-          for (final (i, h) in _shapes[shapeOf(key)].indexed)
-            _Bar(covers.isEmpty ? null : covers[i % covers.length], size * .15, size * h / 100,
-                HSLColor.fromAHSL(1, hue, .34, .34).toColor()),
+          for (final (i, h) in look.heights.indexed)
+            _Bar(covers.isEmpty ? null : covers[i % covers.length], size * .15, size * h / 100, look.under),
         ]),
       ),
     );

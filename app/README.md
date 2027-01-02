@@ -23,6 +23,7 @@ yours before changing between the two. That removes its downloads and settings f
 - Music files already on the phone, with their covers, next to the server's
 - A history of what was played, by day
 - Playing on Google Cast speakers, groups and TVs
+- [Android Auto](#android-auto): your mixes, playlists, library and downloads on the screen of the car, also by voice
 - Scanning the server for new music, for admin accounts
 - Lock screen and headset controls; plays made offline are counted later
 - Lists made for you, such as Top 50 and mixes, which can be downloaded too
@@ -33,6 +34,19 @@ yours before changing between the two. That removes its downloads and settings f
 
 `lib/core/api.dart` holds every request to the server, and `lib/core/answers.dart` turns the answers into what the
 screens use.
+
+## Android Auto
+
+Nothing is installed in the car. Android Auto shows the app on your phone. It hides apps that do not come from the
+Play Store until you allow them, once:
+
+1. On the phone, open Android's Settings and search for **Android Auto**.
+2. Scroll down and tap **Version** ten times, then agree to the developer settings.
+3. Open the menu at the top right, **Developer settings**, and switch on **Unknown sources**.
+4. Connect the phone to the car. If Grooly is not among the apps, look under **Customise launcher** in the same settings.
+
+Without the server, for example on a road with no signal, the lists show the music that is on the phone. Lyrics, requests and
+settings stay on the phone.
 
 ## Build
 

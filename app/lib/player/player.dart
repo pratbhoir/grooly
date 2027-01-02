@@ -6,7 +6,9 @@ import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:rxdart/rxdart.dart' show ValueStream;
 
+import '../car/car.dart';
 import '../cast/cast.dart';
 import '../cast/finder.dart';
 import '../cast/relay.dart';
@@ -120,6 +122,9 @@ class GroolyPlayer extends BaseAudioHandler with SeekHandler {
   final Ahead _ahead;
   final Shelf _shelf;
 
+  /// The lists and buttons for Android Auto. Set right after this player is made.
+  Car? car;
+
   /// Even volume, fades and silence.
   late final sound = Sound(
     audio: audio,
@@ -199,6 +204,9 @@ class GroolyPlayer extends BaseAudioHandler with SeekHandler {
   // --- Set-up -------------------------------------------------------------
 
   void _wire() {
+    problem.addListener(() {
+      if (problem.value case final why?) tell(why);
+    });
     audio.playbackEventStream.listen((_) => _broadcast(), onError: (Object _) {});
     audio.playingStream.listen((_) => _broadcast());
     playing.addListener(_broadcast);
@@ -439,38 +447,83 @@ class GroolyPlayer extends BaseAudioHandler with SeekHandler {
         if (f != null && e != null && e.track.id == t.id) mediaItem.add(_item(e));
       }));
     }
-    queue.add([for (final e in n.queue) _item(e)]);
+    queue.add([for (final e in n.queue) _item(e, listed: true)]);
     final e = n.entry;
     mediaItem.add(e == null ? null : _item(e));
     _broadcast();
   }
 
-  MediaItem _item(Entry e) {
+  /// [listed] is for the queue, whose pictures only a car shows. It fetches them through the app.
+  MediaItem _item(Entry e, {bool listed = false}) {
     final t = e.track;
     final cover = t.onPhone ? _phone.coverFor(t.image) : _downloads.coverFor(t.albumId);
     final url = t.onPhone ? null : _api.coverUrl(t.image, 'large');
+    final inCar = listed ? car?.pictures.song(t) : null;
     return MediaItem(
-      id: '${e.id}',
+      // The name the song has in the lists of a car, which marks it there while it plays.
+      id: Car.songId(t, now.value.source.code),
       title: t.title,
       artist: t.artistLine,
       album: t.album,
       duration: t.duration,
-      artUri: cover != null ? Uri.file(cover.path) : url == null ? null : Uri.parse(url),
-      artHeaders: cover == null && url != null ? _api.pictureHeaders : null,
+      artUri: inCar ?? (cover != null ? Uri.file(cover.path) : url == null ? null : Uri.parse(url)),
+      artHeaders: inCar == null && cover == null && url != null ? _api.pictureHeaders : null,
     );
   }
 
+  /// A short message for the car. It goes by itself, unless nothing else can be shown.
+  String? _note;
+  Timer? _noted;
+  void tell(String why) {
+    _note = why;
+    _noted?.cancel();
+    _noted = Timer(const Duration(seconds: 6), () {
+      if (now.value.queue.isEmpty) return;
+      _note = null;
+      _broadcast();
+    });
+    _broadcast();
+  }
+
+  /// Whether the songs for the car are still being looked for.
+  var _finding = false;
+  void finding(bool on) {
+    _finding = on;
+    if (on) _note = null;
+    _broadcast();
+  }
+
+  /// Tells Android anew, after something changed that this player does not know of.
+  void refresh() => _broadcast();
+
   void _broadcast() {
     final playing = this.playing.value, deck = _deck;
+    final t = now.value.track, like = t == null ? null : car?.likes(t);
     playbackState.add(PlaybackState(
       controls: [
         MediaControl.skipToPrevious,
         playing ? MediaControl.pause : MediaControl.play,
         MediaControl.skipToNext,
+        if (t != null)
+          MediaControl.custom(
+            androidIcon: now.value.shuffled ? 'drawable/ic_car_shuffle_on' : 'drawable/ic_car_shuffle',
+            label: now.value.shuffled ? 'Shuffle off' : 'Shuffle',
+            name: 'shuffle',
+          ),
+        if (like != null)
+          MediaControl.custom(
+            androidIcon: like ? 'drawable/ic_car_heart' : 'drawable/ic_car_heart_off',
+            label: like ? 'Remove from Favourites' : 'Add to Favourites',
+            name: 'like',
+          ),
       ],
       systemActions: const {MediaAction.seek, MediaAction.seekForward, MediaAction.seekBackward},
       androidCompactActionIndices: const [0, 1, 2],
-      processingState: deck != null
+      processingState: _note != null && t == null
+          ? AudioProcessingState.error
+          : _finding && !playing
+          ? AudioProcessingState.loading
+          : deck != null
           ? (deck.busy ? AudioProcessingState.buffering : AudioProcessingState.ready)
           : switch (audio.processingState) {
         ProcessingState.idle => now.value.queue.isEmpty ? AudioProcessingState.idle : AudioProcessingState.ready,
@@ -484,6 +537,8 @@ class GroolyPlayer extends BaseAudioHandler with SeekHandler {
       bufferedPosition: deck != null ? position : audio.bufferedPosition,
       speed: audio.speed,
       queueIndex: now.value.index,
+      errorCode: _note == null ? null : 1,
+      errorMessage: _note,
     ));
   }
 
@@ -659,6 +714,7 @@ class GroolyPlayer extends BaseAudioHandler with SeekHandler {
       index = 0;
     }
     problem.value = null;
+    _note = null;
     _failures = 0;
     now.value = NowPlaying(queue: entries, index: index, source: source.startingWith(entries[index].track), shuffled: shuffle, repeat: now.value.repeat);
     _count();
@@ -795,6 +851,7 @@ class GroolyPlayer extends BaseAudioHandler with SeekHandler {
       for (final e in now.value.queue)
         e.track.id == id ? Entry(e.id, Track.of({...e.track.toJson(), 'liked': on}), via: e.via) : e,
     ]);
+    _broadcast();
     _remember(soon: true);
   }
 
@@ -1062,6 +1119,8 @@ class GroolyPlayer extends BaseAudioHandler with SeekHandler {
   @override
   Future<void> play() async {
     if (now.value.queue.isEmpty) return;
+    // Who presses play in a car wants to hear it there, and not on a speaker at home.
+    if (_deck != null && await inCar()) await stopCasting(quiet: true);
     if (_plays.idle) _count();
     final d = _deck;
     if (d != null) return d.loaded ? d.play() : _send(d.position);
@@ -1091,8 +1150,8 @@ class GroolyPlayer extends BaseAudioHandler with SeekHandler {
 
   @override
   Future<void> onTaskRemoved() async {
-    // Swiping the app away keeps the music going, unless it is paused.
-    if (!playing.value) await stop();
+    // Swiping the app away keeps the music going, unless it is paused. A car still shows it then.
+    if (!playing.value && !(car?.near ?? false)) await stop();
   }
 
   @override
@@ -1125,5 +1184,33 @@ class GroolyPlayer extends BaseAudioHandler with SeekHandler {
   }
 
   @override
-  Future<void> skipToQueueItem(int index) => _go(index);
+  Future<void> skipToQueueItem(int index) async {
+    if (index >= 0 && index < now.value.queue.length) await _go(index);
+  }
+
+  // --- Android Auto -------------------------------------------------------------
+
+  @override
+  Future<List<MediaItem>> getChildren(String parentMediaId, [Map<String, dynamic>? options]) async =>
+      await car?.children(parentMediaId) ?? const [];
+
+  @override
+  ValueStream<Map<String, dynamic>> subscribeToChildren(String parentMediaId) =>
+      car?.watch(parentMediaId) ?? super.subscribeToChildren(parentMediaId);
+
+  @override
+  Future<List<MediaItem>> search(String query, [Map<String, dynamic>? extras]) async => await car?.search(query) ?? const [];
+
+  @override
+  Future<void> playFromMediaId(String mediaId, [Map<String, dynamic>? extras]) async => car?.play(mediaId);
+
+  @override
+  Future<void> playFromSearch(String query, [Map<String, dynamic>? extras]) async => car?.say(query, extras ?? const {});
+
+  @override
+  Future<dynamic> customAction(String name, [Map<String, dynamic>? extras]) async => switch (name) {
+        'shuffle' => await toggleShuffle(),
+        'like' => await car?.like(),
+        _ => await super.customAction(name, extras),
+      };
 }
