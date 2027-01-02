@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.BatteryManager
+import android.os.Build
 import android.os.Bundle
 import android.os.StatFs
 import android.provider.MediaStore
@@ -81,6 +82,7 @@ class MainActivity : AudioServiceActivity() {
             it.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "car" -> result.success(inCar())
+                    "system" -> result.success("Android ${Build.VERSION.RELEASE}")
                     "asked" -> {
                         result.success(asked)
                         asked = null

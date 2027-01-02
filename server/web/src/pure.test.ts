@@ -10,6 +10,7 @@ import { lines, written } from './words.ts'
 import { canDelete, deleting, group, inTracked, isCancel, isTracked } from './tracking.ts'
 import { moved } from './moved.ts'
 import { Turns } from './turns.ts'
+import { browserOf, reportAt } from './about.ts'
 
 test('words typed in English letters are paired by time when the lines differ', () => {
   const was = lines('[00:10.00]एक\n[00:20.00]दो\n[00:30.00]तीन', true)
@@ -189,4 +190,19 @@ test('the home page changes with what was played', () => {
   for (const s of ['regular', 'away', 'guest', 'empty'] as const) assert.deepEqual(tipsOf(h, s, false), [])
   const r = [{ kind: 'album', id: '1', covers: ['1'] }, { kind: 'playlist', id: '9', covers: ['2'] }, { kind: 'song', id: '8', covers: ['3'] }] as unknown as Recent[]
   assert.deepEqual(unseen(['1', '2', '3', '4', '5'].map((id) => ({ id })), r, { albumId: '4' } as never, 7).map((x) => x.id), ['2', '5'])
+})
+
+test('a problem report names the versions and nothing else', () => {
+  const win = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36'
+  assert.equal(browserOf(win), 'Chrome on Windows')
+  assert.equal(browserOf(win + ' Edg/143.0.0.0'), 'Edge on Windows')
+  assert.equal(browserOf('Mozilla/5.0 (X11; Linux x86_64; rv:146.0) Gecko/20100101 Firefox/146.0'), 'Firefox on Linux')
+  assert.equal(browserOf('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15'), 'Safari on macOS')
+  assert.equal(browserOf('Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/143.0 Mobile/15E148 Safari/604.1'), 'Chrome on iOS')
+  assert.equal(browserOf('Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0 Mobile Safari/537.36'), 'Chrome on Android')
+  assert.equal(browserOf(''), 'Another browser')
+  const u = new URL(reportAt('Grooly 0.3.0, Firefox on Linux'))
+  assert.equal(u.origin + u.pathname, 'https://github.com/pratbhoir/grooly/issues/new')
+  assert.deepEqual([...u.searchParams.keys()], ['body'])
+  assert.ok(u.searchParams.get('body')!.endsWith('**Versions**\nGrooly 0.3.0, Firefox on Linux\n'))
 })

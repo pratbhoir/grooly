@@ -22,6 +22,7 @@ While it runs, these addresses change how it behaves:
     /demo/saves          what was sent to be saved
     /demo/scans          how many scans have run
     /demo/down?on=1      as if the server were switched off
+    /demo/version?is=V   which version the server says it is
     /demo/log            what the app asked for, and the plays it reported
 """
 import argparse, json, math, re, secrets, struct, threading, time, zlib
@@ -33,6 +34,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 HERE = Path(__file__).parent
 RATE = 22050
 GONE = {}  # deleted requests, for Undo
+VERSION = ["0.3.0"]
 OPTS = {"slow": 0, "cut": 0, "hang": 0, "online": 1, "owner": 1, "mixes": 0, "wishes": 0, "edits": 0, "finds": 1, "home": 0, "down": 0}
 CLOSED = set()
 SAVES, SENT = [], {}
@@ -357,6 +359,7 @@ class Handler(BaseHTTPRequestHandler):
             s.update(title=s["title"] + " II", _v=s.get("_v", 1) + 1, _from=s.get("_from", {}) | {"title": {"from": "you", "file": s["title"]}})
             return self.send({})
         if what == "scans": return self.send(SCAN)
+        if what == "version": VERSION[0] = q["is"]; return self.send({"version": VERSION[0]})
         if what == "log": return self.send({"requests": LOG[-200:], "plays": PLAYS})
         key, name = {"slow": ("slow", "kb"), "cut": ("cut", "after"), "lyrics": ("hang", "hang"), "online": ("online", "on"), "owner": ("owner", "on"), "mixes": ("mixes", "on"), "wishes": ("wishes", "on"), "edits": ("edits", "on"), "finds": ("finds", "on"), "home": ("home", "on"), "down": ("down", "on")}[what]
         OPTS[key] = int(q[name])
@@ -372,7 +375,7 @@ class Handler(BaseHTTPRequestHandler):
         token = (self.headers.get("Authorization") or "").removeprefix("Bearer ")
         known = token in TOKENS
         match method, *path:
-            case "GET", "hello": return self.send({"app": "Grooly", "id": "demo-server", "setup": False, "user": self.user() if known else None})
+            case "GET", "hello": return self.send({"app": "Grooly", "version": VERSION[0], "id": "demo-server", "setup": False, "user": self.user() if known else None})
             case "POST", "signin": return self.enter() if (body.get("name"), body.get("password")) == ("demo", "demo") else self.no(401, "The name or password is not right.")
             case "POST", "pair", "use": return self.enter() if body.get("code") == "abc123" else self.no(403, "This code has been used or is too old. Show a new one.")
         if not known: return self.no(401, "Sign in first.")

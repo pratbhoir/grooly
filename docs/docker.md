@@ -160,7 +160,7 @@ Either way the speaker fetches the songs from Grooly, so open Grooly by the comp
 | Tag | What |
 |---|---|
 | `latest` | The newest release. Use this one |
-| `0.2.0`, `0.2` | One release, or the newest of its line |
+| `0.3.0`, `0.3` | One release, or the newest of its line |
 | `edge` | The newest work, after every change. It may have rough edges |
 | `dev` | Work still being tried out. Use it on a copy of your data: an older Grooly may not open it afterwards |
 
