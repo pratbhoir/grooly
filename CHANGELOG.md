@@ -1,5 +1,15 @@
 # What changed
 
+## 0.3.0 (2 January 2027)
+
+**New**
+
+- **Android Auto:** your mixes, playlists, library and downloads on the screen of the car, with covers, shuffle, favourites
+  and search, also by voice ("Play … on Grooly"). Without the server, the music on the phone still plays. It is the same
+  phone app, [set up once](app/README.md#android-auto).
+
+The server itself works as in 0.2.0.
+
 ## 0.2.0 (1 January 2027)
 
 **New**

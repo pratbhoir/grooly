@@ -160,7 +160,7 @@ class SettingsScreen extends ConsumerWidget {
         ),
         const SectionTitle('About'),
         ListTile(
-          title: const Text('Grooly 0.2.0, early version', style: title),
+          title: const Text('Grooly 0.3.0, early version', style: title),
           subtitle: const Text('Your music from your own server. Free software under GPL-3.0.', style: Type.second),
           onTap: () => showLicensePage(context: context, applicationName: 'Grooly'),
         ),

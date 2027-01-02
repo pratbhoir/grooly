@@ -158,7 +158,7 @@ already on your phone, and share a link to Grooly straight from the Spotify or Y
 | Android | Early version, [download the APK](https://github.com/pratbhoir/grooly/releases/latest) for Android 7 or later |
 | iPhone and iPad | In progress |
 | Google Cast | Ready, from web and Android |
-| Android Auto | New, [set it up once](app/README.md#android-auto). Comes with the first release after 0.2.0 |
+| Android Auto | New, [set it up once](app/README.md#android-auto) |
 
 ## Private by design
 
