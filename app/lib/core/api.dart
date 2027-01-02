@@ -52,6 +52,9 @@ class Api {
   final void Function(Session?) onSession;
   final void Function(bool) onReachable;
 
+  /// What the server last said about itself, such as 0.3.0.
+  final serverVersion = ValueNotifier('');
+
   Session? session;
 
   Never _fail(DioException e) {
@@ -164,6 +167,7 @@ class Api {
     if (j['setup'] == true) {
       throw const ServerSaid(0, 'This server is new and has no owner yet. Open its address in a browser first');
     }
+    serverVersion.value = text(j['version']);
     return (base: base, server: text(j['id']));
   }
 
@@ -227,6 +231,7 @@ class Api {
   Future<Map<String, dynamic>> user() async {
     final used = session;
     final j = _map(await _json('GET', '/hello'));
+    serverVersion.value = text(j['version']);
     if (j['user'] is Map) return Map<String, dynamic>.from(j['user'] as Map);
     if (j['app'] == 'Grooly' && identical(used, session)) {
       session = null;

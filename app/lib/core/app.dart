@@ -388,6 +388,7 @@ Provider<T> _watch<T>(ValueListenable<T> Function(App) pick) => Provider((ref) {
 
 final sessionProvider = _watch((a) => a.session);
 final reachableProvider = _watch((a) => a.reachable);
+final serverVersionProvider = _watch((a) => a.api.serverVersion);
 final settingsProvider = _watch<Settings>((a) => a.settings);
 final downloadsProvider = _watch<SavedState>((a) => a.downloads);
 final aheadProvider = _watch((a) => a.ahead);

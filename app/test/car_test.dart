@@ -211,9 +211,12 @@ void main() {
       await until(() => code() == named(albums, 'Night Drive').id, 'an album on the phone by voice');
       expect(queue(), [here[2].id]);
 
-      // It comes back by itself, and the car hears of it.
+      // It comes back by itself, and the car hears of it. What it is told while the server is still away does not count.
+      final some = app.downloads.value;
+      app.downloads.value = SavedState({for (final e in some.songs.entries.skip(1)) e.key: e.value}, some.groups);
+      app.downloads.value = some;
       final news = <String>[];
-      player.subscribeToChildren('lib').listen((_) => news.add('lib'));
+      player.subscribeToChildren('lib').listen((_) => app.reachable.value ? news.add('lib') : null);
       await h.demo('/demo/down?on=0');
       final clock = Stopwatch()..start();
       await until(() => news.isNotEmpty, 'the full lists');

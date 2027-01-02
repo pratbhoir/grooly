@@ -7,8 +7,9 @@
 - **Android Auto:** your mixes, playlists, library and downloads on the screen of the car, with covers, shuffle, favourites
   and search, also by voice ("Play … on Grooly"). Without the server, the music on the phone still plays. It is the same
   phone app, [set up once](app/README.md#android-auto).
-
-The server itself works as in 0.2.0.
+- **About,** at the end of everybody's settings on the web and the phone: the version, the source code, what is new, and a
+  place to report a problem or share an idea. The phone also shows the server's version. Grooly opens GitHub only when
+  you choose one of these links.
 
 ## 0.2.0 (1 January 2027)
 

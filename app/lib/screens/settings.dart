@@ -6,6 +6,7 @@ import '../core/app.dart';
 import '../core/models.dart';
 import '../core/settings.dart';
 import '../core/theme.dart';
+import '../widgets/about.dart';
 import '../widgets/common.dart';
 import '../widgets/lyrics_size.dart';
 import '../widgets/page.dart';
@@ -158,12 +159,7 @@ class SettingsScreen extends ConsumerWidget {
           trailing: const Icon(Icons.chevron_right_rounded),
           onTap: () => context.push('/settings/checks'),
         ),
-        const SectionTitle('About'),
-        ListTile(
-          title: const Text('Grooly 0.3.0, early version', style: title),
-          subtitle: const Text('Your music from your own server. Free software under GPL-3.0.', style: Type.second),
-          onTap: () => showLicensePage(context: context, applicationName: 'Grooly'),
-        ),
+        const About(),
       ]),
     ]);
   }

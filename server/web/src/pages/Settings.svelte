@@ -1,6 +1,7 @@
 <script lang="ts">
   import { day, del, get, post, put } from '../api'
   import { me, notes, over, player, router, trying } from '../state.svelte'
+  import About from '../parts/About.svelte'
   import Icon from '../parts/Icon.svelte'
   import Load from '../parts/Load.svelte'
   import Pair from '../parts/Pair.svelte'
@@ -35,6 +36,7 @@
       <Switch title="Keep my history" sub="Needed for suggestions and your listening page" on={keep} set={(v) => { keep = v; trying(() => put('/me', { history: v })) }} />
       <div class="set"><span class="t"><b>Clear history</b><span class="small soft">Removes your plays from this server</span></span><button type="button" class="f" onclick={clear}>Clear</button></div></div></section>{/if}
   </div>
+  <About />
 {:else if tab === 'Playback'}<Playback />
 {:else}
   <div class="two"><section class="sec"><h2>Phone app</h2><Pair {again} joined={() => again++} /></section>
